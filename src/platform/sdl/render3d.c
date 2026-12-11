@@ -539,6 +539,10 @@ static char *fragment_fetch_source(void)
 /* Set when the material shader reads the destination through framebuffer
    fetch; the per-group blit into dest_tex is then unnecessary. */
 static int date_fetch;
+/* Set when DATE samples the live colour attachment behind a barrier: the
+   viewport blit into dest_tex is replaced by a pass split and the target's
+   sampled view. Copied only on the legacy MOON_DATE_COPY path. */
+static int date_barrier;
 
 int r3d_available(void)
 {
@@ -550,8 +554,13 @@ int r3d_available(void)
     uint64_t compile_started = plat_time_ns();
 #endif
     const char *fragment = fs;
-#ifdef MOON_PC_VULKAN
-    date_fetch = moon_vk_framebuffer_fetch();
+#if defined(MOON_PC_VULKAN) && !defined(__ANDROID__)
+    /* Priority: framebuffer fetch, then the texture barrier, then the copy.
+       MOON_DATE_BARRIER=1 forces the barrier for testing on devices that
+       expose fetch; MOON_DATE_COPY=1 forces the legacy dest_tex copy. */
+    int force_barrier = getenv("MOON_DATE_BARRIER") != NULL;
+    int force_copy = getenv("MOON_DATE_COPY") != NULL;
+    date_fetch = (force_barrier || force_copy) ? 0 : moon_vk_framebuffer_fetch();
     if (date_fetch) {
         char *fetch = fragment_fetch_source();
         if (fetch)
@@ -559,6 +568,7 @@ int r3d_available(void)
         else
             date_fetch = 0;
     }
+    date_barrier = !date_fetch && !force_copy;
 #endif
     program = gl_program(vs, fragment);
 #ifdef MOON_PC_VULKAN
@@ -1829,6 +1839,32 @@ static void date_rect(const r3d_view *view, const r3d_group *g, int skinned, int
         rect[1] = py0 < rect[3] ? (int)floorf(py0) : rect[3];
     if (py1 < rect[3])
         rect[3] = py1 > rect[1] ? (int)ceilf(py1) : rect[1];
+    /* Align the copy box to 4-pixel boundaries and fall back to the full
+       viewport once it covers 95% or more of it (PCSX2's copy rule). */
+    int full[4] = {vp[0], vp[1], vp[0] + vp[2], vp[1] + vp[3]};
+    rect[0] = vp[0] + (rect[0] - vp[0]) / 4 * 4;
+    rect[1] = vp[1] + (rect[1] - vp[1]) / 4 * 4;
+    rect[2] = vp[0] + (rect[2] - vp[0] + 3) / 4 * 4;
+    rect[3] = vp[1] + (rect[3] - vp[1] + 3) / 4 * 4;
+    if (rect[2] > full[2])
+        rect[2] = full[2];
+    if (rect[3] > full[3])
+        rect[3] = full[3];
+    long long area = (long long)(rect[2] - rect[0]) * (rect[3] - rect[1]);
+    long long whole = (long long)vp[2] * vp[3];
+    if (area * 100 >= whole * 95)
+        memcpy(rect, full, sizeof full);
+}
+/* DATE texture barrier: point a sampler unit at the live colour attachment
+   before a draw, then release it. Inert on the fetch and copy paths. */
+static void date_target_binding(int bind)
+{
+#ifdef MOON_PC_VULKAN
+    if (date_barrier)
+        moon_vk_bind_target_sampler(bind ? 1 : -1);
+#else
+    (void)bind;
+#endif
 }
 /* 004522D8 +A8..+C0: exp(-20 * screen displacement). The PC camera
    projection supplies screen XY here; its equivalence to the original
@@ -2263,7 +2299,7 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 glUniform1i(U.date, s->destination_test);
                 glUniform1i(U.date_bit, s->destination_bit);
             }
-            if (s->destination_test && !date_fetch) {
+            if (s->destination_test && !date_fetch && !date_barrier) {
                 /* 00455708, commands 29/31: DATE reads the preceding draws'
                framebuffer alpha. The PC MSAA target must be resolved first:
                glCopyTexSubImage2D rejects a multisampled read framebuffer,
@@ -2317,7 +2353,11 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 glDepthFunc(GL_DEPTH_FUNC_LEQUAL);
                 glDepthMask(GL_FALSE);
             }
+            if (s->destination_test)
+                date_target_binding(1);
             glDrawArrays(GL_TRIANGLES, g->first, vertices);
+            if (s->destination_test)
+                date_target_binding(0);
             frame_stats.draws++;
             frame_stats.triangles += vertices / 3;
             if (view->ghost)
@@ -2329,7 +2369,11 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 glUniform1i(U.pass, 2);
                 set_depth(s, depth);
                 set_masks(s->color_mask, color, alpha);
+                if (s->destination_test)
+                    date_target_binding(1);
                 glDrawArrays(GL_TRIANGLES, g->first, vertices);
+                if (s->destination_test)
+                    date_target_binding(0);
                 frame_stats.draws++;
                 frame_stats.triangles += vertices / 3;
                 /* Fail actions changed pass, depth and channel masks. */

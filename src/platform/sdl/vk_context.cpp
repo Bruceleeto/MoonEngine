@@ -1214,6 +1214,12 @@ extern "C" void moon_vk_prepare_sampled(unsigned id)
         active->barrier();
     active->transition(im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
+extern "C" void moon_vk_bind_target_sampler(int unit)
+{
+    if (!moon::active)
+        return;
+    moon::active->target_sampler_unit = unit >= 0 && unit < 16 ? unit : -1;
+}
 extern "C" moon_vk_render_stats moon_vk_render_statistics(void)
 {
     return moon::active ? moon::active->statistics : moon_vk_render_stats{};
