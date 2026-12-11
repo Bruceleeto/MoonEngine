@@ -173,6 +173,13 @@ struct Context {
     std::vector<unsigned> pass_draws;
     std::map<std::string, std::pair<double, uint64_t>> pass_totals;
     uint64_t pass_frames = 0;
+    /* MOON_PASS_TRACE: one line per frame naming the render-target passes and
+       the barriers by reason, so pass alternation is measured, not guessed. */
+    bool pass_trace = false;
+    std::vector<std::pair<std::string, unsigned>> trace_passes;
+    std::array<uint64_t, 4> trace_barriers{};
+    bool trace_pass_open = false;
+    bool trace_active = false;
     /* MOON_VK_TEXSTATS: texture upload traffic, one line every 60 frames.
        Level 2 (MOON_VK_TEXSTATS=2) also names each new sampled-image call site. */
     bool texstats = false;
@@ -181,6 +188,9 @@ struct Context {
     std::map<std::string, std::pair<uint64_t, std::string>> texstat_sites;
     unsigned texstat_frame = 0;
     void pass_mark(const std::string &label);
+    void trace_pass(unsigned target, int width, int height);
+    void trace_pass_end();
+    void trace_frame_end();
     DrawCommands emitted;
     State state;
     std::map<unsigned, std::shared_ptr<Image>> textures, renderbuffers;
@@ -237,7 +247,7 @@ struct Context {
     void drain();
     void write_timestamp_end();
     void close_submission();
-    void barrier();
+    void barrier(const char *reason = "other");
     void transition(Image &image, VkImageLayout layout);
     size_t reserve(size_t bytes, size_t alignment = 16);
     Image *color(unsigned framebuffer);

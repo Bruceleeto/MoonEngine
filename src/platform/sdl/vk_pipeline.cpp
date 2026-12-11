@@ -726,7 +726,7 @@ void Context::draw(GLenum topology, int first, int count)
        Keep compatible draws together instead of draining the GPU between
        every course material. Transfers and clears end the pass via barrier(). */
     if (pass_color != views[0] || pass_depth != views[1]) {
-        barrier();
+        barrier("target switch");
         transition(*target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         if (z)
             transition(*z, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
@@ -743,6 +743,7 @@ void Context::draw(GLenum topology, int first, int count)
                       " p" + std::to_string(state.program));
         vkCmdBeginRenderPass(command, &begin, VK_SUBPASS_CONTENTS_INLINE);
         statistics.passes++;
+        trace_pass(state.draw_fb, target->width, target->height);
         pass_color = views[0];
         pass_depth = views[1];
     }
@@ -784,6 +785,8 @@ void Context::draw(GLenum topology, int first, int count)
     bind_draw_state(selected_pipeline, viewport, clip, binding_count, vertex_handles, offsets);
     vkCmdDraw(command, count, 1, base_vertices ? first : 0, 0);
     statistics.vk_draw++;
+    if (pass_trace && trace_active && trace_pass_open && !trace_passes.empty())
+        trace_passes.back().second++;
     if ((uint64_t)selected_pipeline != last_batch_pipeline || (uint64_t)set != last_batch_set) {
         statistics.batch_draws++;
         last_batch_pipeline = (uint64_t)selected_pipeline;

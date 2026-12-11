@@ -154,10 +154,10 @@ static void APIENTRY vkglGenerateMipmap(GLenum)
     if (!im)
         return;
     auto &c = context();
-    c.barrier();
+    c.barrier("transfer");
     c.transition(*im, VK_IMAGE_LAYOUT_GENERAL);
     for (int level = 1; level < im->levels; level++) {
-        c.barrier();
+        c.barrier("transfer");
         VkImageBlit region{};
         region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)(level - 1), 0, 1};
         region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, 0, 1};
@@ -386,7 +386,7 @@ static void APIENTRY vkglCopyTexSubImage2D(GLenum, GLint level, GLint dx, GLint 
         c.blit(*src,*dst,x,y,x+w,y+h,dx,dy,dx+w,dy+h,false,false);
         return;
     }
-    c.barrier();
+    c.barrier("transfer");
     VkImageLayout src_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                   dst_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     if (src->handle == dst->handle) {
@@ -434,7 +434,7 @@ static void APIENTRY vkglClear(GLbitfield mask)
         if (mask & GL_STENCIL_BUFFER_BIT)
             aspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
         if (aspect) {
-            c.barrier();
+            c.barrier("clear");
             c.transition(*color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             c.transition(*depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
             bool first = c.scene_first_pass;
@@ -445,6 +445,7 @@ static void APIENTRY vkglClear(GLbitfield mask)
             begin.framebuffer = fb;
             begin.renderArea.extent = {(uint32_t)color->width, (uint32_t)color->height};
             vkCmdBeginRenderPass(c.command, &begin, VK_SUBPASS_CONTENTS_INLINE);
+            c.trace_pass(s().draw_fb, color->width, color->height);
             c.scene_first_pass = false;
             VkClearAttachment clear{};
             clear.aspectMask = aspect;
@@ -460,6 +461,7 @@ static void APIENTRY vkglClear(GLbitfield mask)
             if (rect.rect.extent.width && rect.rect.extent.height)
                 vkCmdClearAttachments(c.command, 1, &clear, 1, &rect);
             vkCmdEndRenderPass(c.command);
+            c.trace_pass_end();
         }
     }
     if (mask & GL_COLOR_BUFFER_BIT) {

@@ -134,8 +134,12 @@ extern "C" void moon_vk_gpu_mark(const char *label)
                  !strcmp(label, "post") || !strcmp(label, "post_end") ||
                  !strcmp(label, "blit") || !strcmp(label, "blit_end"))
             c.draw_source = 0;
+        if (!strcmp(label, "frame_begin"))
+            c.trace_active = c.pass_trace;
         c.begin();
         c.pass_mark(label);
+        if (!strcmp(label, "frame_end"))
+            c.trace_frame_end();
     }
 }
 extern "C" void moon_vk_render_pass_reset(void)

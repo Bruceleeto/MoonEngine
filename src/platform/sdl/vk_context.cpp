@@ -105,7 +105,7 @@ const Buffer *Context::vertex_buffer(unsigned id)
         size_t used = std::min(count, source.size() - start);
         memcpy(destination, source.data() + start, used);
         memset(destination + used, 0, count - used);
-        barrier();
+        barrier("transfer");
         VkBufferCopy copy{offset, start, count};
         vkCmdCopyBuffer(command, arena.handle, resident.handle, 1, &copy);
         start += count;
@@ -253,6 +253,37 @@ void Context::pass_mark(const std::string &label)
                         (uint32_t)pass_labels.size());
     pass_labels.push_back(label);
     pass_draws.push_back(0);
+}
+void Context::trace_pass(unsigned target, int width, int height)
+{
+    if (!pass_trace || !trace_active)
+        return;
+    if (trace_pass_open)
+        trace_pass_end();
+    char id[64];
+    snprintf(id, sizeof id, "fb%u_%dx%d", target, width, height);
+    trace_passes.emplace_back(id, 0);
+    trace_pass_open = true;
+}
+void Context::trace_pass_end()
+{
+    trace_pass_open = false;
+}
+void Context::trace_frame_end()
+{
+    if (!pass_trace)
+        return;
+    fprintf(stderr, "passes: n=%zu seq=", trace_passes.size());
+    for (auto &pass : trace_passes)
+        fprintf(stderr, "%s:%u ", pass.first.c_str(), pass.second);
+    fprintf(stderr,
+            " barriers: target_switch=%llu clear=%llu transfer=%llu other=%llu\n",
+            (unsigned long long)trace_barriers[0], (unsigned long long)trace_barriers[1],
+            (unsigned long long)trace_barriers[2], (unsigned long long)trace_barriers[3]);
+    trace_passes.clear();
+    trace_barriers = {};
+    trace_pass_open = false;
+    trace_active = false;
 }
 void Context::flush()
 {
@@ -474,8 +505,19 @@ static VkAccessFlags layout_access(VkImageLayout layout)
         return VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     }
 }
-void Context::barrier()
+void Context::barrier(const char *reason)
 {
+    if (pass_trace && trace_active) {
+        if (!strcmp(reason, "target switch"))
+            trace_barriers[0]++;
+        else if (!strcmp(reason, "clear"))
+            trace_barriers[1]++;
+        else if (!strcmp(reason, "transfer"))
+            trace_barriers[2]++;
+        else
+            trace_barriers[3]++;
+        trace_pass_end();
+    }
     end_pass();
     begin();
     VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -573,7 +615,7 @@ void Context::upload(Image &im, int level, int x, int y, int w, int h, GLenum fo
             q[2] = channels > 1 ? p[2] : 0;
             q[3] = channels == 4 ? p[3] : 255;
         }
-    barrier();
+    barrier("transfer");
     transition(im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy copy{};
     copy.bufferOffset = offset;
@@ -598,7 +640,7 @@ void Context::read(Image &im, int x, int y, int w, int h, GLenum format, void *p
         destroy(readback); /* A previous read already waited for its fence. */
         readback = buffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, true);
     }
-    barrier();
+    barrier("transfer");
     transition(im, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     VkBufferImageCopy copy{};
     copy.bufferOffset = 0;
@@ -643,7 +685,7 @@ void Context::blit(Image &src, Image &dst, int sx0, int sy0, int sx1, int sy1, i
 {
     if (!moon_vk_clip_axis(sx0,sx1,src.width,dx0,dx1,dst.width) ||
         !moon_vk_clip_axis(sy0,sy1,src.height,dy0,dy1,dst.height)) return;
-    barrier();
+    barrier("transfer");
     if (pass_queries)
         pass_mark("blit " + std::to_string(src.width) + "x" + std::to_string(src.height) + " f" +
                   std::to_string(src.format) + " -> " + std::to_string(dst.width) + "x" +
@@ -1141,6 +1183,7 @@ extern "C" int moon_vk_render_open(SDL_Window *window)
     c.low_latency = getenv("MOON_VK_LOW_LATENCY") != nullptr;
     c.defer_submission = getenv("MOON_VK_NO_DEFER") == nullptr;
     c.repeat_commands = getenv("MOON_VK_REPEAT_COMMANDS") != nullptr;
+    c.pass_trace = getenv("MOON_PASS_TRACE") != nullptr;
     c.profile_draws = getenv("MOON_VK_PROFILE_DRAWS") != nullptr ||
                       getenv("MOON_GPU_PROFILE") != nullptr ||
                       getenv("MOON_VK_COUNTS") != nullptr;
