@@ -5132,6 +5132,7 @@ int main(int argc, char **argv)
     double *bench_times = NULL;
     double bench_gpu_first = 0, bench_gpu_last = 0;
     int bench_field_arg = 0;   /* --field-size: 0 keeps today's field */
+    int bench_freeze_flag = 0; /* --bench-freeze: hold the opponents still */
     int race_return = 0;
     int pre_race_preview = 0, quick_options = 0, quick_options_project = -1, race_time_trial = 0;
     int logger_track = -1;     /* the Logger's Load Track waiting for labomode's best lap */
@@ -5548,6 +5549,10 @@ int main(int argc, char **argv)
                 return 2;
             }
             bench_field_arg = (int)n;
+            continue;
+        }
+        if (!strcmp(argv[i], "--bench-freeze")) {
+            bench_freeze_flag = 1;
             continue;
         }
         if (!strcmp(argv[i], "--time-trial")) {
@@ -8238,13 +8243,17 @@ int main(int argc, char **argv)
         video_set_menu_projection(!race_active && driving != 2);
         if ((bench_frames > 0 || bench_throughput_seconds > 0) && !bench_started && driving == 2) {
             bench_started = 1;
-            bench_freeze = 1;
+            /* --bench-freeze only moves the player: the whole-update hold is
+               for the plain bench. Without the flag nothing changes here. */
+            bench_freeze = (bench_frames > 0 && bench_freeze_flag) ? 0 : 1;
             if (bench_frames > 0)
                 bench_times = malloc((size_t)bench_frames * sizeof *bench_times);
             video_set_bench_finish(bench_frames > 0 ? 1 : 0);
             video_bench_reset();
             if (bench_field_arg > 0)
                 fprintf(stderr, "bench: field=%d\n", race_game_field_count(game));
+            if (bench_frames > 0 && bench_freeze_flag)
+                race_game_bench_freeze_start(game);
             if (bench_throughput_seconds > 0) {
                 bench_throughput_cpu = bench_cpu_seconds();
                 bench_throughput_wall = bench_wall_seconds();
@@ -8709,6 +8718,8 @@ int main(int argc, char **argv)
                 if (median > 0 && (bench_times[p90i] - bench_times[p10i]) / median > .05)
                     fprintf(stderr, "bench: spread=%.1f%% note=clock/swapchain/caches still vary\n",
                             100.0 * (bench_times[p90i] - bench_times[p10i]) / median);
+                if (bench_freeze_flag)
+                    race_game_bench_freeze_finish(game);
                 goto done;
             }
         }

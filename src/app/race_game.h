@@ -39,6 +39,12 @@ int race_game_ai_lab_panel_open(const race_game *g);
 unsigned race_game_frames(const race_game *g);
 /* the field the live race runs (player plus every official and phantom) */
 int race_game_field_count(const race_game *g);
+/* --bench-freeze: copy every opponent's car now and put it back after each
+   physics step, so a bench measures the player moving past a still field.
+   The player's car and the camera are left alone. Only meaningful inside a
+   --bench-frames run; a normal race never calls these. */
+void race_game_bench_freeze_start(race_game *g);
+int race_game_bench_freeze_finish(race_game *g);
 /* Mouse over the lab menu, in the 640x448 canvas; action is the platform's
    mouse_button (3 a left press). Returns 1 when it consumed the event. */
 int race_game_lab_pointer(race_game *g, int enabled, float x, float y, int action);

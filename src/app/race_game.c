@@ -4331,6 +4331,103 @@ static void publish_photo_poses(race_game *g)
     }
 }
 
+/* --bench-freeze: the opponents' car blocks are copied at the bench start and
+   written back after every physics step. Restoring the whole block keeps the
+   pose, speed, gear, wheel and finish/respawn flags exactly where they began,
+   so only the player's car can move. Entry 0 is the player and is never copied.
+   The array addresses are stable (conductor + fixed car stride). */
+static int bench_frozen_cars;
+static int bench_frozen_on;
+static uint8_t *bench_frozen_block[MOON_MAX_OPPONENTS];
+static uint32_t bench_frozen_pos[MOON_MAX_OPPONENTS][3];
+
+static uint32_t bench_car_pos_bits(const gt4_race_run *run, int entry, int axis)
+{
+    uint32_t car = gt4_race_run_car(run, entry), bits = 0;
+    if (car)
+        memcpy(&bits, gt4_ptr(car + CAR_POSITION + (uint32_t)axis * 4), sizeof bits);
+    return bits;
+}
+
+static void bench_frozen_restore(race_game *g)
+{
+    if (!bench_frozen_on || !g || !g->run)
+        return;
+    for (int i = 0; i < bench_frozen_cars; i++) {
+        uint32_t car = gt4_race_run_car(g->run, i + 1);
+        if (car && bench_frozen_block[i])
+            memcpy(gt4_ptr(car), bench_frozen_block[i], CAR_SIZE);
+    }
+}
+
+static void bench_frozen_print(const uint32_t *pos)
+{
+    /* The physics leaves the FPU in the EE's toward-zero mode; decimal
+       conversion honours it, so the same bits would print with a different
+       last digit before and after a step. Print under round-to-nearest and
+       put the caller's mode back. */
+    fenv_t env;
+    fegetenv(&env);
+    fesetround(FE_TONEAREST);
+    fprintf(stderr, "bench: frozen cars=%d", bench_frozen_cars);
+    for (int i = 0; i < bench_frozen_cars; i++) {
+        float p[3];
+        for (int k = 0; k < 3; k++)
+            memcpy(&p[k], &pos[i * 3 + k], sizeof p[k]);
+        fprintf(stderr, " p%d=%.3f,%.3f,%.3f", i, (double)p[0], (double)p[1], (double)p[2]);
+    }
+    fprintf(stderr, "\n");
+    fesetenv(&env);
+}
+
+void race_game_bench_freeze_start(race_game *g)
+{
+    if (!g || !g->run || bench_frozen_on)
+        return;
+    int cars = gt4_race_run_cars(g->run);
+    bench_frozen_cars = cars > 0 ? cars - 1 : 0;
+    if (bench_frozen_cars > MOON_MAX_OPPONENTS)
+        bench_frozen_cars = MOON_MAX_OPPONENTS;
+    for (int i = 0; i < bench_frozen_cars; i++) {
+        uint32_t car = gt4_race_run_car(g->run, i + 1);
+        bench_frozen_block[i] = car ? malloc(CAR_SIZE) : NULL;
+        if (bench_frozen_block[i])
+            memcpy(bench_frozen_block[i], gt4_ptr(car), CAR_SIZE);
+        for (int k = 0; k < 3; k++)
+            bench_frozen_pos[i][k] = bench_car_pos_bits(g->run, i + 1, k);
+    }
+    bench_frozen_on = 1;
+    bench_frozen_print(&bench_frozen_pos[0][0]);
+}
+
+int race_game_bench_freeze_finish(race_game *g)
+{
+    if (!bench_frozen_on)
+        return 1;
+    uint32_t end[MOON_MAX_OPPONENTS][3] = {{0}};
+    int cars = g && g->run ? gt4_race_run_cars(g->run) : 0;
+    int n = cars > 0 ? cars - 1 : 0;
+    int ok = n == bench_frozen_cars;
+    if (n > MOON_MAX_OPPONENTS)
+        n = MOON_MAX_OPPONENTS;
+    for (int i = 0; i < bench_frozen_cars; i++) {
+        for (int k = 0; k < 3; k++) {
+            end[i][k] = i < n ? bench_car_pos_bits(g->run, i + 1, k) : 0;
+            if (ok && end[i][k] != bench_frozen_pos[i][k])
+                ok = 0;
+        }
+    }
+    bench_frozen_print(&end[0][0]);
+    fprintf(stderr, ok ? "bench: freeze ok\n" : "bench: freeze FAILED\n");
+    for (int i = 0; i < bench_frozen_cars; i++) {
+        free(bench_frozen_block[i]);
+        bench_frozen_block[i] = NULL;
+    }
+    bench_frozen_on = 0;
+    bench_frozen_cars = 0;
+    return ok;
+}
+
 void race_game_update(race_game *g, double dt)
 {
     if (!g || !g->ready || !g->run || g->photo_held)
@@ -4517,6 +4614,7 @@ void race_game_update(race_game *g, double dt)
                                   GT4_U32(session + 0xe0) != 0, 0);
         }
         update_drivers(g);
+        bench_frozen_restore(g);
         timing_events(g);
         race_smoke_update(g->smoke, (float)STEP);   /* 0033C4F0 -> 003E7A58 */
         race_leaves_update(g->leaves, (float)STEP); /* 0033C4F0 -> 003C2780 */
