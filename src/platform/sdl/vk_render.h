@@ -8,6 +8,9 @@ extern "C" {
 int moon_vk_render_open(SDL_Window *window);
 void moon_vk_render_close(void);
 int moon_vk_render_active(void);
+/* 1 when the device can read the colour attachment it is writing through
+   rasterization-order attachment access (DATE framebuffer fetch). */
+int moon_vk_framebuffer_fetch(void);
 /* The scene target is about to be cleared: the next pass may discard its old contents. */
 void moon_vk_scene_begin(int first);
 void *moon_vk_render_proc(const char *name);

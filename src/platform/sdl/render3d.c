@@ -504,6 +504,42 @@ static const char *fs =
     "  o=vec4(src,clamp(na,0.,1.)*u_fade);\n"
     "}\n";
 
+#ifdef MOON_PC_VULKAN
+/* DATE framebuffer fetch: replace the destination-alpha sampler with the
+   colour attachment the pass is already writing. The Vulkan layer turns the
+   subpass input into binding 9, leaving the sampled units untouched. */
+static char *replace_once(const char *source, const char *from, const char *to)
+{
+    const char *at = strstr(source, from);
+    if (!at)
+        return NULL;
+    size_t head = (size_t)(at - source);
+    size_t length = strlen(source) - strlen(from) + strlen(to);
+    char *out = malloc(length + 1);
+    if (!out)
+        return NULL;
+    memcpy(out, source, head);
+    memcpy(out + head, to, strlen(to));
+    strcpy(out + head + strlen(to), at + strlen(from));
+    return out;
+}
+static char *fragment_fetch_source(void)
+{
+    char *declaration = replace_once(
+        fs, "uniform sampler2D u_tex, u_dest, u_envtex;",
+        "uniform sampler2D u_tex, u_envtex; uniform subpassInput u_dest;");
+    if (!declaration)
+        return NULL;
+    char *source = replace_once(declaration, "texelFetch(u_dest,ivec2(gl_FragCoord.xy),0)",
+                                "subpassLoad(u_dest)");
+    free(declaration);
+    return source;
+}
+#endif
+/* Set when the material shader reads the destination through framebuffer
+   fetch; the per-group blit into dest_tex is then unnecessary. */
+static int date_fetch;
+
 int r3d_available(void)
 {
     if (program)
@@ -513,7 +549,22 @@ int r3d_available(void)
 #ifdef __SWITCH__
     uint64_t compile_started = plat_time_ns();
 #endif
-    program = gl_program(vs, fs);
+    const char *fragment = fs;
+#ifdef MOON_PC_VULKAN
+    date_fetch = moon_vk_framebuffer_fetch();
+    if (date_fetch) {
+        char *fetch = fragment_fetch_source();
+        if (fetch)
+            fragment = fetch;
+        else
+            date_fetch = 0;
+    }
+#endif
+    program = gl_program(vs, fragment);
+#ifdef MOON_PC_VULKAN
+    if (fragment != fs)
+        free((void *)fragment);
+#endif
 #ifdef __SWITCH__
     fprintf(stderr, "Switch shader: model compile/link %.2f ms, success=%d\n",
             (plat_time_ns() - compile_started) / 1e6, program != 0);
@@ -2212,7 +2263,7 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 glUniform1i(U.date, s->destination_test);
                 glUniform1i(U.date_bit, s->destination_bit);
             }
-            if (s->destination_test) {
+            if (s->destination_test && !date_fetch) {
                 /* 00455708, commands 29/31: DATE reads the preceding draws'
                framebuffer alpha. The PC MSAA target must be resolved first:
                glCopyTexSubImage2D rejects a multisampled read framebuffer,

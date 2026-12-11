@@ -436,7 +436,8 @@ static void APIENTRY vkglClear(GLbitfield mask)
             aspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
         if (aspect) {
             c.barrier("clear");
-            c.transition(*color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            c.transition(*color, c.raster_order ? VK_IMAGE_LAYOUT_GENERAL
+                                                : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             c.transition(*depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
             bool first = c.scene_first_pass;
             VkRenderPass pass = c.render_pass(color->format, depth->format, first);

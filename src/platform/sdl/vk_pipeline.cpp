@@ -85,9 +85,9 @@ bool compile(Program &p)
        shaders therefore use the same offsets, including vec3/matrix arrays. */
     try {
         std::string vertex = declarations(p, p.vertex), fragment = declarations(p, p.fragment);
-        int offset = 0, sampler = 0;
+        int offset = 0, sampler = 0, input_attachment = 0;
         std::string block = "layout(std140,set=0,binding=0) uniform MoonUniforms {\n";
-        std::string textures;
+        std::string textures, fragment_inputs;
         for (auto &u : p.uniforms) {
             if (u.type == "sampler2D") {
                 if (sampler >= 8)
@@ -96,6 +96,18 @@ bool compile(Program &p)
                 u.sampler = sampler++;
                 textures += "layout(set=0,binding=" + std::to_string(u.sampler + 1) +
                             ") uniform sampler2D " + u.name + ";\n";
+                continue;
+            }
+            /* DATE framebuffer fetch: a subpass input backed by the colour
+               attachment. Input attachments live past the eight sampler
+               bindings, so the sampled units stay where the frontend binds them. */
+            if (u.type == "subpassInput") {
+                if (input_attachment >= 1)
+                    throw std::runtime_error("Vulkan input attachment limit exceeded");
+                p.input_attachment = true;
+                fragment_inputs += "layout(set=0,binding=9,input_attachment_index=" +
+                                   std::to_string(input_attachment++) + ") uniform subpassInput " +
+                                   u.name + ";\n";
                 continue;
             }
             int alignment = 4, size = 4;
@@ -136,7 +148,7 @@ bool compile(Program &p)
         /* Shared frontend uses ZERO_TO_ONE when reversed depth is enabled. */
         std::string prefix = "#version 450 core\n" + block + textures;
         vertex = prefix + vertex;
-        fragment = prefix + fragment;
+        fragment = prefix + fragment_inputs + fragment;
         p.final_vertex = vertex;
         p.final_fragment = fragment;
         static const bool initialized = glslang::InitializeProcess();
@@ -259,6 +271,11 @@ VkRenderPass Context::render_pass(VkFormat color, VkFormat depth, bool first)
     if (found != passes.end())
         return found->second;
     VkAttachmentDescription attachments[2]{};
+    /* DATE framebuffer fetch reads the colour attachment as a subpass input.
+       Color and input references must share one layout; GENERAL is the only
+       layout valid for both. Without the feature the pass is unchanged. */
+    VkImageLayout color_layout = raster_order ? VK_IMAGE_LAYOUT_GENERAL
+                                              : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     for (int i = 0; i < 2; i++) {
         attachments[i].format = i ? depth : color;
         attachments[i].samples = VK_SAMPLE_COUNT_1_BIT;
@@ -268,15 +285,20 @@ VkRenderPass Context::render_pass(VkFormat color, VkFormat depth, bool first)
         attachments[i].stencilLoadOp = attachments[i].loadOp;
         attachments[i].stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
         attachments[i].initialLayout = attachments[i].finalLayout =
-            i ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-              : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            i ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : color_layout;
     }
-    VkAttachmentReference color_ref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+    VkAttachmentReference color_ref{0, color_layout},
         depth_ref{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkAttachmentReference input_ref{0, VK_IMAGE_LAYOUT_GENERAL};
     VkSubpassDescription subpass{};
     subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
     subpass.colorAttachmentCount = 1;
     subpass.pColorAttachments = &color_ref;
+    if (raster_order) {
+        subpass.inputAttachmentCount = 1;
+        subpass.pInputAttachments = &input_ref;
+        subpass.flags |= VK_SUBPASS_DESCRIPTION_RASTERIZATION_ORDER_ATTACHMENT_COLOR_ACCESS_BIT_EXT;
+    }
     if (depth)
         subpass.pDepthStencilAttachment = &depth_ref;
     VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
@@ -440,6 +462,9 @@ VkPipeline pipeline(Context &c, Program &p, VkRenderPass pass, GLenum topology)
             color.colorWriteMask |= 1u << i;
     VkPipelineColorBlendStateCreateInfo blend{
         VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    if (c.raster_order)
+        blend.flags |=
+            VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT;
     blend.attachmentCount = 1;
     blend.pAttachments = &color;
     VkDynamicState states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
@@ -473,7 +498,7 @@ VkPipeline pipeline(Context &c, Program &p, VkRenderPass pass, GLenum topology)
     c.remember_pipeline(p, pass, topology);
     return result;
 }
-VkDescriptorSet Context::draw_descriptors(const Program &p)
+VkDescriptorSet Context::draw_descriptors(const Program &p, Image *input_attachment)
 {
     std::array<VkDescriptorImageInfo, 8> images{};
     /* Linking fixes the sampler list. Avoid scanning every material, matrix
@@ -506,11 +531,18 @@ VkDescriptorSet Context::draw_descriptors(const Program &p)
     }
     /* Descriptor contents depend on textures and uniform range, not on the
        draw's uniform slice. Dynamic offsets keep each draw's values distinct. */
-    std::array<uint64_t, 17> key{};
+    std::array<uint64_t, 19> key{};
     key[0] = p.values.size();
     for (unsigned i = 0; i < sampler_count; i++) {
         key[1 + i * 2] = (uint64_t)images[i].sampler;
         key[2 + i * 2] = (uint64_t)images[i].imageView;
+    }
+    VkDescriptorImageInfo input{};
+    if (p.input_attachment) {
+        input.imageView = input_attachment ? input_attachment->attachment : VK_NULL_HANDLE;
+        input.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        key[17] = (uint64_t)input.imageView;
+        key[18] = 1;
     }
     if (!uncached_descriptors) {
         if (last_set && last_set_key == key)
@@ -531,9 +563,10 @@ VkDescriptorSet Context::draw_descriptors(const Program &p)
     descriptor_count++;
     statistics.descriptor_builds++;
     VkDescriptorBufferInfo uniform_buffer{arena.handle, 0, p.values.size()};
-    std::array<VkWriteDescriptorSet, 9> writes{};
+    std::array<VkWriteDescriptorSet, 10> writes{};
     /* Unused shader bindings need no descriptor write. Course materials use
        only a subset of the shared layout's eight texture slots. */
+    unsigned write_count = sampler_count + 1;
     for (unsigned i = 0; i <= sampler_count; i++) {
         writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[i].dstSet = set;
@@ -546,7 +579,16 @@ VkDescriptorSet Context::draw_descriptors(const Program &p)
         else
             writes[i].pBufferInfo = &uniform_buffer;
     }
-    vkUpdateDescriptorSets(device, sampler_count + 1, writes.data(), 0, nullptr);
+    if (p.input_attachment) {
+        auto &write = writes[write_count++];
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = set;
+        write.dstBinding = 9;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+        write.pImageInfo = &input;
+    }
+    vkUpdateDescriptorSets(device, write_count, writes.data(), 0, nullptr);
     statistics.descriptor_updates++;
     /* Contents of a bound set changed: never trust the cached bind. */
     if (emitted.descriptor_valid && emitted.descriptor_set == set)
@@ -718,7 +760,7 @@ void Context::draw(GLenum topology, int first, int count)
             }
         }
     uint64_t descriptors_start = profile_draws ? SDL_GetPerformanceCounter() : 0;
-    VkDescriptorSet set = draw_descriptors(p);
+    VkDescriptorSet set = draw_descriptors(p, target);
     uint64_t pipeline_start = profile_draws ? SDL_GetPerformanceCounter() : 0;
     VkRenderPass pass = render_pass(target->format, z ? z->format : VK_FORMAT_UNDEFINED);
     VkImageView views[] = {target->attachment, z ? z->attachment : VK_NULL_HANDLE};
@@ -732,7 +774,8 @@ void Context::draw(GLenum topology, int first, int count)
            needs to be drained before the new target is entered. */
         if (pass_color || pass_depth)
             barrier("target switch");
-        transition(*target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        transition(*target, raster_order ? VK_IMAGE_LAYOUT_GENERAL
+                                         : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         if (z)
             transition(*z, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
         VkFramebuffer fb = target_framebuffer(*target, z, pass);

@@ -19,10 +19,11 @@ void Context::open_submission()
     VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     check(vkCreateSemaphore(device, &semaphore, nullptr, &acquired), "frame acquire semaphore");
     VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 8192},
-                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 65536}};
+                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 65536},
+                                    {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 8192}};
     VkDescriptorPoolCreateInfo descriptors_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     descriptors_info.maxSets = 8192;
-    descriptors_info.poolSizeCount = 2;
+    descriptors_info.poolSizeCount = 3;
     descriptors_info.pPoolSizes = sizes;
     check(vkCreateDescriptorPool(device, &descriptors_info, nullptr, &descriptor_pool),
           "frame descriptor pool");

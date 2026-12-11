@@ -173,7 +173,8 @@ std::shared_ptr<Image> Context::image(int w, int h, VkFormat format, int levels)
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                  (depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
-                        : VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+                        : VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                              (raster_order ? VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : 0));
     check(vkCreateImage(device, &info, nullptr, &im->handle), "vkCreateImage");
     if (texstats && (info.usage & VK_IMAGE_USAGE_SAMPLED_BIT)) {
         texstat_new_textures++;
@@ -1194,6 +1195,10 @@ extern "C" int moon_vk_render_active(void)
 {
     return moon::active != nullptr;
 }
+extern "C" int moon_vk_framebuffer_fetch(void)
+{
+    return moon::active && moon::active->raster_order ? 1 : 0;
+}
 extern "C" void moon_vk_prepare_sampled(unsigned id)
 {
     using namespace moon;
@@ -1251,14 +1256,41 @@ extern "C" int moon_vk_render_open(SDL_Window *window)
         std::vector<const char *> extensions(count);
         if (!SDL_Vulkan_GetInstanceExtensions(window, &count, extensions.data()))
             throw std::runtime_error(SDL_GetError());
+        /* The DATE capability probe needs the features2 query. The instance is
+           still 1.0, so enable its 1.1 predecessor when the loader has it. */
+        std::vector<std::string> instance_extension_names;
+        for (unsigned i = 0; i < count; i++)
+            instance_extension_names.push_back(extensions[i]);
+        bool have_properties2 = false;
+        uint32_t available_instances = 0;
+        vkEnumerateInstanceExtensionProperties(nullptr, &available_instances, nullptr);
+        std::vector<VkExtensionProperties> available_instance_extensions(available_instances);
+        vkEnumerateInstanceExtensionProperties(nullptr, &available_instances,
+                                               available_instance_extensions.data());
+        for (const auto &extension : available_instance_extensions)
+            if (!strcmp(extension.extensionName,
+                        VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME))
+                have_properties2 = true;
+        if (have_properties2) {
+            bool already_enabled = false;
+            for (const auto &name : instance_extension_names)
+                if (name == VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)
+                    already_enabled = true;
+            if (!already_enabled)
+                instance_extension_names.push_back(
+                    VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+        }
+        std::vector<const char *> instance_extension_pointers;
+        for (const auto &name : instance_extension_names)
+            instance_extension_pointers.push_back(name.c_str());
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.pApplicationName = "Moon Engine";
         app.pEngineName = "Moon Engine";
         app.apiVersion = VK_API_VERSION_1_0;
         VkInstanceCreateInfo instance{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
         instance.pApplicationInfo = &app;
-        instance.enabledExtensionCount = count;
-        instance.ppEnabledExtensionNames = extensions.data();
+        instance.enabledExtensionCount = (uint32_t)instance_extension_pointers.size();
+        instance.ppEnabledExtensionNames = instance_extension_pointers.data();
         check(vkCreateInstance(&instance, nullptr, &c.instance), "vkCreateInstance");
         volkLoadInstance(c.instance);
         if (!SDL_Vulkan_CreateSurface(window, c.instance, &c.surface))
@@ -1294,6 +1326,44 @@ extern "C" int moon_vk_render_open(SDL_Window *window)
         vkGetPhysicalDeviceFeatures(c.physical, &available);
         if (!available.independentBlend)
             throw std::runtime_error("Vulkan device lacks independentBlend");
+        /* DATE capability probe: extension presence plus the colour-access
+           feature that would let the material shader read the attachment it
+           is writing instead of blitting it into dest_tex. */
+        uint32_t device_extension_count = 0;
+        vkEnumerateDeviceExtensionProperties(c.physical, nullptr, &device_extension_count,
+                                             nullptr);
+        std::vector<VkExtensionProperties> device_extensions(device_extension_count);
+        vkEnumerateDeviceExtensionProperties(c.physical, nullptr, &device_extension_count,
+                                             device_extensions.data());
+        bool raster_order_extension = false;
+        for (const auto &extension : device_extensions) {
+            if (!strcmp(extension.extensionName,
+                        VK_EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXTENSION_NAME))
+                raster_order_extension = true;
+            if (!strcmp(extension.extensionName,
+                        VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME))
+                c.dynamic_local_read = true;
+        }
+        if (raster_order_extension) {
+            VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT access{
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT};
+            VkPhysicalDeviceFeatures2 features2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            features2.pNext = &access;
+            if (have_properties2 && vkGetPhysicalDeviceFeatures2KHR)
+                vkGetPhysicalDeviceFeatures2KHR(c.physical, &features2);
+            else if (vkGetPhysicalDeviceFeatures2)
+                vkGetPhysicalDeviceFeatures2(c.physical, &features2);
+            c.raster_order = access.rasterizationOrderColorAttachmentAccess == VK_TRUE;
+        }
+        bool raster_order_capability = c.raster_order;
+#if defined(__ANDROID__)
+        /* Android keeps the copy path: this work is scoped to the PC targets. */
+        c.raster_order = false;
+#endif
+        if (getenv("MOON_VK_COUNTS") || getenv("MOON_VK_DATE_PROBE"))
+            fprintf(stderr, "vk date: raster_order=%d dynamic_local_read=%d device=%s\n",
+                    raster_order_capability ? 1 : 0, c.dynamic_local_read ? 1 : 0,
+                    c.properties.deviceName);
         float priority = 1;
         VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
         queue.queueFamilyIndex = c.family;
@@ -1304,25 +1374,53 @@ extern "C" int moon_vk_render_open(SDL_Window *window)
         features.samplerAnisotropy = available.samplerAnisotropy;
         c.sampler_anisotropy = available.samplerAnisotropy != VK_FALSE;
         const char *swapchain = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+        const char *enabled_extensions[2] = {swapchain, nullptr};
+        unsigned enabled_extension_count = 1;
+        VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT access_feature{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT};
+        access_feature.rasterizationOrderColorAttachmentAccess = VK_TRUE;
         VkDeviceCreateInfo device{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         device.queueCreateInfoCount = 1;
         device.pQueueCreateInfos = &queue;
         device.pEnabledFeatures = &features;
-        device.enabledExtensionCount = 1;
-        device.ppEnabledExtensionNames = &swapchain;
-        check(vkCreateDevice(c.physical, &device, nullptr, &c.device), "vkCreateDevice");
+        if (c.raster_order) {
+            enabled_extensions[enabled_extension_count++] =
+                VK_EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXTENSION_NAME;
+            device.pNext = &access_feature;
+        }
+        device.enabledExtensionCount = enabled_extension_count;
+        device.ppEnabledExtensionNames = enabled_extensions;
+        VkResult device_created = vkCreateDevice(c.physical, &device, nullptr, &c.device);
+        if (device_created != VK_SUCCESS && c.raster_order) {
+            /* The feature was reported but the device refused it: fall back to
+               the blit path rather than losing the renderer. */
+            c.raster_order = false;
+            device.pNext = nullptr;
+            device.enabledExtensionCount = 1;
+            device_created = vkCreateDevice(c.physical, &device, nullptr, &c.device);
+            fprintf(stderr, "vk date: rasterization-order access unavailable; copy path\n");
+        }
+        check(device_created, "vkCreateDevice");
         volkLoadDevice(c.device);
         vkGetDeviceQueue(c.device, c.family, 0, &c.queue);
-        std::array<VkDescriptorSetLayoutBinding, 9> bindings{};
-        for (unsigned i = 0; i < bindings.size(); i++) {
+        std::array<VkDescriptorSetLayoutBinding, 10> bindings{};
+        unsigned binding_count = 9;
+        for (unsigned i = 0; i < 9; i++) {
             bindings[i].binding = i;
             bindings[i].descriptorCount = 1;
             bindings[i].descriptorType = i ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
                                            : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
             bindings[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
         }
+        if (c.raster_order) {
+            bindings[9].binding = 9;
+            bindings[9].descriptorCount = 1;
+            bindings[9].descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+            bindings[9].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+            binding_count = 10;
+        }
         VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        layout.bindingCount = (uint32_t)bindings.size();
+        layout.bindingCount = binding_count;
         layout.pBindings = bindings.data();
         check(vkCreateDescriptorSetLayout(c.device, &layout, nullptr, &c.descriptors),
               "vkCreateDescriptorSetLayout");

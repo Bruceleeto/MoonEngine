@@ -55,6 +55,9 @@ struct Program {
     uint64_t fingerprint = 0;
     int dump_id = -1;
     bool linked = false, vertex_id = false;
+    /* The fragment shader reads its own colour attachment (DATE framebuffer
+       fetch): binding 9 is an input attachment, not a sampled image. */
+    bool input_attachment = false;
     std::array<bool, 16> inputs = {};
 };
 struct Attribute {
@@ -96,7 +99,7 @@ struct FrameResources {
     std::vector<VkFramebuffer> transient_targets;
     std::vector<std::shared_ptr<Image>> retired_images;
     std::vector<Buffer> retired_buffers;
-    std::map<std::array<uint64_t, 17>, VkDescriptorSet> draw_sets;
+    std::map<std::array<uint64_t, 19>, VkDescriptorSet> draw_sets;
     bool pending = false, timing_written = false;
 };
 using PipelineRecipe = std::array<uint64_t, 117>;
@@ -161,9 +164,12 @@ struct Context {
     bool surface_lost = false, surface_error_reported = false;
     bool stream_geometry = false, uncached_descriptors = false, split_present = false,
          transient_framebuffers = false;
+    /* DATE framebuffer fetch: the device exposes rasterization-order colour
+       attachment access, so the colour attachment can be read in-shader. */
+    bool raster_order = false, dynamic_local_read = false;
     /* MOON_VK_NO_BINDCACHE: re-issue every descriptor bind for A/B. */
     bool no_bind_cache = false;
-    std::map<std::array<uint64_t, 17>, VkDescriptorSet> draw_sets;
+    std::map<std::array<uint64_t, 19>, VkDescriptorSet> draw_sets;
     bool repeat_commands = false, profile_draws = false;
     int draw_source = 0;
     uint64_t last_batch_pipeline = 0, last_batch_set = 0;
@@ -212,7 +218,7 @@ struct Context {
     std::array<Image *, 16> unit_image{};
     /* Last descriptor set of this submission and its key. */
     VkDescriptorSet last_set = VK_NULL_HANDLE;
-    std::array<uint64_t, 17> last_set_key{};
+    std::array<uint64_t, 19> last_set_key{};
     std::map<unsigned, std::vector<uint8_t>> buffers;
     std::map<unsigned, bool> static_buffers;
     std::map<unsigned, Buffer> vertex_buffers;
@@ -270,7 +276,7 @@ struct Context {
     VkRenderPass render_pass(VkFormat color, VkFormat depth, bool first = false);
     void blit(Image &source, Image &dest, int sx0, int sy0, int sx1, int sy1, int dx0, int dy0,
               int dx1, int dy1, bool linear, bool depth = false);
-    VkDescriptorSet draw_descriptors(const Program &program);
+    VkDescriptorSet draw_descriptors(const Program &program, Image *input_attachment);
     VkFramebuffer target_framebuffer(Image &color, Image *depth, VkRenderPass pass);
     void bind_draw_state(VkPipeline pipeline, const VkViewport &viewport, const VkRect2D &clip,
                          unsigned bindings, const std::array<VkBuffer, 16> &vertices,
