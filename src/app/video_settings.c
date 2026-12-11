@@ -292,7 +292,7 @@ void video_settings_init(video_settings *s, int persist, const char *config_file
     s->current.car_shadows = moon_options_int(&s->store, "graphics.car_shadows", enhanced, 0, 1);
     s->current.material_shading = moon_options_int(
         &s->store, "graphics.material_shading", strcmp(s->store.preset, "Performance") ? enhanced : 0, 0, 1);
-    s->current.reflection_quality = moon_options_int(&s->store, "graphics.reflection_quality", enhanced, 0, 2);
+    s->current.reflection_quality = moon_options_int(&s->store, "graphics.reflection_quality", enhanced, 0, 3);
     s->current.shadow_maps = moon_options_int(&s->store, "graphics.shadow_maps", enhanced * 2, 0, 3);
     s->current.modern_lighting = moon_options_int(
         &s->store, "graphics.modern_lighting", strcmp(s->store.preset, "Performance") ? enhanced : 0, 0, 1);
@@ -599,7 +599,7 @@ static const char *const vs_cycle[]={"Fixed","Real Time","60x"};
 static const char *const vs_modern_lighting[] = {"Off", "On"};
 static const char *const vs_shadow_filter[] = {"Soft", "Fast"};
 static const char *const vs_shadow_maps[] = {"Off (Original)", "Low 512", "High 1024", "Ultra 2048"};
-static const char *const vs_reflection_quality[] = {"Original 128", "High 256", "Ultra 512"};
+static const char *const vs_reflection_quality[] = {"Original 128", "High 256", "Ultra 512", "Off"};
 static const char *const vs_material_shading[] = {"Original", "Per-Pixel"};
 static const char *const vs_car_shadows[] = {"Original", "Projected"};
 static const char *const vs_texture_filtering[] = {"Original", "Trilinear", "Anisotropic 4x", "Anisotropic 8x", "Anisotropic 16x"};
@@ -661,7 +661,7 @@ static const video_setting_info vs_info_values[VS_COUNT] = {
 
     {"Legacy", "Car Shadows", "Project the car geometry onto the local ground. Original keeps the authored shadow volume.", 2, vs_car_shadows},
     {"Legacy", "Material Shading", "Evaluate authored lighting and reflection normals per pixel. Original retains vertex sampling.", 2, vs_material_shading},
-    {"Quality", "Reflection Quality", "Resolution of generated race/replay and studio reflections; higher levels cost GPU time.", 3, vs_reflection_quality},
+    {"Quality", "Reflection Quality", "Resolution of generated race/replay and studio reflections; higher levels cost GPU time. Off skips the generated reflection.", 4, vs_reflection_quality},
     {"Legacy", "Shadow Maps", "Nearby car depth shadows on the course and car; higher levels cost GPU time.", 4, vs_shadow_maps},
     {"Quality", "Realistic Lighting", "Sun/sky illumination, material response, contact shading and HDR. Off restores original lighting.", 2, vs_modern_lighting},
     {"Quality","Realistic Skybox","Clouds, atmosphere, sun, moon and stars in one system. Off restores the disc sky.",2,vs_off_on},
@@ -2410,7 +2410,7 @@ void video_settings_attach(video_settings *s, menu *m)
         toggle, toggle, toggle,      toggle,  toggle,  toggle, toggle,    vs_aa,  vs_scale, toggle, vs_texture_filtering, vs_car_shadows, vs_material_shading, vs_reflection_quality, vs_shadow_maps, vs_modern_lighting,vs_off_on,vs_hours,vs_cycle,vs_off_on,vs_rays,toggle,toggle,toggle,toggle,toggle,toggle,toggle,controller_tiles,toggle,toggle,vs_shadow_filter,vs_preview_mode,one_open};
     int counts[] = {video_setting(VS_ASPECT)->count, video_setting(VS_FULLSCREEN)->count,
                     video_setting(VS_RESOLUTION)->count, 3, 5, 2, 5, 2,
-                    VS_MENU_MODIFIED + 1, 9, 2, 2, 2, 2, 2, 2, 2, 5, 6, 2, 5, 2, 2, 3, 4, 2, 2, 25, 3, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
+                    VS_MENU_MODIFIED + 1, 9, 2, 2, 2, 2, 2, 2, 2, 5, 6, 2, 5, 2, 2, 4, 4, 2, 2, 25, 3, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
 #ifdef __SWITCH__
     const char *scene_sizes[]={"Classic","Balanced","Performance"};
     names[7]="SceneResolution"; titles[7]="3D Resolution"; titles[8]="Preset";

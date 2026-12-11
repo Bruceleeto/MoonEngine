@@ -178,10 +178,13 @@ int r3d_shadow_map_size(void)
 }
 void r3d_reflection_quality(int mode)
 {
-    pc_submission.reflection_quality = mode >= 0 && mode <= 2 ? mode : 0;
+    pc_submission.reflection_quality = mode >= 0 && mode <= 3 ? mode : 0;
 }
 int r3d_reflection_size(void)
 {
+    /* Stored 3 is Off: no generated reflection target at all. */
+    if (pc_submission.reflection_quality == 3)
+        return 0;
     return 128 << pc_submission.reflection_quality;
 }
 void r3d_material_shading(int enabled)

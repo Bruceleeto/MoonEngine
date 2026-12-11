@@ -2630,6 +2630,24 @@ static void course_reflection(race_view *v, const float centre[3], const r3d_vie
 #if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST) && !defined(__ANDROID__)
     env_size = r3d_reflection_size();
 #endif
+    /* Off: no generated reflection target and no six-view pass. The paint falls
+       back to the disc's authored environment, as it does before the map exists. */
+    if (env_size <= 0) {
+        if (v->reflection_size != 0) {
+#ifndef MOON_DEKO3D
+            r3d_gpu_environment(0, 0, 0);
+#endif
+            switch_gpu_image_destroy(v->gpu_env);
+            v->gpu_env = NULL;
+            free(v->env_faces);
+            v->env_faces = NULL;
+            free(v->env_map.rgba);
+            memset(&v->env_map, 0, sizeof v->env_map);
+            v->reflection_size = 0;
+        }
+        v->env_ok = 0;
+        return;
+    }
     /* P: resize only on a quality change, retaining the same six views/remap. */
     if (v->reflection_size != env_size) {
 #ifndef MOON_DEKO3D

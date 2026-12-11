@@ -25,8 +25,8 @@ static void showroom_reflection_resize(showroom *s)
 static const tex1_image *showroom_reflection_compose(showroom *s, float time)
 {
     s->pc_env_ready = 0;
-    if (s->reflection_size == ENV_SIZE || !s->gpu || !r3d_resident_reflections() ||
-        s->panel_ready != 1 || !s->light)
+    if (s->reflection_size <= 0 || s->reflection_size == ENV_SIZE || !s->gpu ||
+        !r3d_resident_reflections() || s->panel_ready != 1 || !s->light)
         return compose_env(s, time);
     if (!s->pc_env)
         s->pc_env = switch_gpu_mix_create(s->reflection_size, s->reflection_size,

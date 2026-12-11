@@ -120,6 +120,8 @@ int main(int argc, char **argv)
         free(images[i]);
     r3d_reflection_quality(99);
     CHECK(r3d_reflection_size()==128);
+    r3d_reflection_quality(3);
+    CHECK(r3d_reflection_size()==0);
     r3d_mesh_destroy(mesh);
     plat_video_shutdown();
     puts("PASS generated detail, all resolutions, invalid mode and Original restoration");
