@@ -1234,6 +1234,92 @@ static int idle(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_val *arg
     *ret = ah_int(0);
     return 0;
 }
+/* Put a whole options set back into the page's choice widgets. The preset rows and
+   the preset-file preview use this so the page never keeps a second copy of the
+   values: the options are the source. */
+static void choices_from_options(video_settings *s, const pc_video_options *v)
+{
+#ifdef __SWITCH__
+    (void)s;
+    (void)v;
+#else
+    s->choices[0]->focus_index = v->aspect;
+    s->choices[1]->focus_index = v->video.fullscreen;
+    s->choices[2]->focus_index = video_setting_get(s, VS_RESOLUTION);
+#ifndef __ANDROID__
+    s->choices[3]->focus_index = v->filter;
+    s->choices[4]->focus_index = (v->text + 12) / 25;
+    s->choices[6]->focus_index = v->video.upscale;
+    s->choices[7]->focus_index = v->desktop;
+    s->choices[9]->focus_index = v->edge_pan;
+    s->choices[10]->focus_index = v->input_hints;
+    s->choices[11]->focus_index = v->spatial_visibility;
+    s->choices[12]->focus_index = v->resident_reflections;
+    s->choices[13]->focus_index = v->main_menu;
+    s->choices[14]->focus_index = v->smooth_cursor;
+    s->choices[15]->focus_index = v->hover_feedback;
+    s->choices[16]->focus_index = v->compact_cars;
+    s->choices[17]->focus_index = v->antialiasing;
+    {
+        static const int scales[] = {35, 50, 65, 75, 100, 125};
+        int at = 4;
+        for (int k = 0; k < 6; k++)
+            if (scales[k] == v->scene_scale)
+                at = k;
+        s->choices[18]->focus_index = at;
+    }
+    s->choices[19]->focus_index = v->texture_smoothing;
+    s->choices[20]->focus_index = v->texture_filtering;
+    s->choices[21]->focus_index = v->car_shadows;
+    s->choices[22]->focus_index = v->material_shading;
+    s->choices[23]->focus_index = v->reflection_quality;
+    s->choices[24]->focus_index = v->shadow_maps;
+    s->choices[25]->focus_index = v->modern_lighting;
+    s->choices[26]->focus_index = v->daylight;
+    s->choices[27]->focus_index = v->solar_hour;
+    s->choices[28]->focus_index = v->solar_cycle;
+    s->choices[29]->focus_index = v->hdr;
+    s->choices[30]->focus_index = v->sun_rays;
+    s->choices[31]->focus_index = v->preset_tools;
+    s->choices[32]->focus_index = v->save_tools;
+    s->choices[33]->focus_index = v->ambient_occlusion;
+    s->choices[37]->focus_index = v->graphics_swap;
+    s->choices[38]->focus_index = v->controller_tiles;
+    s->choices[39]->focus_index = v->car_lamps;
+    s->choices[40]->focus_index = v->night_sky;
+    s->choices[41]->focus_index = s->tweaks_open;
+    s->choices[42]->focus_index = v->speed_fov;
+    {
+        int at = 0;
+        for (int k = 0; k < 12; k++)
+            if (vs_fov_degrees_values[k] <= v->speed_fov_degrees)
+                at = k;
+        s->choices[43]->focus_index = at;
+    }
+    s->choices[44]->focus_index = v->speed_cam_lag;
+    s->choices[45]->focus_index = v->speed_shake;
+    s->choices[46]->focus_index = v->speed_wind;
+    s->choices[47]->focus_index = v->speed_road_roar;
+    s->choices[48]->focus_index = v->speed_blur;
+    {
+        int at = 0;
+        for (int k = 0; k < 10; k++)
+            if (vs_blur_amount_values[k] <= v->speed_blur_amount)
+                at = k;
+        s->choices[49]->focus_index = at;
+    }
+    s->choices[50]->focus_index = v->speed_vignette;
+    s->choices[51]->focus_index = v->discord_presence;
+    s->choices[52]->focus_index = v->skip_intro;
+    s->choices[53]->focus_index = v->assist_line;
+    s->choices[57]->focus_index = v->shadow_filter;
+    s->choices[tweak_row_index(VS_PHANTOM_OPPONENTS)]->focus_index = v->phantom_opponents;
+    s->choices[tweak_row_index(VS_FIELD_SIZE)]->focus_index =
+        video_setting_get(s, VS_FIELD_SIZE);
+#endif
+#endif
+}
+
 static int changed(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_val *argv, ah_val *ret)
 {
     (void)vm;
@@ -1279,47 +1365,27 @@ static int changed(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_val *
         int preset = s->choices[8]->focus_index, enhanced = preset != 0;
         s->personal_preset[0]=0; s->personal_modified=0;
         s->preset_draft = preset;
+        /* The preset's own values are the source. Fill the draft from the preset,
+           then the widgets from the draft, then read the draft once; never copy a
+           stored value over the preset value in this path. */
+        video_settings_preset_values(&s->draft, preset);
+        choices_from_options(s, &s->draft);
 #ifndef __ANDROID__
-        s->choices[31]->focus_index = enhanced;
-        s->choices[32]->focus_index = enhanced;
         if (!enhanced)
             s->choices[34]->focus_index = 0; /* Classic: the disc's music only */
         s->choices[35]->focus_index = s->choices[36]->focus_index = enhanced;
-        s->choices[39]->focus_index=enhanced;s->choices[40]->focus_index=enhanced;
-        s->choices[37]->focus_index = s->choices[38]->focus_index = enhanced;
-        s->choices[17]->focus_index = enhanced ? 4 : 0;
-        s->choices[18]->focus_index = preset == 3 ? 2 : 4;
-        s->choices[19]->focus_index = enhanced;
-        s->choices[20]->focus_index = enhanced ? 3 : 0;
-        s->choices[21]->focus_index = enhanced;
-        s->choices[22]->focus_index = enhanced;
-        s->choices[23]->focus_index = enhanced;
-        s->choices[24]->focus_index = enhanced * 2;
-        s->choices[25]->focus_index = enhanced;
-        s->choices[26]->focus_index=enhanced;s->choices[27]->focus_index=enhanced?24:5;s->choices[28]->focus_index=enhanced;s->choices[29]->focus_index=enhanced;s->choices[30]->focus_index=0;s->choices[33]->focus_index=enhanced;
-        s->choices[57]->focus_index = preset==2;
-        s->choices[42]->focus_index=enhanced;s->choices[43]->focus_index=enhanced?4:0;
-        s->choices[44]->focus_index=enhanced;s->choices[45]->focus_index=enhanced;
-        s->choices[46]->focus_index=enhanced;s->choices[47]->focus_index=enhanced;
-        s->choices[48]->focus_index=enhanced;s->choices[49]->focus_index=enhanced?4:0;
-        s->choices[50]->focus_index=enhanced;
-        s->choices[53]->focus_index=0; /* the assist line is never a preset default */
-#endif
+        s->choices[53]->focus_index = 0; /* the assist line is never a preset default */
+#else
+        s->draft.input_hints = s->draft.main_menu = enhanced;
+        s->draft.smooth_cursor = s->draft.hover_feedback = enhanced;
         s->choices[3]->focus_index = enhanced ? 0 : 2;
         s->choices[4]->focus_index = 0;
         s->choices[6]->focus_index = 0;
         s->choices[7]->focus_index = enhanced;
         s->choices[9]->focus_index = enhanced;
-        s->choices[10]->focus_index = enhanced;
-        s->choices[13]->focus_index = enhanced;
-        s->choices[14]->focus_index = enhanced;
-        s->choices[15]->focus_index = enhanced;
-        s->choices[16]->focus_index = enhanced;
         s->choices[11]->focus_index = enhanced;
         s->choices[12]->focus_index = enhanced;
-#ifdef __ANDROID__
-        s->draft.input_hints = s->draft.main_menu = enhanced;
-        s->draft.smooth_cursor = s->draft.hover_feedback = enhanced;
+        s->choices[16]->focus_index = enhanced;
         s->choices[10]->focus_index = 1;
         s->choices[13]->focus_index = 2;
         s->choices[14]->focus_index = 0;
