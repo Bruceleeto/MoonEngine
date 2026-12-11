@@ -8274,6 +8274,12 @@ int main(int argc, char **argv)
         cpu_fence_begin0 = cpu_begin_t0 ? moon_frame_profile_get(MOON_FP_FENCEWAIT) : 0;
         cpu_hud_begin0 = cpu_begin_t0 ? moon_frame_profile_get(MOON_FP_HUD) : 0;
         int cpu_begin_ran = 0;
+        int car_ready = 1;
+        int scene_layer = race_active || driving == 2 ||
+                          (!notice_active && mn && page_below_popup(mn, "CarRoot"));
+        /* The scene ends with a blit that covers the whole window, so the
+           window clear underneath it is a full-screen pass with no reader. */
+        plat_video_set_next_frame_covered(scene_layer);
         {
             const char *sk = getenv("MOON_STUDIO_SKIP");
             if (!(sk && strstr(sk, "frame"))) {
@@ -8298,9 +8304,6 @@ int main(int argc, char **argv)
             cpu_hud_draw0 = moon_frame_profile_get(MOON_FP_HUD);
         }
         SWP_PUSH(SWP_SCENE);
-        int car_ready = 1;
-        int scene_layer = race_active || driving == 2 ||
-                          (!notice_active && mn && page_below_popup(mn, "CarRoot"));
         if (scene_layer)
             video_begin_scene();
         if (driving == 2) {

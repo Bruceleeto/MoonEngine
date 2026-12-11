@@ -426,6 +426,10 @@ void video_flush2d(void)
 {
     draw_batch();
 }
+void plat_video_set_next_frame_covered(int covered)
+{
+    (void)covered;
+}
 void plat_video_begin_frame(void)
 {
     nd_begin();

@@ -68,6 +68,9 @@ struct SDL_Window;
 struct SDL_Window *plat_video_window(void);
 struct SDL_Window *plat_video_acquire_window(const plat_video_desc *desc);
 void plat_video_begin_frame(void);
+/* The next frame's whole window will be covered by the opaque scene blit, so
+   its background clear is redundant. Consumed by the next begin_frame. */
+void plat_video_set_next_frame_covered(int covered);
 void plat_video_end_frame(void);
 void plat_video_shutdown(void);
 

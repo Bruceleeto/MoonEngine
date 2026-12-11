@@ -800,8 +800,15 @@ void plat_set_clip(float x, float y, float w, float h)
     glScissor(sx, sy, sw > 0 ? sw : 0, sh > 0 ? sh : 0);
 }
 
+static int next_frame_covered;
+void plat_video_set_next_frame_covered(int covered)
+{
+    next_frame_covered = covered != 0;
+}
 void plat_video_begin_frame(void)
 {
+    int covered = next_frame_covered;
+    next_frame_covered = 0;
     scene_frame_has_content = 0;
     moon_vk_gpu_mark("frame_begin");
     /* Native UI advances at 60 Hz. A high-refresh display or disabled swap
@@ -851,7 +858,8 @@ void plat_video_begin_frame(void)
     /* A prior transparent draw may leave writes disabled; glClear respects it. */
     glDepthMask(GL_TRUE);
     glClearDepth(GL_DEPTH_FAR);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    if (!covered)
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     SWP_POP();
 }
 
