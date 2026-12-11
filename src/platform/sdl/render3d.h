@@ -169,6 +169,11 @@ void r3d_begin(float x, float y, float w, float h, const tex1_image *environment
    at the next r3d_begin. */
 void r3d_environment_changed(void);
 void r3d_draw(r3d_mesh *mesh, const r3d_view *view);
+/* Run a mesh's wheel-blur accumulation now (into its own small targets, which
+   do not read the scene), so a frame can emit every wheel pair before its
+   scene draws. The later draw recomputes the same angle and hits the cache;
+   only the render-pass boundaries move, no pixels. */
+void r3d_wheel_prepare(r3d_mesh *mesh, const r3d_view *view);
 /* Reuse a rigid single-material vertex buffer for small procedural props.
    No allocation, texture upload or GPU readback during updates. */
 int r3d_mesh_update_positions(r3d_mesh *mesh, const float (*positions)[3], unsigned vertices,

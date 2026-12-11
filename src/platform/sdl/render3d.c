@@ -1771,24 +1771,15 @@ static void date_rect(const r3d_view *view, const r3d_group *g, int skinned, int
     if (py1 < rect[3])
         rect[3] = py1 > rect[1] ? (int)ceilf(py1) : rect[1];
 }
-static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *lights)
+/* 004522D8 +A8..+C0: exp(-20 * screen displacement). The PC camera
+   projection supplies screen XY here; its equivalence to the original
+   vf24..27 projection is still A, not an EE proof. `commit` advances the
+   per-mesh previous-screen sample. The draw commits it; a pre-pass reads it
+   without advancing, so the later draw recomputes the same angle. */
+static float wheel_blur_angle(r3d_mesh *mesh, const r3d_view *view, int commit)
 {
-    if (!mesh || !program)
-        return;
-    SWP_PUSH(SWP_GL);
-#if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST) && !defined(__ANDROID__)
-    int cloud_ready=cloud_cache_prepare(view);
-    int environment_ready=environment_cache_prepare(view);
-#endif
-    float planes[6][4];
-    r3d_frustum(view, projection_x, planes);
-    static r3d_env_slot no_cull;
-    int cull = !r3d_env_flag("MOON_DISABLE_CULL", &no_cull);
     float wheel_angle = view->wheel_interval;
     if (view->wheel_blur > 1) {
-        /* 004522D8 +A8..+C0: exp(-20 * screen displacement). The PC
-           camera projection supplies screen XY here; its equivalence to
-           the original vf24..27 projection is still A, not an EE proof. */
         float delta[3], screen[2];
         for (int k = 0; k < 3; k++)
             delta[k] = view->pos[k] - view->cam[k];
@@ -1803,10 +1794,18 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                       dy = screen[1] - mesh->wheel_screen[1];
                 wheel_angle *= expf(-20 * sqrtf(dx * dx + dy * dy));
             }
-            memcpy(mesh->wheel_screen, screen, sizeof screen);
-            mesh->wheel_screen_valid = 1;
+            if (commit) {
+                memcpy(mesh->wheel_screen, screen, sizeof screen);
+                mesh->wheel_screen_valid = 1;
+            }
         }
     }
+    return wheel_angle;
+}
+
+static void wheel_blur_accumulate(r3d_mesh *mesh, const r3d_view *view,
+                                  const float planes[6][4], int cull, float wheel_angle)
+{
     if (view->wheel_blur > 1 && isfinite(view->wheel_interval)) {
         for (int i = 0; i < mesh->ngroups; i++) {
             r3d_group *g = &mesh->groups[i];
@@ -1818,6 +1817,39 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
             wheel_accumulate(&mesh->textures[texture], view->wheel_blur, wheel_angle);
         }
     }
+}
+
+/* PC: run a mesh's wheel-blur accumulation ahead of the scene pass, into its
+   own small targets that do not read the scene. The later draw recomputes the
+   same angle against the same previous sample and reports a cache hit, so the
+   pixels are unchanged; only the render-pass boundaries move. */
+void r3d_wheel_prepare(r3d_mesh *mesh, const r3d_view *view)
+{
+    if (!mesh || !program || view->wheel_blur <= 1)
+        return;
+    float planes[6][4];
+    r3d_frustum(view, projection_x, planes);
+    static r3d_env_slot no_cull;
+    int cull = !r3d_env_flag("MOON_DISABLE_CULL", &no_cull);
+    float wheel_angle = wheel_blur_angle(mesh, view, 0);
+    wheel_blur_accumulate(mesh, view, planes, cull, wheel_angle);
+}
+
+static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *lights)
+{
+    if (!mesh || !program)
+        return;
+    SWP_PUSH(SWP_GL);
+#if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST) && !defined(__ANDROID__)
+    int cloud_ready=cloud_cache_prepare(view);
+    int environment_ready=environment_cache_prepare(view);
+#endif
+    float planes[6][4];
+    r3d_frustum(view, projection_x, planes);
+    static r3d_env_slot no_cull;
+    int cull = !r3d_env_flag("MOON_DISABLE_CULL", &no_cull);
+    float wheel_angle = wheel_blur_angle(mesh, view, 1);
+    wheel_blur_accumulate(mesh, view, planes, cull, wheel_angle);
     glUseProgram(program);
 #if defined(__SWITCH__) || defined(MOON_SWITCH_RENDER_TEST)
     static r3d_env_slot shader_reference;

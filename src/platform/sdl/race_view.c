@@ -2302,7 +2302,20 @@ static void pit_mounted_place(const gt4_pit_crew *pit, unsigned role, r3d_view *
     if (pit && pit->stage && gt4_pit_mounted_matrix(pit, role, m))
         memcpy(w->pos, m + 12, 12);
 }
-/* the lights the cars are drawn with this frame (the course's, or none) */
+/* The pose a mounted wheel is drawn with: the car's place, the wheel's own
+   hub, spin/camber/steer, the pit mount's height and the blur's angle. Shared
+   by the draw and the frame's wheel-blur pre-pass so both compute it once. */
+static void car_wheel_view(const car_model *a, const r3d_view *car, const float wheels[4][3],
+                           const float snapshot[4][8], const float interval[4],
+                           int wheel_samples, int i, const gt4_pit_crew *pit, r3d_view *w)
+{
+    wheel_place(a, wheels[i], snapshot ? snapshot[i] : NULL, i, car, w);
+    float degrees = interval ? interval[i] : 0;
+    pit_mounted_place(pit, (unsigned)(i ^ 1), w);
+    w->wheel_blur = wheel_samples > 1 ? wheel_samples : gt4_wheel_motion_blurred(degrees);
+    w->wheel_interval = gt4_wheel_motion_radians(degrees);
+}
+/* The lights the cars are drawn with this frame (the course's, or none) */
 static const r3d_lights *car_lights;
 static void car_draw(r3d_mesh *mesh, const r3d_view *view)
 {
@@ -2543,12 +2556,7 @@ static void draw_car(race_view *owner, const race_asset *env, const car_meshes *
                 if (draw_pit_tire(pit, (unsigned)(i ^ 1), car, m->wheel[i]))
                     continue;
                 r3d_view w;
-                wheel_place(a, wheels[i], snapshot ? snapshot[i] : NULL, i, car, &w);
-                float degrees = interval ? interval[i] : 0;
-                pit_mounted_place(pit, (unsigned)(i ^ 1), &w);
-                w.wheel_blur =
-                    wheel_samples > 1 ? wheel_samples : gt4_wheel_motion_blurred(degrees);
-                w.wheel_interval = gt4_wheel_motion_radians(degrees);
+                car_wheel_view(a, car, wheels, snapshot, interval, wheel_samples, i, pit, &w);
                 car_draw(m->wheel[i], &w);
             }
         }
@@ -2556,6 +2564,31 @@ static void draw_car(race_view *owner, const race_asset *env, const car_meshes *
     } else {
         car_draw(m->car, car);
         video_profile_bucket(VIDEO_BUCKET_BODY, plat_time_ns() - body_start);
+    }
+}
+/* Emit a posed car's wheel-blur accumulation now, before the scene draws, so
+   the small wheel targets are not interleaved with the scene target. The
+   later draw recomputes the same angle and hits the cache. A pit wheel that is
+   replaced by its prop is skipped; the draw then accumulates it inline. */
+static void prepare_car_wheels(const car_meshes *m, const car_model *a, const r3d_view *car,
+                               int posed, const float wheels[4][3], const float snapshot[4][8],
+                               const float interval[4], int wheel_samples,
+                               const gt4_pit_crew *pit)
+{
+    /* The draw uses the whole car model when it has no split body or no wheel
+       pose; its wheels live in that one mesh, so accumulate it as a whole. */
+    if (!posed || !m->body) {
+        if (m->car)
+            r3d_wheel_prepare(m->car, car);
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        if (!m->wheel[i] || (pit && pit->stage >= 1 && pit->placed))
+            continue;
+        r3d_view w;
+        car_wheel_view(a, car, wheels, snapshot, interval, wheel_samples, i, pit, &w);
+        if (w.wheel_blur > 1)
+            r3d_wheel_prepare(m->wheel[i], &w);
     }
 }
 static void draw_driver(const driver_actor *pilot, const car_model *a, const r3d_view *car,
@@ -3468,6 +3501,34 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
                                                          : NULL);
     else
         r3d_begin(x, y, w, h, v->env_ok ? &v->env_map : v->now->env_count > 0 ? v->now->env : NULL);
+#if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST) && !defined(__ANDROID__)
+    /* Emit every car's wheel-blur accumulation before any scene draw. The
+       wheel targets do not read the scene, so this removes the per-wheel
+       target switches in the middle of the scene pass; the draws below hit
+       the accumulation cache, so the picture is unchanged. */
+    {
+        static int wheel_prepare_skip = -1;
+        if (wheel_prepare_skip < 0)
+            wheel_prepare_skip = getenv("MOON_SKIP_CARS") != NULL;
+        if (!wheel_prepare_skip && !pregrid && v->now->car && (split_entry || !v->hide_car))
+            prepare_car_wheels(&v->mine, v->now->car, &car, v->pose_on && v->wheels_on,
+                               v->wheel_pose, v->wheel_snapshot_on ? v->wheel_snapshot : NULL,
+                               v->wheel_interval, split_entry == 0 ? 16 : 1, v->pit_crew[0]);
+        for (int i = 0; !wheel_prepare_skip && !pregrid && i < OPPONENTS; i++) {
+            const car_pose *p = &v->other_pose[i];
+            if (!v->now->other[i] || !p->on || (split_entry == i + 1 && v->hide_car))
+                continue;
+            r3d_view o = car;
+            memcpy(o.rot, p->rot, sizeof o.rot);
+            memcpy(o.pos, p->pos, sizeof o.pos);
+            o.brake = v->now->pilot[i + 1].brake;
+            o.ghost_alpha = p->ghost;
+            prepare_car_wheels(&v->other[i], v->now->other[i], &o, p->wheels_on, p->wheel_pose,
+                               p->snapshot_on ? p->snapshot : NULL, p->interval,
+                               split_entry == i + 1 ? 16 : 1, v->pit_crew[i + 1]);
+        }
+    }
+#endif
     if (v->sky_mesh) {
         /* A sky centred on the eye keeps its authored angular size and
            orientation while the camera travels through the course. */
