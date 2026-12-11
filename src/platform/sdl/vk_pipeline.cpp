@@ -726,7 +726,12 @@ void Context::draw(GLenum topology, int first, int count)
        Keep compatible draws together instead of draining the GPU between
        every course material. Transfers and clears end the pass via barrier(). */
     if (pass_color != views[0] || pass_depth != views[1]) {
-        barrier("target switch");
+        /* barrier() already ended the pass and issued its memory dependency;
+           re-issuing a full ALL_COMMANDS drain here would stall the GPU a
+           second time with no commands in between. Only a still-open pass
+           needs to be drained before the new target is entered. */
+        if (pass_color || pass_depth)
+            barrier("target switch");
         transition(*target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         if (z)
             transition(*z, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
