@@ -176,7 +176,13 @@ struct Context {
     /* MOON_PASS_TRACE: one line per frame naming the render-target passes and
        the barriers by reason, so pass alternation is measured, not guessed. */
     bool pass_trace = false;
-    std::vector<std::pair<std::string, unsigned>> trace_passes;
+    struct TracePass {
+        std::string id;
+        unsigned draws = 0;
+        uint64_t pixels = 0;
+        bool fullscreen = false;
+    };
+    std::vector<TracePass> trace_passes;
     std::array<uint64_t, 4> trace_barriers{};
     bool trace_pass_open = false;
     bool trace_active = false;

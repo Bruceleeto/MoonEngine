@@ -791,7 +791,7 @@ void Context::draw(GLenum topology, int first, int count)
     vkCmdDraw(command, count, 1, base_vertices ? first : 0, 0);
     statistics.vk_draw++;
     if (pass_trace && trace_active && trace_pass_open && !trace_passes.empty())
-        trace_passes.back().second++;
+        trace_passes.back().draws++;
     if ((uint64_t)selected_pipeline != last_batch_pipeline || (uint64_t)set != last_batch_set) {
         statistics.batch_draws++;
         last_batch_pipeline = (uint64_t)selected_pipeline;

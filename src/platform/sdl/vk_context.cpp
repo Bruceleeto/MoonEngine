@@ -262,7 +262,12 @@ void Context::trace_pass(unsigned target, int width, int height)
         trace_pass_end();
     char id[64];
     snprintf(id, sizeof id, "fb%u_%dx%d", target, width, height);
-    trace_passes.emplace_back(id, 0);
+    TracePass pass;
+    pass.id = id;
+    pass.pixels = (uint64_t)width * (uint64_t)height;
+    uint64_t window = (uint64_t)extent.width * (uint64_t)extent.height;
+    pass.fullscreen = window && pass.pixels * 10 >= window * 9;
+    trace_passes.push_back(std::move(pass));
     trace_pass_open = true;
 }
 void Context::trace_pass_end()
@@ -273,9 +278,28 @@ void Context::trace_frame_end()
 {
     if (!pass_trace)
         return;
-    fprintf(stderr, "passes: n=%zu seq=", trace_passes.size());
+    unsigned fullscreen = 0, small = 0;
+    uint64_t pixels = 0, small_pixels = 0, drawn_pixels = 0;
+    for (auto &pass : trace_passes) {
+        if (pass.fullscreen) {
+            fullscreen++;
+            pixels += pass.pixels;
+        } else {
+            small++;
+            small_pixels += pass.pixels;
+        }
+        if (pass.draws)
+            drawn_pixels += pass.pixels;
+    }
+    uint64_t window = (uint64_t)extent.width * (uint64_t)extent.height;
+    fprintf(stderr,
+            "passes: n=%zu fullscreen=%u pixels=%llu small=%u small_pixels=%llu "
+            "drawn_pixels=%llu window_pixels=%llu seq=",
+            trace_passes.size(), fullscreen, (unsigned long long)pixels, small,
+            (unsigned long long)small_pixels, (unsigned long long)drawn_pixels,
+            (unsigned long long)window);
     for (auto &pass : trace_passes)
-        fprintf(stderr, "%s:%u ", pass.first.c_str(), pass.second);
+        fprintf(stderr, "%s:%u ", pass.id.c_str(), pass.draws);
     fprintf(stderr,
             " barriers: target_switch=%llu clear=%llu transfer=%llu other=%llu\n",
             (unsigned long long)trace_barriers[0], (unsigned long long)trace_barriers[1],
