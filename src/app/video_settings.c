@@ -32,6 +32,19 @@ static video_settings *settings_active;
 static void vs_info_init(void);
 static const int sizes[][2] = {{1280, 720},  {1280, 960},  {1600, 900},
                                {1920, 1080}, {2560, 1440}, {3840, 2160}};
+/* A store that has never existed means a first run: fullscreen, native size and
+   Discord on. Any stored file, even an old one without these keys, keeps its
+   defaults so an existing installation is never changed. */
+static int config_present(const char *path)
+{
+    if (!path || !*path)
+        return 0;
+    SDL_RWops *f = SDL_RWFromFile(path, "rb");
+    if (!f)
+        return 0;
+    SDL_RWclose(f);
+    return 1;
+}
 /* Stored 0..23 keep their old hour mapping; 24 explicitly means Course. */
 int video_settings_solar_hour(const pc_video_options *v)
 {
@@ -197,7 +210,11 @@ void video_settings_init(video_settings *s, int persist, const char *config_file
         char *base = strrchr(s->path, 'v');
         if (base && !strcmp(base, "video.ini")) snprintf(base, sizeof s->path - (size_t)(base - s->path), "options.ini");
     }
+    s->first_run = !config_present(s->path) && !(config_file ? 0 : config_present(legacy));
     moon_options_load(&s->store, s->path, config_file ? NULL : legacy);
+    if (s->first_run) {
+        s->current.video.fullscreen = 1;
+    }
     s->current.desktop = moon_options_int(&s->store, "controls.desktop_menu", strcmp(s->store.preset, "Classic") != 0, 0, 1);
     s->current.edge_pan = moon_options_int(&s->store, "controls.gtmode_edge_pan", strcmp(s->store.preset,"Classic")!=0, 0, 1);
     s->current.input_hints = moon_options_int(&s->store, "interface.input_hints", strcmp(s->store.preset,"Classic")!=0, 0, 1);
@@ -250,8 +267,9 @@ void video_settings_init(video_settings *s, int persist, const char *config_file
         s->current.field_size = field_size;
     }
     s->current.discord_presence =
-        moon_options_int(&s->store, "integrations.discord_presence", 0, 0, 1);
-    s->current.native_resolution = moon_options_int(&s->store, "graphics.native_resolution", 0, 0, 1);
+        moon_options_int(&s->store, "integrations.discord_presence", s->first_run ? 1 : 0, 0, 1);
+    s->current.native_resolution = moon_options_int(&s->store, "graphics.native_resolution",
+                                                    s->first_run ? 1 : 0, 0, 1);
     s->current.preview_mode = !strcmp(moon_options_get(&s->store,"interface.preview_mode","before_after"),"benchmark");
     if (getenv("MOON_PREVIEW_MODE") && !strcmp(getenv("MOON_PREVIEW_MODE"), "benchmark"))
         s->current.preview_mode = 1;
@@ -310,6 +328,23 @@ void video_settings_init(video_settings *s, int persist, const char *config_file
     s->current.renderer = 1;
     s->current.desktop = s->current.edge_pan = 0;
     s->current.video.fullscreen = 1;
+#endif
+#ifndef __SWITCH__
+    if (s->first_run) {
+        /* The first store carries the new-machine defaults so the next launch
+           sees choices, not another first run. */
+        char value[32];
+        snprintf(value, sizeof value, "%d", s->current.video.width);
+        moon_options_set(&s->store, "graphics.width", value);
+        snprintf(value, sizeof value, "%d", s->current.video.height);
+        moon_options_set(&s->store, "graphics.height", value);
+        moon_options_set(&s->store, "graphics.fullscreen", "1");
+        moon_options_set(&s->store, "graphics.native_resolution", "1");
+        moon_options_set(&s->store, "integrations.discord_presence", "1");
+        s->store.modified = 0;
+        moon_options_save(&s->store);
+        fprintf(stderr, "video: first run defaults fullscreen=1 discord=1 native=1\n");
+    }
 #endif
     FILE *f = fopen(s->path, "r");
     if (!f)
@@ -382,6 +417,16 @@ void video_settings_resolve_native(video_settings *s)
     s->current.video.width = mode.w;
     s->current.video.height = mode.h;
     s->current.native_resolution = 1;
+    if (s->persist && s->first_run) {
+        char value[32];
+        snprintf(value, sizeof value, "%d", mode.w);
+        moon_options_set(&s->store, "graphics.width", value);
+        snprintf(value, sizeof value, "%d", mode.h);
+        moon_options_set(&s->store, "graphics.height", value);
+        moon_options_set(&s->store, "graphics.native_resolution", "1");
+        s->store.modified = 0;
+        moon_options_save(&s->store);
+    }
     fprintf(stderr, "video: native display %dx%d\n", mode.w, mode.h);
 }
 

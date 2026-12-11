@@ -44,6 +44,7 @@ typedef struct {
     int preset_draft;
     char personal_preset[64];
     int personal_modified;
+    int first_run; /* no options.ini existed when this store was opened */
     int persist, root, option_root;
     touch_back_state touch_back;
     uint64_t touch_back_clock;
