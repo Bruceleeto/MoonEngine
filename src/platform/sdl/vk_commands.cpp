@@ -427,6 +427,7 @@ static void APIENTRY vkglClear(GLbitfield mask)
     auto *color = c.color(s().draw_fb), *depth = c.depth(s().draw_fb);
     if (!color)
         return;
+    bool color_cleared = false;
     if (depth && (mask & (GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT))) {
         VkImageAspectFlags aspect = 0;
         if ((mask & GL_DEPTH_BUFFER_BIT) && s().depth_write)
@@ -447,9 +448,18 @@ static void APIENTRY vkglClear(GLbitfield mask)
             vkCmdBeginRenderPass(c.command, &begin, VK_SUBPASS_CONTENTS_INLINE);
             c.trace_pass(s().draw_fb, color->width, color->height);
             c.scene_first_pass = false;
-            VkClearAttachment clear{};
-            clear.aspectMask = aspect;
-            clear.clearValue.depthStencil = {s().clear_depth, 0};
+            VkClearAttachment clears[2]{};
+            unsigned clear_count = 1;
+            clears[0].aspectMask = aspect;
+            clears[0].clearValue.depthStencil = {s().clear_depth, 0};
+            if (mask & GL_COLOR_BUFFER_BIT) {
+                clears[1].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                clears[1].colorAttachment = 0;
+                memcpy(clears[1].clearValue.color.float32, s().clear_color,
+                       sizeof s().clear_color);
+                clear_count = 2;
+                color_cleared = true;
+            }
             VkClearRect rect{{{0, 0}, {(uint32_t)color->width, (uint32_t)color->height}}, 0, 1};
             if (s().clip) {
                 int x0 = std::max(0, s().scissor[0]), y0 = std::max(0, s().scissor[1]);
@@ -459,12 +469,16 @@ static void APIENTRY vkglClear(GLbitfield mask)
                              {(uint32_t)std::max(0, x1 - x0), (uint32_t)std::max(0, y1 - y0)}};
             }
             if (rect.rect.extent.width && rect.rect.extent.height)
-                vkCmdClearAttachments(c.command, 1, &clear, 1, &rect);
-            vkCmdEndRenderPass(c.command);
-            c.trace_pass_end();
+                vkCmdClearAttachments(c.command, clear_count, clears, 1, &rect);
+            /* Keep the pass open: the draw that follows into this same target
+               joins it, so the clear does not cost a target visit of its own. */
+            c.pass_color = color->attachment;
+            c.pass_depth = depth->attachment;
+            c.last_pass = pass;
+            c.last_framebuffer = fb;
         }
     }
-    if (mask & GL_COLOR_BUFFER_BIT) {
+    if ((mask & GL_COLOR_BUFFER_BIT) && !color_cleared) {
         if (!c.clear_program) {
             c.clear_program = c.next_id++;
             auto &p = c.programs[c.clear_program];
