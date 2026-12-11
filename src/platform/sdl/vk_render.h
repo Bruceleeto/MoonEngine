@@ -27,6 +27,8 @@ void moon_vk_render_low_latency(int enabled);
 void moon_vk_render_pass_report(void);
 void moon_vk_render_pass_reset(void);
 void moon_vk_gpu_mark(const char *label);
+/* MOON_PASS_TRACE only: tag the passes a car ends, so a per-car split is named. */
+void moon_vk_car_index(int index);
 typedef struct {
     uint64_t submissions, passes, draws, readbacks;
     uint64_t vertex_upload_bytes, uniform_upload_bytes, streamed_draws, resident_draws;

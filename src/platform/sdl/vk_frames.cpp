@@ -121,6 +121,11 @@ extern "C" void moon_vk_render_pass_report(void)
         fprintf(stderr, "  %8.3f ms %6.1f draws  %s\n", r.first / 1e6 / c.pass_frames,
                 (double)c.pass_totals[r.second].second / c.pass_frames, r.second.c_str());
 }
+extern "C" void moon_vk_car_index(int index)
+{
+    if (moon_vk_render_active())
+        moon::context().trace_car = index;
+}
 extern "C" void moon_vk_gpu_mark(const char *label)
 {
     if (moon_vk_render_active() && label) {

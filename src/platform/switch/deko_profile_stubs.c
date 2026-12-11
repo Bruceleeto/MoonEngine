@@ -45,3 +45,7 @@ void moon_vk_gpu_mark(const char *label)
 {
     (void)label;
 }
+void moon_vk_car_index(int index)
+{
+    (void)index;
+}

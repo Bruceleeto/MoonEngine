@@ -259,7 +259,7 @@ void Context::trace_pass(unsigned target, int width, int height)
     if (!pass_trace || !trace_active)
         return;
     if (trace_pass_open)
-        trace_pass_end();
+        trace_pass_end("target");
     char id[64];
     snprintf(id, sizeof id, "fb%u_%dx%d", target, width, height);
     TracePass pass;
@@ -270,8 +270,13 @@ void Context::trace_pass(unsigned target, int width, int height)
     trace_passes.push_back(std::move(pass));
     trace_pass_open = true;
 }
-void Context::trace_pass_end()
+void Context::trace_pass_end(const char *reason)
 {
+    if (trace_pass_open && !trace_passes.empty() && reason) {
+        trace_passes.back().ended = reason;
+        trace_passes.back().ended_source = draw_source;
+        trace_passes.back().ended_car = trace_car;
+    }
     trace_pass_open = false;
 }
 void Context::trace_frame_end()
@@ -300,6 +305,12 @@ void Context::trace_frame_end()
             (unsigned long long)window);
     for (auto &pass : trace_passes)
         fprintf(stderr, "%s:%u ", pass.id.c_str(), pass.draws);
+    if (trace_ends) {
+        fprintf(stderr, " ends=");
+        for (auto &pass : trace_passes)
+            fprintf(stderr, "%s%d/%d,", pass.ended.empty() ? "?" : pass.ended.c_str(),
+                    pass.ended_source, pass.ended_car);
+    }
     fprintf(stderr,
             " barriers: target_switch=%llu clear=%llu transfer=%llu other=%llu\n",
             (unsigned long long)trace_barriers[0], (unsigned long long)trace_barriers[1],
@@ -540,7 +551,7 @@ void Context::barrier(const char *reason)
             trace_barriers[2]++;
         else
             trace_barriers[3]++;
-        trace_pass_end();
+        trace_pass_end(reason);
     }
     end_pass();
     begin();
@@ -1223,6 +1234,7 @@ extern "C" int moon_vk_render_open(SDL_Window *window)
     c.defer_submission = getenv("MOON_VK_NO_DEFER") == nullptr;
     c.repeat_commands = getenv("MOON_VK_REPEAT_COMMANDS") != nullptr;
     c.pass_trace = getenv("MOON_PASS_TRACE") != nullptr;
+    c.trace_ends = getenv("MOON_PASS_TRACE_ENDS") != nullptr;
     c.profile_draws = getenv("MOON_VK_PROFILE_DRAWS") != nullptr ||
                       getenv("MOON_GPU_PROFILE") != nullptr ||
                       getenv("MOON_VK_COUNTS") != nullptr;

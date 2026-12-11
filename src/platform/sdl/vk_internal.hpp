@@ -181,7 +181,12 @@ struct Context {
         unsigned draws = 0;
         uint64_t pixels = 0;
         bool fullscreen = false;
+        std::string ended;
+        int ended_source = 0;
+        int ended_car = 0;
     };
+    bool trace_ends = false;
+    int trace_car = 0;
     std::vector<TracePass> trace_passes;
     std::array<uint64_t, 4> trace_barriers{};
     bool trace_pass_open = false;
@@ -195,7 +200,7 @@ struct Context {
     unsigned texstat_frame = 0;
     void pass_mark(const std::string &label);
     void trace_pass(unsigned target, int width, int height);
-    void trace_pass_end();
+    void trace_pass_end(const char *reason = nullptr);
     void trace_frame_end();
     DrawCommands emitted;
     State state;

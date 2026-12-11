@@ -3615,6 +3615,7 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
     static int skip_cars = -1;
     if (skip_cars < 0)
         skip_cars = getenv("MOON_SKIP_CARS") != NULL;
+    moon_vk_car_index(0);
     if (!skip_cars && !pregrid && v->now->car && (split_entry || !v->hide_car)) {
         draw_car(v, v->now, &v->mine, v->now->car, v->now->surface, &car, &v->shadow[0],
                  v->pose_on && v->wheels_on, v->wheel_pose,
@@ -3634,6 +3635,7 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
         /* the ghost: car and driver's depth first, then their nearest
            surface blended over the scene */
         o.ghost_alpha = p->ghost;
+        moon_vk_car_index(i + 1);
         for (int pass = p->ghost > 0; pass <= (p->ghost > 0 ? 2 : 0); pass++) {
             o.ghost = pass;
             draw_car(v, v->now, &v->other[i], v->now->other[i], v->now->surface, &o, &v->shadow[i + 1],
@@ -3645,6 +3647,7 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
                 phantom_draws++;
         }
     }
+    moon_vk_car_index(0);
     video_profile_bucket(VIDEO_BUCKET_CAR, plat_time_ns() - car_start);
     moon_vk_gpu_mark("car_end");
     uint64_t tail_start = plat_time_ns();
