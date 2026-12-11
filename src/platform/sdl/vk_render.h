@@ -19,6 +19,9 @@ void moon_vk_render_surface_dirty(void);
 void moon_vk_render_surface_lost(void);
 void moon_vk_render_drain(void);
 int moon_vk_render_prepare_geometry(void);
+/* Transition a sampled image to SHADER_READ_ONLY before a later draw binds it,
+   so the wheel scratch's clear can join that draw's render pass. */
+void moon_vk_prepare_sampled(unsigned id);
 void moon_vk_render_low_latency(int enabled);
 /* MOON_VK_PROFILE_PASSES: GPU time per pass since the last reset, to stderr. */
 void moon_vk_render_pass_report(void);

@@ -1159,6 +1159,21 @@ extern "C" int moon_vk_render_active(void)
 {
     return moon::active != nullptr;
 }
+extern "C" void moon_vk_prepare_sampled(unsigned id)
+{
+    using namespace moon;
+    if (!active)
+        return;
+    auto found = active->textures.find(id);
+    if (found == active->textures.end() || !found->second)
+        return;
+    auto &im = *found->second;
+    if (im.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+        return;
+    if (active->pass_color || active->pass_depth)
+        active->barrier();
+    active->transition(im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+}
 extern "C" moon_vk_render_stats moon_vk_render_statistics(void)
 {
     return moon::active ? moon::active->statistics : moon_vk_render_stats{};

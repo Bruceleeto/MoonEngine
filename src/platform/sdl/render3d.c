@@ -1686,6 +1686,13 @@ static int wheel_accumulate(r3d_texture *t, int samples, float angle)
         glUniform1i(WU.scanmask, 0);
         glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
         frame_stats.wheel_passes++;
+#if defined(MOON_PC_VULKAN) && !defined(__SWITCH__) && !defined(__ANDROID__)
+        /* Put the reduction result in its sampled layout now, so the next
+           stage's clear and rotation draws share one render pass. Same
+           commands and pixels; only the pass boundary moves. */
+        if (moon_vk_render_active())
+            moon_vk_prepare_sampled(t->wheel_tex[1]);
+#endif
     }
     t->wheel_size = size;
     t->wheel_samples = samples;
