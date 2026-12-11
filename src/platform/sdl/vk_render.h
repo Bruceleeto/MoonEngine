@@ -25,10 +25,6 @@ int moon_vk_render_prepare_geometry(void);
 /* Transition a sampled image to SHADER_READ_ONLY before a later draw binds it,
    so the wheel scratch's clear can join that draw's render pass. */
 void moon_vk_prepare_sampled(unsigned id);
-/* DATE texture barrier: make u_dest sample the live colour attachment on
-   this unit (0..15), or -1 to clear. The draw ends the pass, moves the colour
-   image to SHADER_READ_ONLY and re-enters the pass; no dest_tex copy. */
-void moon_vk_bind_target_sampler(int unit);
 void moon_vk_render_low_latency(int enabled);
 /* MOON_VK_PROFILE_PASSES: GPU time per pass since the last reset, to stderr. */
 void moon_vk_render_pass_report(void);

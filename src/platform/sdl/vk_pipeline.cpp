@@ -507,26 +507,19 @@ VkDescriptorSet Context::draw_descriptors(const Program &p, Image *input_attachm
     for (unsigned index = 0; index < sampler_count; index++) {
         const auto &u = p.uniforms[p.sampler_uniforms[index]];
         int unit = u.unit >= 0 && u.unit < 16 ? u.unit : -1;
-        Image *im = nullptr;
-        if (unit >= 0 && unit == target_sampler_unit && input_attachment) {
-            /* DATE texture barrier: read the live colour attachment through
-               its sampled view. The transition below splits the pass. */
-            im = input_attachment;
-        } else {
-            unsigned texture = unit >= 0 ? state.textures[unit] : 0;
-            if (unit_version != texture_version) {
-                unit_texture.fill(0);
-                unit_image.fill(nullptr);
-                unit_version = texture_version;
-            }
-            im = unit >= 0 && unit_texture[unit] == texture ? unit_image[unit] : nullptr;
-            if (!im) {
-                auto found = textures.find(texture);
-                im = found != textures.end() && found->second ? found->second.get() : white.get();
-                if (unit >= 0) {
-                    unit_texture[unit] = texture;
-                    unit_image[unit] = im;
-                }
+        unsigned texture = unit >= 0 ? state.textures[unit] : 0;
+        if (unit_version != texture_version) {
+            unit_texture.fill(0);
+            unit_image.fill(nullptr);
+            unit_version = texture_version;
+        }
+        Image *im = unit >= 0 && unit_texture[unit] == texture ? unit_image[unit] : nullptr;
+        if (!im) {
+            auto found = textures.find(texture);
+            im = found != textures.end() && found->second ? found->second.get() : white.get();
+            if (unit >= 0) {
+                unit_texture[unit] = texture;
+                unit_image[unit] = im;
             }
         }
         if (im->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
