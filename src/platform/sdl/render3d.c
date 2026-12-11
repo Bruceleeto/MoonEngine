@@ -555,12 +555,9 @@ int r3d_available(void)
 #endif
     const char *fragment = fs;
 #if defined(MOON_PC_VULKAN) && !defined(__ANDROID__)
-    /* Priority: framebuffer fetch, then the legacy copy. The texture barrier is
-       behind MOON_DATE_BARRIER=1 only: measured on Intel UHD 620 / Vulkan
-       (Shiro, 6 cars frozen, Nurburgring, 300-400 frames, repeat runs) the
-       barrier path costs 37.2 / 40.0 ms against 33.0 / 33.7 ms for the copy,
-       so the copy wins on this driver. MOON_DATE_COPY=1 forces the legacy
-       dest_tex copy outright. */
+    /* Priority: framebuffer fetch, then the texture barrier, then the copy.
+       MOON_DATE_BARRIER=1 forces the barrier for testing on devices that
+       expose fetch; MOON_DATE_COPY=1 forces the legacy dest_tex copy. */
     int force_barrier = getenv("MOON_DATE_BARRIER") != NULL;
     int force_copy = getenv("MOON_DATE_COPY") != NULL;
     date_fetch = (force_barrier || force_copy) ? 0 : moon_vk_framebuffer_fetch();
@@ -571,7 +568,7 @@ int r3d_available(void)
         else
             date_fetch = 0;
     }
-    date_barrier = !date_fetch && force_barrier;
+    date_barrier = !date_fetch && !force_copy;
 #endif
     program = gl_program(vs, fragment);
 #ifdef MOON_PC_VULKAN
