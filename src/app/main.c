@@ -2466,6 +2466,25 @@ static void app_window_geometry_tick(int force)
 }
 
 #ifndef __SWITCH__
+/* The first-run setup offers the same quality and tweak rows the Options pages use.
+   The ids are looked up in video_setting, and every change goes through
+   video_setting_set, so there is no second settings implementation here. */
+static const char *const wiz_setting_labels[] = {
+    "Graphics API", "Window Mode", "Resolution", "Aspect Ratio", "Anti-Aliasing",
+    "3D Resolution", "Texture Smoothing", "Texture Filtering", "Car Shadows",
+    "Material Shading", "Reflection Quality", "Shadow Maps", "Realistic Lighting",
+    "Realistic Skybox", "HDR", "Sun Rays", "Ambient Occlusion", "Night Sky",
+    "Shadow Filter", "Dynamic FOV", "FOV Amount", "Camera Dynamics", "Camera Shake",
+    "Wind Audio", "Road Roar Boost", "Radial Blur", "Blur Strength", "Vignette",
+    "Discord Rich Presence", "Skip Intro", "Assist Line", "Phantom Opponents",
+    "Field Size"};
+static int wiz_setting_lookup(const char *label)
+{
+    for (int i = 0; i < video_setting_count(); i++)
+        if (!strcmp(video_setting(i)->label, label))
+            return i;
+    return -1;
+}
 /* Runs the setup on the current window: 1 = saved, 2 = saved and restarted for the new
    graphics API (the caller quits), 0 = cancelled (nothing written). */
 static int first_run_wizard(launcher_preferences *prefs)
@@ -2482,6 +2501,16 @@ static int first_run_wizard(launcher_preferences *prefs)
     if (valid)
         status[0] = 0;
     int step = 0, sel = 0, saved = 0, frame = 0, scanning = 0, list_sel = -1, pad_prev[6] = {0};
+    int setup_row = 0, setup_graphics_rows = 0;
+    int setup_ids[64], setup_count = 0;
+    for (unsigned i = 0; i < sizeof wiz_setting_labels / sizeof *wiz_setting_labels; i++) {
+        int id = wiz_setting_lookup(wiz_setting_labels[i]);
+        if (id < 0)
+            continue;
+        if (!strcmp(wiz_setting_labels[i], "Dynamic FOV"))
+            setup_graphics_rows = setup_count;
+        setup_ids[setup_count++] = id;
+    }
     int api = app_video_settings ? app_video_settings->current.renderer : MOON_RENDERER_OPENGL;
     int vk_probed = 0, vk_ok = 0;
     char vk_text[256] = "";
@@ -2534,6 +2563,8 @@ static int first_run_wizard(launcher_preferences *prefs)
                 SDL_free(ev.drop.file);
                 continue;
             }
+            if (step == 2)
+                continue;
             float mx = 0, my = 0;
             if (ev.type == SDL_MOUSEMOTION || ev.type == SDL_MOUSEBUTTONDOWN) {
                 int ww = 1, wh = 1;
@@ -2564,6 +2595,31 @@ static int first_run_wizard(launcher_preferences *prefs)
             if (ev.type != SDL_KEYDOWN)
                 continue;
             int k = ev.key.keysym.sym;
+            if (step == 2) {
+                if (k == SDLK_ESCAPE) {
+                    step = 1;
+                    sel = 3;
+                    frame = 0;
+                } else if (k == SDLK_UP && setup_count > 0) {
+                    setup_row = (setup_row + setup_count - 1) % setup_count;
+                } else if (k == SDLK_DOWN && setup_count > 0) {
+                    setup_row = (setup_row + 1) % setup_count;
+                } else if ((k == SDLK_LEFT || k == SDLK_RIGHT) && app_video_settings &&
+                           setup_count > 0) {
+                    int id = setup_ids[setup_row];
+                    int n = video_setting(id)->count;
+                    int value = video_setting_get(app_video_settings, id) +
+                                (k == SDLK_RIGHT ? 1 : -1);
+                    value = ((value % n) + n) % n;
+                    video_setting_set(app_video_settings, id, value);
+                } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                    api = app_video_settings ? app_video_settings->current.renderer : api;
+                    saved = 1;
+                    quit = 1;
+                    break;
+                }
+                continue;
+            }
             if (!ev.key.repeat &&
                 (k == SDLK_F11 ||
                  ((k == SDLK_RETURN || k == SDLK_KP_ENTER) &&
@@ -2652,8 +2708,10 @@ static int first_run_wizard(launcher_preferences *prefs)
                     step = 0;
                     sel = 1;
                 } else {
-                    saved = 1;
-                    break;
+                    step = 2;
+                    sel = 0;
+                    setup_row = 0;
+                    frame = 0;
                 }
             }
         }
@@ -2727,7 +2785,9 @@ static int first_run_wizard(launcher_preferences *prefs)
             const uint8_t lamp[4] = {valid ? 40 : 205, valid ? 170 : 50, valid ? 80 : 45, 255};
             plat_draw_quad(NULL, x - 12.f * S, 21.f * S, 7.f * S, 7.f * S, 0, 0, 1, 1, lamp);
             wiz_text(line, x, 28.f * S, sc, ink);
-            const char *steps = step ? "Setup  2 of 2  -  Graphics" : "Setup  1 of 2  -  Disc";
+            const char *steps = step == 2 ? "Setup  3 of 3  -  Graphics and tweaks"
+                                : step == 1 ? "Setup  2 of 3  -  Graphics"
+                                            : "Setup  1 of 3  -  Disc";
             wiz_text(steps, fw - 16.f * S - wiz_text_width(steps, .36f * S / 1.5f), 43.f * S,
                      .36f * S / 1.5f, soft);
         }
@@ -2760,7 +2820,7 @@ static int first_run_wizard(launcher_preferences *prefs)
             caption = help0[sel % 3];
             if (sel == 1 && !valid)
                 caption = "Continue: Choose a valid disc first.";
-        } else {
+        } else if (step == 1) {
             wiz_text_center("Choose the graphics.", cx, L.oy + 120.f * S, .66f * S / 1.5f, ink);
             char line[320];
             snprintf(line, sizeof line, vk_ok ? "Graphics card: %s" : "Vulkan is not available here (%s).",
@@ -2778,8 +2838,41 @@ static int first_run_wizard(launcher_preferences *prefs)
                 "Back: Choose another disc.", "Continue: Save and open Moon Engine."};
             caption = help1[sel];
             (void)good;
+        } else {
+            wiz_text_center("Graphics and tweaks.", cx, L.oy + 106.f * S, .66f * S / 1.5f, ink);
+            char line[320];
+            snprintf(line, sizeof line, "Row %d of %d  -  Up/Down choose, Left/Right change, Enter saves",
+                     setup_count ? setup_row + 1 : 0, setup_count);
+            wiz_text_center(line, cx, L.oy + 132.f * S, .38f * S / 1.5f, soft);
+            const int visible = 10;
+            int first = setup_row - visible / 2;
+            if (first < 0)
+                first = 0;
+            if (first > setup_count - visible)
+                first = setup_count - visible;
+            if (first < 0)
+                first = 0;
+            const float row_x = cx - 250.f * S, val_x = cx + 190.f * S;
+            const float top = L.oy + 160.f * S, pitch = 22.f * S;
+            const uint8_t hi[4] = {wiz_dark ? 70 : 222, wiz_dark ? 74 : 224,
+                                   wiz_dark ? 82 : 232, 255};
+            for (int k = 0; k < visible && first + k < setup_count; k++) {
+                int idx = first + k, id = setup_ids[idx];
+                const video_setting_info *in = video_setting(id);
+                int cur = app_video_settings ? video_setting_get(app_video_settings, id) : 0;
+                float y = top + k * pitch;
+                if (idx == setup_row)
+                    plat_draw_quad(NULL, row_x - 8.f * S, y - 14.f * S, 500.f * S, 20.f * S,
+                                   0, 0, 1, 1, hi);
+                wiz_text(in->label, row_x, y, .42f * S / 1.5f, ink);
+                const char *value = cur >= 0 && cur < in->count ? in->names[cur] : "-";
+                float vw = wiz_text_width(value, .42f * S / 1.5f);
+                wiz_text(value, val_x - vw, y, .42f * S / 1.5f, ink);
+            }
+            caption = "Enter: save and open Moon Engine.  Escape: back to the graphics API.";
         }
-        wiz_bar(&L, labels, enabled, list_sel < 0 ? sel : -1, caption, 1.f);
+        if (step != 2)
+            wiz_bar(&L, labels, enabled, list_sel < 0 ? sel : -1, caption, 1.f);
         moon_debug_overlay_draw(); /* G6.40: over the first-run setup too */
         /* dev (--setup-shot): script the setup and capture each step, no keyboard needed */
         if (wiz_shot_prefix && getenv("MOONSTUDIO_SETUP_DROP") && frame == 3) {
@@ -2832,6 +2925,27 @@ static int first_run_wizard(launcher_preferences *prefs)
                 printf("wizard: api step -> %s\n", path);
             }
             if (step == 1 && frame >= 8) {
+                api = app_video_settings ? app_video_settings->current.renderer : api;
+                step = 2;
+                sel = 0;
+                setup_row = 0;
+                frame = 0;
+            }
+            if (step == 2 && frame == 4) {
+                snprintf(path, sizeof path, "%s-3.png", wiz_shot_prefix);
+                screenshot(path);
+                printf("wizard: graphics step -> %s (%d rows)\n", path, setup_graphics_rows);
+            }
+            if (step == 2 && frame == 8) {
+                setup_row = setup_graphics_rows < setup_count ? setup_graphics_rows : 0;
+            }
+            if (step == 2 && frame == 10) {
+                snprintf(path, sizeof path, "%s-4.png", wiz_shot_prefix);
+                screenshot(path);
+                printf("wizard: tweaks step -> %s (%d rows)\n", path,
+                       setup_count - setup_graphics_rows);
+            }
+            if (step == 2 && frame >= 12) {
                 api = app_video_settings ? app_video_settings->current.renderer : api;
                 saved = 1;
                 break;
