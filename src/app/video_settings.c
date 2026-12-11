@@ -2391,11 +2391,6 @@ void video_settings_attach(video_settings *s, menu *m)
         space = NULL;
 
 #endif
-    const char *ratios[] = {"4:3", "16:9"};
-    const char *modes[] = {"Windowed", "Full Screen"},
-               *resolutions[] = {"1280 x 720",       "1280 x 960",     "1600 x 900",
-                                 "1920 x 1080",      "2560 x 1440",    "3840 x 2160",
-                                 "Display (native)", "Custom"};
     const char *filters[] = {"Smooth", "Sharp", "Original"},
                *clarity[] = {"0%", "25%", "50%", "75%", "100%"}, *toggle[] = {"Off", "On"};
     const char *upscalers[] = {"Native", "FSR Ultra Quality", "FSR Quality", "FSR Balanced",
@@ -2410,9 +2405,12 @@ void video_settings_attach(video_settings *s, menu *m)
     const char *controller_tiles[] = {"Original", "By Player"};
     const char *one_open[] = {"Open", "Open"};
     const char *const *lists[] = {
-        ratios, modes,  resolutions, filters, clarity, toggle, upscalers, toggle, presets,  vs_fps,
+        video_setting(VS_ASPECT)->names, video_setting(VS_FULLSCREEN)->names,
+        video_setting(VS_RESOLUTION)->names, filters, clarity, toggle, upscalers, toggle, presets,  vs_fps,
         toggle, toggle, toggle,      toggle,  toggle,  toggle, toggle,    vs_aa,  vs_scale, toggle, vs_texture_filtering, vs_car_shadows, vs_material_shading, vs_reflection_quality, vs_shadow_maps, vs_modern_lighting,vs_off_on,vs_hours,vs_cycle,vs_off_on,vs_rays,toggle,toggle,toggle,toggle,toggle,toggle,toggle,controller_tiles,toggle,toggle,vs_shadow_filter,vs_preview_mode,one_open};
-    int counts[] = {2, 2, 8, 3, 5, 2, 5, 2, VS_MENU_MODIFIED + 1, 9, 2, 2, 2, 2, 2, 2, 2, 5, 6, 2, 5, 2, 2, 3, 4, 2, 2, 25, 3, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
+    int counts[] = {video_setting(VS_ASPECT)->count, video_setting(VS_FULLSCREEN)->count,
+                    video_setting(VS_RESOLUTION)->count, 3, 5, 2, 5, 2,
+                    VS_MENU_MODIFIED + 1, 9, 2, 2, 2, 2, 2, 2, 2, 5, 6, 2, 5, 2, 2, 3, 4, 2, 2, 25, 3, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
 #ifdef __SWITCH__
     const char *scene_sizes[]={"Classic","Balanced","Performance"};
     names[7]="SceneResolution"; titles[7]="3D Resolution"; titles[8]="Preset";
@@ -2443,6 +2441,28 @@ void video_settings_attach(video_settings *s, menu *m)
     counts[13] = 5;
     lists[14] = mobile_layout;
     lists[15] = mobile_steer;
+#endif
+#if !defined(__SWITCH__) && !defined(__ANDROID__)
+    /* The PC page keeps its authored order but every label and choice list comes
+       from the one video_setting table, so the launcher and the game cannot drift. */
+    static const int pc_row_id[] = {
+        VS_ASPECT, VS_FULLSCREEN, VS_RESOLUTION, VS_FILTER, VS_TEXT, -1, VS_UPSCALE, VS_DESKTOP,
+        VS_PRESET, VS_EDGE_PAN, VS_HINTS, VS_SPATIAL, VS_REFLECTIONS, VS_MAIN_MENU,
+        VS_SMOOTH_CURSOR, VS_HOVER, VS_COMPACT, VS_AA, VS_SCALE, VS_TEXTURE_SMOOTH,
+        VS_TEXTURE_FILTERING, VS_CAR_SHADOWS, VS_MATERIAL_SHADING, VS_REFLECTION_QUALITY,
+        VS_SHADOW_MAPS, VS_MODERN_LIGHTING, VS_DAYLIGHT, VS_SOLAR_HOUR, VS_SOLAR_CYCLE, VS_HDR,
+        VS_SUN_RAYS, VS_PRESET_TOOLS, VS_SAVE_TOOLS, VS_AMBIENT_OCCLUSION, VS_CUSTOM_MUSIC,
+        VS_JUKEBOX_FOLDERS, VS_JUKEBOX_GROUPS, VS_GRAPHICS_SWAP, VS_CONTROLLER_TILES,
+        VS_CAR_LAMPS, VS_NIGHT_SKY, VS_SHADOW_FILTER, VS_PREVIEW_MODE, -2};
+    for (int i = 0; i < rows && i < (int)(sizeof pc_row_id / sizeof *pc_row_id); i++) {
+        int id = pc_row_id[i];
+        if (id < 0)
+            continue; /* the spacer and the Download Music action stay local */
+        const video_setting_info *in = video_setting(id);
+        titles[i] = in->label;
+        lists[i] = in->names;
+        counts[i] = in->count;
+    }
 #endif
     for (int i = 0; i < rows; i++) {
         /* row 41 of the list is Shadow Filter, kept after the Tweaks rows 41..55 */
