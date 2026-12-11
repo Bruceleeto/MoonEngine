@@ -5131,6 +5131,7 @@ int main(int argc, char **argv)
     uint64_t bench_throughput_gpu = 0, bench_throughput_submits = 0;
     double *bench_times = NULL;
     double bench_gpu_first = 0, bench_gpu_last = 0;
+    int bench_field_arg = 0;   /* --field-size: 0 keeps today's field */
     int race_return = 0;
     int pre_race_preview = 0, quick_options = 0, quick_options_project = -1, race_time_trial = 0;
     int logger_track = -1;     /* the Logger's Load Track waiting for labomode's best lap */
@@ -5536,6 +5537,17 @@ int main(int argc, char **argv)
             if (!*argv[i] || *end || sec <= 0 || sec > 600)
                 return 2;
             bench_throughput_seconds = sec;
+            continue;
+        }
+        if (!strcmp(argv[i], "--field-size") && i + 1 < argc) {
+            char *end;
+            long n = strtol(argv[++i], &end, 10);
+            if (!*argv[i] || *end || n < 1 || n > MOON_MAX_CARS) {
+                fprintf(stderr, "--field-size %s refused: allowed 1..%d\n", argv[i],
+                        MOON_MAX_CARS);
+                return 2;
+            }
+            bench_field_arg = (int)n;
             continue;
         }
         if (!strcmp(argv[i], "--time-trial")) {
@@ -6308,11 +6320,19 @@ int main(int argc, char **argv)
             static const char *const others[] = {"_1100_standard_type11_49", "z_act_70",
                                                  "today_g_85", "midget2_d_type_98", "s500_63"};
             char msg[256];
-            int field_size = race_field_size_request();
+            int field_size;
+            if (bench_field_arg > 0) {
+                /* --field-size: the bench picks the field directly, never
+                   reading options.ini and never writing it. */
+                field_size = bench_field_arg;
+                race_game_set_field_size(field_size);
+            } else {
+                field_size = race_field_size_request();
+                race_game_set_field_size(race_phantoms_on() ? field_size : 0);
+            }
             int preview_others = field_size - 1;
             if (preview_others > MOON_CONDUCTOR_CARS - 1)
                 preview_others = MOON_CONDUCTOR_CARS - 1;
-            race_game_set_field_size(race_phantoms_on() ? field_size : 0);
             race_game_set_time_trial(game, race_time_trial);
             gt4_race_desc split = {0};
             split.tire_2p = 1;
@@ -8223,6 +8243,8 @@ int main(int argc, char **argv)
                 bench_times = malloc((size_t)bench_frames * sizeof *bench_times);
             video_set_bench_finish(bench_frames > 0 ? 1 : 0);
             video_bench_reset();
+            if (bench_field_arg > 0)
+                fprintf(stderr, "bench: field=%d\n", race_game_field_count(game));
             if (bench_throughput_seconds > 0) {
                 bench_throughput_cpu = bench_cpu_seconds();
                 bench_throughput_wall = bench_wall_seconds();

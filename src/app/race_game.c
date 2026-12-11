@@ -785,6 +785,11 @@ unsigned race_game_frames(const race_game *g)
     return g && g->run ? gt4_race_run_frames(g->run) : 0;
 }
 
+int race_game_field_count(const race_game *g)
+{
+    return g && g->run ? gt4_race_run_field_size(g->run) : 0;
+}
+
 int race_game_elimination_thunder(const race_game *g)
 {
     return g ? g->elim_thunder : 0;

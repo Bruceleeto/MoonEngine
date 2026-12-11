@@ -37,6 +37,8 @@ int race_game_ai_lab_hero(void);
 int race_game_ai_lab_panel_open(const race_game *g);
 /* the simulation frame of the live race (0 before a race exists); read only */
 unsigned race_game_frames(const race_game *g);
+/* the field the live race runs (player plus every official and phantom) */
+int race_game_field_count(const race_game *g);
 /* Mouse over the lab menu, in the 640x448 canvas; action is the platform's
    mouse_button (3 a left press). Returns 1 when it consumed the event. */
 int race_game_lab_pointer(race_game *g, int enabled, float x, float y, int action);
