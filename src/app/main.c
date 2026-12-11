@@ -4945,6 +4945,8 @@ int main(int argc, char **argv)
         return 1;
     }
 #endif
+    /* Display (native) must reach the size handed to SDL_CreateWindow. */
+    video_settings_resolve_native(&settings);
     char game_options_path[1100] = "";
     if (settings.persist && settings.path[0])
         snprintf(game_options_path, sizeof game_options_path, "%s.game_options", settings.path);

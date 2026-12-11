@@ -29,6 +29,7 @@ typedef struct {
     int discord_presence;
     int preview_mode; /* 0 before/after, 1 benchmark */
     int scene_scale; /* 3D target scale in percent, 25..200 */
+    int native_resolution; /* Display (native): the monitor's mode at window creation */
 #ifdef __ANDROID__
     int touch_menu;
     moon_mobile_options mobile;
@@ -60,6 +61,8 @@ typedef struct {
 /* Resolve Solar Time to 0..23, or -1 for the course default. */
 int video_settings_solar_hour(const pc_video_options *v);
 void video_settings_init(video_settings *s, int persist, const char *config_file);
+/* Resolve Display (native) against the monitor before the window is created. */
+void video_settings_resolve_native(video_settings *s);
 void video_settings_attach(video_settings *s, menu *m);
 /* The graphics API for the next start (the first-run setup's choice), saved now. */
 void video_settings_set_renderer(video_settings *s, int backend);

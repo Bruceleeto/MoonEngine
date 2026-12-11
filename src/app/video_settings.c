@@ -251,6 +251,7 @@ void video_settings_init(video_settings *s, int persist, const char *config_file
     }
     s->current.discord_presence =
         moon_options_int(&s->store, "integrations.discord_presence", 0, 0, 1);
+    s->current.native_resolution = moon_options_int(&s->store, "graphics.native_resolution", 0, 0, 1);
     s->current.preview_mode = !strcmp(moon_options_get(&s->store,"interface.preview_mode","before_after"),"benchmark");
     if (getenv("MOON_PREVIEW_MODE") && !strcmp(getenv("MOON_PREVIEW_MODE"), "benchmark"))
         s->current.preview_mode = 1;
@@ -356,6 +357,34 @@ void video_settings_init(video_settings *s, int persist, const char *config_file
 #endif
 }
 
+void video_settings_resolve_native(video_settings *s)
+{
+    if (!s || !s->current.native_resolution)
+        return;
+    if (!SDL_WasInit(SDL_INIT_VIDEO) && SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
+        fprintf(stderr, "video: native display unavailable: %s\n", SDL_GetError());
+        return;
+    }
+    int display = 0;
+    SDL_Window *window = plat_sdl_window();
+    if (window) {
+        int found = SDL_GetWindowDisplayIndex(window);
+        if (found >= 0)
+            display = found;
+    }
+    SDL_DisplayMode mode;
+    if (SDL_GetDesktopDisplayMode(display, &mode) != 0 || mode.w <= 0 || mode.h <= 0) {
+        if (SDL_GetCurrentDisplayMode(display, &mode) != 0 || mode.w <= 0 || mode.h <= 0) {
+            fprintf(stderr, "video: native display unavailable: %s\n", SDL_GetError());
+            return;
+        }
+    }
+    s->current.video.width = mode.w;
+    s->current.video.height = mode.h;
+    s->current.native_resolution = 1;
+    fprintf(stderr, "video: native display %dx%d\n", mode.w, mode.h);
+}
+
 static void save(video_settings *s)
 {
     const pc_video_options *v = &s->current;
@@ -416,6 +445,7 @@ static void save(video_settings *s)
                          v->discord_presence ? "1" : "0");
     }
     moon_options_set(&s->store, "graphics.renderer", moon_renderer_name(v->renderer));
+    moon_options_set(&s->store, "graphics.native_resolution", v->native_resolution ? "1" : "0");
 #ifdef __SWITCH__
     char scene_value[8];
     snprintf(scene_value,sizeof scene_value,"%d",v->scene_resolution);
@@ -510,8 +540,9 @@ static const char *const vs_off_on[] = {"Off", "On"};
 static const char *const vs_ai_difficulty[] = {"Vanilla", "Easy", "Medium", "Hard", "Ruthless"};
 static const char *const vs_api[] = {"OpenGL", "Vulkan"};
 static const char *const vs_mode[] = {"Windowed", "Full Screen"};
-static const char *const vs_size[] = {"1280 x 720",  "1280 x 960",  "1600 x 900",
-                                      "1920 x 1080", "2560 x 1440", "3840 x 2160"};
+static const char *const vs_size[] = {"1280 x 720",       "1280 x 960",     "1600 x 900",
+                                      "1920 x 1080",      "2560 x 1440",    "3840 x 2160",
+                                      "Display (native)", "Custom"};
 static const char *const vs_ratio[] = {"4:3", "16:9"};
 static const char *const vs_fsr[] = {"Native", "FSR Ultra Quality", "FSR Quality", "FSR Balanced",
                                      "FSR Performance"};
@@ -556,7 +587,7 @@ static void field_size_names_init(void)
 static const video_setting_info vs_info_values[VS_COUNT] = {
     {"Video", "Graphics API", "The renderer. Applies the next time Moon Engine opens.", 2, vs_api},
     {"Video", "Window Mode", "A window, or the whole screen.", 2, vs_mode},
-    {"Video", "Resolution", "The window's size.", 6, vs_size},
+    {"Video", "Resolution", "The window's size, or the monitor's own mode.", 8, vs_size},
     {"Video", "Aspect Ratio", "The game's picture: the original 4:3 or widescreen.", 2, vs_ratio},
     {"Video", "Upscaling", "Render below the window's size and sharpen it back (FSR).", 5, vs_fsr},
     {"Video", "UI Filter", "How the menus' pictures are scaled.", 3, vs_filter},
@@ -710,10 +741,12 @@ int video_setting_get(const video_settings *s, int i)
     case VS_RENDERER: return v->renderer == MOON_RENDERER_VULKAN;
     case VS_FULLSCREEN: return v->video.fullscreen != 0;
     case VS_RESOLUTION:
+        if (v->native_resolution)
+            return 6;
         for (int k = 0; k < 6; k++)
             if (sizes[k][0] == v->video.width && sizes[k][1] == v->video.height)
                 return k;
-        return 0;
+        return 7; /* Custom: an out-of-list size the host already set */
     case VS_ASPECT: return v->aspect != 0;
     case VS_UPSCALE: return v->video.upscale >= 0 && v->video.upscale < 5 ? v->video.upscale : 0;
     case VS_FILTER: return v->filter >= 0 && v->filter < 3 ? v->filter : 0;
@@ -861,8 +894,16 @@ void video_setting_set(video_settings *s, int i, int value)
     case VS_RENDERER: v->renderer = value ? MOON_RENDERER_VULKAN : MOON_RENDERER_OPENGL; break;
     case VS_FULLSCREEN: v->video.fullscreen = value; break;
     case VS_RESOLUTION:
-        v->video.width = sizes[value][0];
-        v->video.height = sizes[value][1];
+        if (value == 6) {
+            v->native_resolution = 1;
+        } else {
+            v->native_resolution = 0;
+            if (value >= 0 && value < 6) {
+                v->video.width = sizes[value][0];
+                v->video.height = sizes[value][1];
+            }
+            /* value 7 (Custom) keeps the host's current size */
+        }
         break;
     case VS_ASPECT: v->aspect = value; break;
     case VS_UPSCALE:
@@ -1063,9 +1104,15 @@ static void read_draft(video_settings *s)
 #endif
     v->video.fullscreen = s->choices[1]->focus_index;
     int size = s->choices[2]->focus_index;
-    if (size >= 0 && size < (int)(sizeof sizes / sizeof sizes[0])) {
-        v->video.width = sizes[size][0];
-        v->video.height = sizes[size][1];
+    if (size == 6) {
+        v->native_resolution = 1; /* resolved before the next window is created */
+    } else {
+        v->native_resolution = 0;
+        if (size >= 0 && size < (int)(sizeof sizes / sizeof sizes[0])) {
+            v->video.width = sizes[size][0];
+            v->video.height = sizes[size][1];
+        }
+        /* size 7 (Custom) keeps the host's current size */
     }
     v->filter = s->choices[3]->focus_index;
     v->text = s->choices[4]->focus_index * 25;
@@ -1848,17 +1895,7 @@ static int enter(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_val *ar
     s->message[0] = 0;
     s->choices[0]->focus_index = s->current.aspect;
     s->choices[1]->focus_index = s->current.video.fullscreen;
-    int size = 6;
-    for (int i = 0; i < (int)(sizeof sizes / sizeof sizes[0]); i++)
-        if (sizes[i][0] == s->current.video.width && sizes[i][1] == s->current.video.height)
-            size = i;
-    ui_widget *custom = ui_option_item(s->choices[2], 6);
-    custom->visible = size == 6;
-    char resolution[64];
-    snprintf(resolution, sizeof resolution, "%d x %d", s->current.video.width,
-             s->current.video.height);
-    text(ui_widget_child(custom, "label"), resolution);
-    s->choices[2]->focus_index = size;
+    s->choices[2]->focus_index = video_setting_get(s, VS_RESOLUTION);
     s->choices[3]->focus_index = s->current.filter;
     s->choices[4]->focus_index = (s->current.text + 12) / 25;
     s->choices[6]->focus_index = s->current.video.upscale;
@@ -2245,8 +2282,9 @@ void video_settings_attach(video_settings *s, menu *m)
 #endif
     const char *ratios[] = {"4:3", "16:9"};
     const char *modes[] = {"Windowed", "Full Screen"},
-               *resolutions[] = {"1280 x 720",  "1280 x 960",  "1600 x 900", "1920 x 1080",
-                                 "2560 x 1440", "3840 x 2160", "Custom"};
+               *resolutions[] = {"1280 x 720",       "1280 x 960",     "1600 x 900",
+                                 "1920 x 1080",      "2560 x 1440",    "3840 x 2160",
+                                 "Display (native)", "Custom"};
     const char *filters[] = {"Smooth", "Sharp", "Original"},
                *clarity[] = {"0%", "25%", "50%", "75%", "100%"}, *toggle[] = {"Off", "On"};
     const char *upscalers[] = {"Native", "FSR Ultra Quality", "FSR Quality", "FSR Balanced",
@@ -2263,7 +2301,7 @@ void video_settings_attach(video_settings *s, menu *m)
     const char *const *lists[] = {
         ratios, modes,  resolutions, filters, clarity, toggle, upscalers, toggle, presets,  vs_fps,
         toggle, toggle, toggle,      toggle,  toggle,  toggle, toggle,    vs_aa,  vs_scale, toggle, vs_texture_filtering, vs_car_shadows, vs_material_shading, vs_reflection_quality, vs_shadow_maps, vs_modern_lighting,vs_off_on,vs_hours,vs_cycle,vs_off_on,vs_rays,toggle,toggle,toggle,toggle,toggle,toggle,toggle,controller_tiles,toggle,toggle,vs_shadow_filter,vs_preview_mode,one_open};
-    int counts[] = {2, 2, 7, 3, 5, 2, 5, 2, VS_MENU_MODIFIED + 1, 9, 2, 2, 2, 2, 2, 2, 2, 5, 6, 2, 5, 2, 2, 3, 4, 2, 2, 25, 3, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
+    int counts[] = {2, 2, 8, 3, 5, 2, 5, 2, VS_MENU_MODIFIED + 1, 9, 2, 2, 2, 2, 2, 2, 2, 5, 6, 2, 5, 2, 2, 3, 4, 2, 2, 25, 3, 2, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
 #ifdef __SWITCH__
     const char *scene_sizes[]={"Classic","Balanced","Performance"};
     names[7]="SceneResolution"; titles[7]="3D Resolution"; titles[8]="Preset";
