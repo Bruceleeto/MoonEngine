@@ -1717,15 +1717,23 @@ static int wheel_accumulate(r3d_texture *t, int samples, float angle)
    shader does, two pixels wider, clipped to the viewport. DATE reads the
    copied alpha only under the group's own fragments, so copying this
    rectangle instead of the whole viewport gives the same image. A box
-   reaching behind the eye keeps the whole viewport. MOON_DATE_FULL: old copy. */
+   reaching behind the eye keeps the whole viewport.
+
+   MEASURED 2026-12-11, Intel UHD 620 / Vulkan, Nürburgring 6 cars frozen,
+   reflections Off, 300 frames per run, two runs each: the clipped copy costs
+   45.2 and 45.9 ms, the full-viewport copy costs 33.5 and 35.2 ms with the
+   same picture (0.000% pixels differ, max channel delta 3). Small rect blits
+   on an integrated GPU are slower than one full copy, so the FULL viewport is
+   now the default and the per-group rectangle is the experiment:
+   MOON_DATE_CLIP=1 brings the old clipped copy back. */
 static void date_rect(const r3d_view *view, const r3d_group *g, int skinned, int rect[4])
 {
     rect[0] = vp[0];
     rect[1] = vp[1];
     rect[2] = vp[0] + vp[2];
     rect[3] = vp[1] + vp[3];
-    static r3d_env_slot full;
-    if (r3d_env_flag("MOON_DATE_FULL", &full))
+    static r3d_env_slot clip;
+    if (!r3d_env_flag("MOON_DATE_CLIP", &clip))
         return;
     float lo[3], hi[3];
     const float *bound_lo = g->lo, *bound_hi = g->hi;
