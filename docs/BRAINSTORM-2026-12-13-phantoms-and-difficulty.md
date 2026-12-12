@@ -71,3 +71,22 @@ decides whether we touch the rubberband at all, and whether we should name the l
 
 Anything built to test AI behaviour lives behind the Lab (test registry in `docs/LAB.md`), and "it works in the
 lab" is never proof for the captain's route. Evidence is a real race, on his machine, with a screenshot.
+
+---
+
+## 0. The captain's decisions (2026-12-12 night, verbatim intent)
+
+| # | his answer |
+|---|---|
+| 1 | **Speed comes from smoothness** — compute the fastest, smoothest corner line, and compute it better |
+| 2 | **No rubber-banding.** He believes it was a bug, so gap-based speed cheating is out |
+| 3 | **Mistakes are the difficulty** — oversteer, over-braking, a window to gap them, never obvious |
+| 4 | **Relentless defends and is still the fastest**; it only defends once you are actually there |
+| 5 | **Officials too**, not just phantoms |
+
+Consequence: the four modes stay (`easy/medium/hard/ruthless`), but the ladder has to become a **behaviour +
+mistake-rate** scale that also produces real pace at the top, and it must run in normal races (today the craft
+layer is lab-only, `ai_race_craft.c:152`).
+
+Research running tonight: Experiment 1 (which profile fields move lap time), then the speed-profile tool
+(`tools/ai_speed_profile.py`, self-tested) against the real authored line.
