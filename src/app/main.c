@@ -34,7 +34,7 @@ static int moon_win_unsetenv(const char *name) { return _putenv_s(name, ""); }
 #include "plat_sdl.h"
 #include "movie.h"
 #include "showroom.h"
-#include "badapple.h"
+#include "wall_media.h"
 #include "car_model.h"
 #include "mot1.h"
 #include "race_view.h"
@@ -3446,9 +3446,9 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
     /* The studio fills the window: no 4:3 bars, and a resize changes the resolution
        (the framebuffer already tracks the drawable; this drops the letterbox). */
     video_set_fill_window(1);
-    egg_armed = badapple_content_available();
+    egg_armed = wall_media_content_available();
     if (egg_armed)
-        fprintf(stderr, "badapple: easter egg armed\n");
+        fprintf(stderr, "wall: easter egg armed\n");
     for (int i = 0; i < DOCK_COUNT; i++) {
         float crop[4];
         dock_icons[i].tex = dock_icon_load_crop(vol, dock_icons[i].pkg, dock_icons[i].asset,
@@ -3813,7 +3813,7 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                     egg_tap[egg_taps++] = now;
                     if (egg_taps == 3) {
                         egg_taps = 0;
-                        badapple_easter_play(studio_disc, NULL);
+                        wall_media_easter_play(studio_disc, NULL);
                     }
                 }
                 continue;
@@ -4999,7 +4999,7 @@ int main(int argc, char **argv)
     signal(SIGABRT, lab_crash);
     signal(SIGILL, lab_crash);
     studio_argv = argv;
-    menu_set_accept_hook(mlj_badapple_accept);
+    menu_set_accept_hook(mlj_wall_media_accept);
 #ifdef __ANDROID__
     moon_android_init();
     /* No arguments is the launcher's own first-run wizard / studio room, exactly as on
@@ -5989,7 +5989,7 @@ int main(int argc, char **argv)
     /* Dev-only car pixel screen: its own disc/model lifetime, no menu. */
     if (bapple_mode) {
         if (bapple_egg)
-            return badapple_easter_play(argv[1], NULL);
+            return wall_media_easter_play(argv[1], NULL);
         if (bapple_freeze >= 0 && !bapple_play) {
             fprintf(stderr, "--bapple-freeze requires --bapple-play\n");
             return 2;
@@ -5998,8 +5998,8 @@ int main(int argc, char **argv)
             fprintf(stderr, "--bapple-car needs a car label\n");
             return 2;
         }
-        badapple_set_capture(bapple_capture_png);
-        return badapple_run(argv[1], bapple_cols, bapple_rows, bapple_car, bapple_pattern,
+        wall_media_set_capture(bapple_capture_png);
+        return wall_media_run(argv[1], bapple_cols, bapple_rows, bapple_car, bapple_pattern,
                             bapple_play, bapple_freeze, bapple_gap, bapple_stretch, bapple_tiles,
                             bapple_scale, shot, shot_delay, 0);
     }
@@ -7182,8 +7182,8 @@ int main(int argc, char **argv)
                 if (ev.key == SDLK_RETURN || ev.key == SDLK_KP_ENTER)
                     menu_send_input(mn, MENU_ACCEPT);
                 if (ev.key == SDLK_ESCAPE) {
-                    if (mlj_badapple_active()) {
-                        mlj_badapple_cancel();
+                    if (mlj_wall_media_active()) {
+                        mlj_wall_media_cancel();
                         continue;
                     }
                     int at_top = menu_active_root(mn) >= 0 &&
@@ -7231,7 +7231,7 @@ int main(int argc, char **argv)
             }
         }
         video_profile_bucket(VIDEO_BUCKET_EVENTS, plat_time_ns() - event_start);
-        mlj_badapple_tick();
+        mlj_wall_media_tick();
         if (moon_cpu_profile_on)
             cpu_input_ns += plat_time_ns() - event_start;
         if (mn && menu_take_quit(mn))

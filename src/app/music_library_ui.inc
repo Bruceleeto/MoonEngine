@@ -3,9 +3,9 @@
 #include <stdarg.h>
 
 /* Implemented by music_download.inc (included after this file). */
-static void md_badapple_begin(void);
-static int md_badapple_poll(char *out, size_t size, char *reason, size_t rsize);
-static int md_badapple_cached(char *out, size_t size);
+static void md_wall_media_begin(void);
+static int md_wall_media_poll(char *out, size_t size, char *reason, size_t rsize);
+static int md_wall_media_cached(char *out, size_t size);
 
 static int mlj_file_exists(const char *path)
 {
@@ -504,7 +504,7 @@ static void mlj_audio_tick(ml_jukebox *j, int allowed)
 static void mlj_file_buttons(menu *m);
 void mlj_tip_refresh(menu *m);
 static int mlj_buttons_done;
-static int mlj_badapple_active(void);
+static int mlj_wall_media_active(void);
 static int app_jukebox_pcm(menu *m, int allowed)
 {
     if (!mlj_buttons_done && m && menu_jukebox_page_widget(m)) {
@@ -514,7 +514,7 @@ static int app_jukebox_pcm(menu *m, int allowed)
     if (m && menu_jukebox_page_widget(m)) mlj_tip_refresh(m);
     if (!m || m != app_jukebox.page)
         return 0;
-    if (mlj_badapple_active()) {
+    if (mlj_wall_media_active()) {
         /* the egg owns the stream: the page's own sound must not restart it */
         if (!plat_audio_music_owned(&app_jukebox))
             plat_audio_set_music(mlj_audio, &app_jukebox);
@@ -537,7 +537,7 @@ static struct {
 static uint64_t mlj_egg_taps[15];
 static int mlj_egg_ntaps;
 
-static int mlj_badapple_active(void) { return mlj_egg.state != MLJ_EGG_IDLE; }
+static int mlj_wall_media_active(void) { return mlj_egg.state != MLJ_EGG_IDLE; }
 
 static int mlj_widget_is_race(ui_widget *w)
 {
@@ -608,7 +608,7 @@ static void mlj_egg_audio_start(void *user)
     SDL_AtomicSet(&j->playing, 1);
     SDL_AtomicSet(&j->paused, 0);
     SDL_AtomicSet(&j->volume, 120);
-    fprintf(stderr, "badapple: wall\n");
+    fprintf(stderr, "wall: wall\n");
 }
 static double mlj_egg_clock(void *user)
 {
@@ -635,7 +635,7 @@ static int mlj_egg_ended(void *user)
 }
 /* The wall's leave hint: drawn by the page's own UI project, in the Jukebox's
    own font, over the wall raster the player set. */
-static void mlj_badapple_hint(void *user, float alpha)
+static void mlj_wall_media_hint(void *user, float alpha)
 {
     if (!user || alpha <= 0.f)
         return;
@@ -663,8 +663,8 @@ static void mlj_egg_begin(void)
 {
     if (!app_jukebox.page)
         return;
-    if (!badapple_content_available()) {
-        fprintf(stderr, "badapple: song unavailable (no wall content)\n");
+    if (!wall_media_content_available()) {
+        fprintf(stderr, "wall: song unavailable (no wall content)\n");
         return;
     }
     app_music_ensure(1);
@@ -677,26 +677,26 @@ static void mlj_egg_begin(void)
     mlj_egg.audio_started = 0;
     mlj_egg.cached = 0;
     mlj_egg.state = MLJ_EGG_FADE;
-    fprintf(stderr, "badapple: fade\n");
+    fprintf(stderr, "wall: fade\n");
     mlj_egg_stop_audio();
     if (!plat_audio_music_owned(&app_jukebox))
         plat_audio_set_music(mlj_audio, &app_jukebox);
     ui_fade(menu_ui(app_jukebox.page), ui_fade_opacity(menu_ui(app_jukebox.page)), 1.f, 1.f);
     char cached[ML_PATH];
-    if (md_badapple_cached(cached, sizeof cached)) {
+    if (md_wall_media_cached(cached, sizeof cached)) {
         snprintf(mlj_egg.path, sizeof mlj_egg.path, "%s", cached);
         mlj_egg.cached = 1;
-        fprintf(stderr, "badapple: cached %s\n", cached);
+        fprintf(stderr, "wall: cached %s\n", cached);
     } else
-        md_badapple_begin();
+        md_wall_media_begin();
 }
-static void mlj_badapple_cancel(void)
+static void mlj_wall_media_cancel(void)
 {
     if (mlj_egg.state == MLJ_EGG_IDLE || mlj_egg.state == MLJ_EGG_WALL)
         return;
     mlj_egg_finish(0);
 }
-static void mlj_badapple_tick(void)
+static void mlj_wall_media_tick(void)
 {
     if (mlj_egg.state == MLJ_EGG_IDLE)
         return;
@@ -710,11 +710,11 @@ static void mlj_badapple_tick(void)
         char reason[240];
         if (!mlj_egg.cached) {
             int ready =
-                md_badapple_poll(mlj_egg.path, sizeof mlj_egg.path, reason, sizeof reason);
+                md_wall_media_poll(mlj_egg.path, sizeof mlj_egg.path, reason, sizeof reason);
             if (!ready)
                 return;
             if (ready < 0) {
-                fprintf(stderr, "badapple: song unavailable (%s)\n",
+                fprintf(stderr, "wall: song unavailable (%s)\n",
                         reason[0] ? reason : "download failed");
                 mlj_egg_finish(1);
                 return;
@@ -722,18 +722,18 @@ static void mlj_badapple_tick(void)
         }
         double start = 0;
         if (!music_library_first_audible(mlj_egg.path, &start) || !app_jukebox.library) {
-            fprintf(stderr, "badapple: song unavailable (cannot open the audio)\n");
+            fprintf(stderr, "wall: song unavailable (cannot open the audio)\n");
             mlj_egg_finish(1);
             return;
         }
         mlj_egg.start_offset = start;
-        fprintf(stderr, "badapple: song starts at +%.2fs\n", start);
-        int list = music_library_create(app_jukebox.library, ".badapple");
+        fprintf(stderr, "wall: song starts at +%.2fs\n", start);
+        int list = music_library_create(app_jukebox.library, ".wall_media");
         if (list < 0 ||
-            !music_library_add(app_jukebox.library, list, mlj_egg.path, "Bad Apple")) {
+            !music_library_add(app_jukebox.library, list, mlj_egg.path, "wall media")) {
             if (list >= 0)
                 music_library_delete(app_jukebox.library, list);
-            fprintf(stderr, "badapple: song unavailable (cannot open the audio)\n");
+            fprintf(stderr, "wall: song unavailable (cannot open the audio)\n");
             mlj_egg_finish(1);
             return;
         }
@@ -741,13 +741,13 @@ static void mlj_badapple_tick(void)
         mlj_egg.audio_track = 0;
         mlj_egg.fill_window = video_fill_window();
         mlj_egg.state = MLJ_EGG_WALL;
-        badapple_audio_clock(mlj_egg_audio_start, mlj_egg_clock, mlj_egg_ended, &app_jukebox,
+        wall_media_audio_clock(mlj_egg_audio_start, mlj_egg_clock, mlj_egg_ended, &app_jukebox,
                              start);
-        badapple_set_hint_hook(mlj_badapple_hint, app_jukebox.page);
-        badapple_easter_play(presentation_disc, NULL);
-        badapple_set_hint_hook(NULL, NULL);
-        badapple_audio_clock_off();
-        mlj_egg_finish(badapple_easter_escaped() ? 0 : 1);
+        wall_media_set_hint_hook(mlj_wall_media_hint, app_jukebox.page);
+        wall_media_easter_play(presentation_disc, NULL);
+        wall_media_set_hint_hook(NULL, NULL);
+        wall_media_audio_clock_off();
+        mlj_egg_finish(wall_media_easter_escaped() ? 0 : 1);
         return;
     }
     if (mlj_egg.state == MLJ_EGG_FADE_IN) {
@@ -757,10 +757,10 @@ static void mlj_badapple_tick(void)
         mlj_egg_resume_music();
     }
 }
-static int mlj_badapple_accept(menu *m, ui_widget *w)
+static int mlj_wall_media_accept(menu *m, ui_widget *w)
 {
-    if (getenv("MOON_BADAPPLE_DEBUG"))
-        fprintf(stderr, "badapple: accept m=%p page=%p w=%s type=%s text=%s key=%s race=%d\n",
+    if (getenv("MOON_WALL_MEDIA_DEBUG"))
+        fprintf(stderr, "wall: accept m=%p page=%p w=%s type=%s text=%s key=%s race=%d\n",
                 (void *)m, (void *)app_jukebox.page, w && w->name ? w->name : "",
                 w && w->type ? w->type : "", w && w->text ? w->text : "",
                 w && w->text_key ? w->text_key : "", mlj_widget_is_race(w));

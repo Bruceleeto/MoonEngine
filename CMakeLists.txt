@@ -269,17 +269,17 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/moon_logo.c
           ${CMAKE_SOURCE_DIR}/cmake/embed_logo.cmake)
 # BAD APPLE content (the user's own .bpack, gitignored) embedded if present;
 # absent means the same two symbols with length 0, never a build error.
-set(MOON_BADAPPLE_ASSET ${CMAKE_SOURCE_DIR}/assets/badapple.bpack)
-set(MOON_BADAPPLE_GEN ${CMAKE_BINARY_DIR}/badapple_embedded.c)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MOON_BADAPPLE_ASSET})
-set(MOON_BADAPPLE_DEPS ${CMAKE_SOURCE_DIR}/cmake/embed_badapple.cmake)
-if(EXISTS ${MOON_BADAPPLE_ASSET})
-  list(APPEND MOON_BADAPPLE_DEPS ${MOON_BADAPPLE_ASSET})
+set(MOON_WALL_MEDIA_ASSET ${CMAKE_SOURCE_DIR}/assets/wall.bpack)
+set(MOON_WALL_MEDIA_GEN ${CMAKE_BINARY_DIR}/wall_media_embedded.c)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MOON_WALL_MEDIA_ASSET})
+set(MOON_WALL_MEDIA_DEPS ${CMAKE_SOURCE_DIR}/cmake/embed_wall_media.cmake)
+if(EXISTS ${MOON_WALL_MEDIA_ASSET})
+  list(APPEND MOON_WALL_MEDIA_DEPS ${MOON_WALL_MEDIA_ASSET})
 endif()
-add_custom_command(OUTPUT ${MOON_BADAPPLE_GEN}
-  COMMAND ${CMAKE_COMMAND} -DOUT=${MOON_BADAPPLE_GEN} -DIN=${MOON_BADAPPLE_ASSET}
-          -P ${CMAKE_SOURCE_DIR}/cmake/embed_badapple.cmake
-  DEPENDS ${MOON_BADAPPLE_DEPS})
+add_custom_command(OUTPUT ${MOON_WALL_MEDIA_GEN}
+  COMMAND ${CMAKE_COMMAND} -DOUT=${MOON_WALL_MEDIA_GEN} -DIN=${MOON_WALL_MEDIA_ASSET}
+          -P ${CMAKE_SOURCE_DIR}/cmake/embed_wall_media.cmake
+  DEPENDS ${MOON_WALL_MEDIA_DEPS})
 if(NINTENDO_SWITCH OR ANDROID)
   set(MOON_FSR_SOURCES src/platform/sdl/fsr_disabled.c)
 else()
@@ -294,7 +294,7 @@ else()
     src/platform/sdl/render3d.c src/platform/sdl/switch_render.c ${MOON_FSR_SOURCES})
 endif()
 add_library(moon_platform_sdl STATIC src/platform/sdl/music_override.c src/platform/sdl/plat_sdl.c src/platform/sdl/moon_pref.c src/platform/sdl/pad_sdl.c src/platform/sdl/frame_profile.c ${MOON_GRAPHICS_SOURCES}
-  src/platform/sdl/movie.c src/platform/sdl/showroom.c src/platform/sdl/badapple.c ${MOON_BADAPPLE_GEN}
+  src/platform/sdl/movie.c src/platform/sdl/showroom.c src/platform/sdl/wall_media.c ${MOON_WALL_MEDIA_GEN}
   src/platform/sdl/screen_setting.c
   src/platform/sdl/car_model.c src/platform/sdl/race_view.c src/platform/sdl/race_lights.c src/platform/sdl/license_scene.c
   src/platform/sdl/plat_process.c src/platform/sdl/dev_overlay.c)

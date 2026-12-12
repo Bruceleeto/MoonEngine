@@ -14,12 +14,12 @@
 #define MD_DENO_BYTES_WIN 42917472ull
 #define MD_DENO_SHA_LINUX "e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609"
 #define MD_DENO_SHA_WIN "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf"
-#define MD_BADAPPLE_URL "https://youtu.be/FtutLA63Cp8"
+#define MD_WALL_MEDIA_URL "https://youtu.be/FtutLA63Cp8"
 
 static struct {
     int active, running, started, tool_ready, tool_fetching, deno_ready;
-    int badapple, badapple_started, badapple_launched, badapple_failed;
-    char url[2048], job_url[2048], last[MD_LINE], badapple_reason[MD_LINE];
+    int wall_media, wall_media_started, wall_media_launched, wall_media_failed;
+    char url[2048], job_url[2048], last[MD_LINE], wall_media_reason[MD_LINE];
     char line[MD_LOG_LINES][MD_LINE];
     int at, count;
     float progress, tool_progress;
@@ -480,9 +480,9 @@ static int md_has_name(char names[][512], int n, const char *want)
     return 0;
 }
 
-/* The Jukebox egg's one song, hidden under Music/.badapple so the normal
+/* The Jukebox egg's one song, hidden under Music/.wall_media so the normal
    library scan never lists it. Fixed URL, fixed name: no user input. */
-static int md_badapple_cached(char *out, size_t size)
+static int md_wall_media_cached(char *out, size_t size)
 {
     char music[1300];
     if (out && size)
@@ -491,14 +491,14 @@ static int md_badapple_cached(char *out, size_t size)
         !app_music_folder(app_video_settings->store.path, music, sizeof music))
         return 0;
     char dir[1400];
-    snprintf(dir, sizeof dir, "%s/.badapple", music);
+    snprintf(dir, sizeof dir, "%s/.wall_media", music);
     DIR *d = opendir(dir);
     if (!d)
         return 0;
     int found = 0;
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
-        if (e->d_name[0] == '.' || strncmp(e->d_name, "badapple.", 9) ||
+        if (e->d_name[0] == '.' || strncmp(e->d_name, "wall_media.", 9) ||
             strstr(e->d_name, ".part"))
             continue;
         snprintf(out, size, "%s/%s", dir, e->d_name);
@@ -509,59 +509,59 @@ static int md_badapple_cached(char *out, size_t size)
     return found;
 }
 
-static void md_badapple_begin(void)
+static void md_wall_media_begin(void)
 {
     if (!md.lock)
         md.lock = SDL_CreateMutex();
     if (md.running)
         return; /* a job is already running; the poll waits for it */
-    if (md.badapple_started && !md.badapple_failed)
+    if (md.wall_media_started && !md.wall_media_failed)
         return; /* tools are still being fetched */
-    md.badapple_started = 1;
-    md.badapple_launched = 0;
-    md.badapple_failed = 0;
-    md.badapple_reason[0] = 0;
-    md.badapple = 1;
-    snprintf(md.url, sizeof md.url, "%s", MD_BADAPPLE_URL);
-    fprintf(stderr, "badapple: download %s\n", MD_BADAPPLE_URL);
+    md.wall_media_started = 1;
+    md.wall_media_launched = 0;
+    md.wall_media_failed = 0;
+    md.wall_media_reason[0] = 0;
+    md.wall_media = 1;
+    snprintf(md.url, sizeof md.url, "%s", MD_WALL_MEDIA_URL);
+    fprintf(stderr, "wall: download %s\n", MD_WALL_MEDIA_URL);
     if (!md.tool_ready && !md.tool_fetching)
         md_tools_begin();
 }
 
 /* 0 still working, 1 the cache file is ready, -1 failed (reason filled). */
-static int md_badapple_poll(char *out, size_t size, char *reason, size_t rsize)
+static int md_wall_media_poll(char *out, size_t size, char *reason, size_t rsize)
 {
     if (out && size)
         out[0] = 0;
     if (reason && rsize)
         reason[0] = 0;
-    if (!md.badapple_started) {
+    if (!md.wall_media_started) {
         snprintf(reason, rsize, "not started");
         return -1;
     }
     if (!md.tool_ready) {
         if (md.tool_fetching)
             return 0;
-        md.badapple_failed = 1;
+        md.wall_media_failed = 1;
         snprintf(reason, rsize, "the download tools are unavailable");
         return -1;
     }
     if (md.running)
         return 0;
-    if (!md.badapple_launched) {
-        md.badapple_launched = 1;
+    if (!md.wall_media_launched) {
+        md.wall_media_launched = 1;
         md_start();
         if (md.running)
             return 0;
-        md.badapple_failed = 1;
+        md.wall_media_failed = 1;
         snprintf(reason, rsize, "yt-dlp could not start");
         return -1;
     }
-    if (md_badapple_cached(out, size))
+    if (md_wall_media_cached(out, size))
         return 1;
-    md.badapple_failed = 1;
+    md.wall_media_failed = 1;
     snprintf(reason, rsize, "%s",
-             md.badapple_reason[0] ? md.badapple_reason
+             md.wall_media_reason[0] ? md.wall_media_reason
                                    : md.last[0] ? md.last : "the download produced no audio");
     return -1;
 }
@@ -571,7 +571,7 @@ static void md_job_line(const char *line, void *user)
     (void)user;
     snprintf(md.last, sizeof md.last, "%s", line);
     if (strstr(line, "ERROR") || strstr(line, "error"))
-        snprintf(md.badapple_reason, sizeof md.badapple_reason, "%s", line);
+        snprintf(md.wall_media_reason, sizeof md.wall_media_reason, "%s", line);
     const char *pct = strstr(line, "%");
     if (pct) {
         const char *q = pct;
@@ -597,16 +597,16 @@ static int md_worker(void *unused)
     static char before_names[MD_FILES][512];
     int before = md_scan_music(music, "", before_names, MD_FILES, 0);
     md.last[0] = 0;
-    int badapple = md.badapple;
-    int playlist = !badapple && strstr(md.job_url, "list=") != NULL;
+    int wall_media = md.wall_media;
+    int playlist = !wall_media && strstr(md.job_url, "list=") != NULL;
     char safe[256] = "";
     char *tmpl = "%(title)s.%(ext)s";
-    if (badapple) {
+    if (wall_media) {
         char cache[1400];
-        snprintf(cache, sizeof cache, "%s/.badapple", music);
+        snprintf(cache, sizeof cache, "%s/.wall_media", music);
         gt4_save_mkdir(cache);
-        tmpl = ".badapple/badapple.%(ext)s";
-        md_log("badapple: cache %s", cache);
+        tmpl = ".wall_media/wall_media.%(ext)s";
+        md_log("wall: cache %s", cache);
     }
     if (playlist) {
         md.pl_title[0] = 0;
@@ -679,13 +679,13 @@ static int md_worker(void *unused)
     }
     md_log("Music: %d track%s added%s, %d in the library (folder %s)", added,
            added == 1 ? "" : "s", list, after, music);
-    md_lock(); md.running = 0; md.progress = 1.f; md.badapple = 0; md_unlock();
-    if (badapple) {
+    md_lock(); md.running = 0; md.progress = 1.f; md.wall_media = 0; md_unlock();
+    if (wall_media) {
         char got[1400];
-        if (md_badapple_cached(got, sizeof got))
-            md_log("badapple: saved %s", got);
+        if (md_wall_media_cached(got, sizeof got))
+            md_log("wall: saved %s", got);
         else
-            md_log("badapple: download produced no audio");
+            md_log("wall: download produced no audio");
     }
     return 0;
 }
@@ -695,7 +695,7 @@ void app_music_download_open(void)
     if (!md.lock)
         md.lock = SDL_CreateMutex();
     if (!md.running)
-        md.badapple = 0;
+        md.wall_media = 0;
     md.active = 1;
     SDL_StartTextInput();
     md.font[0] = 0;

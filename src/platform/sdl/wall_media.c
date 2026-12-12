@@ -1,7 +1,7 @@
 /* Dev-only car pixel screen. Cars are placed on a fixed grid; each cell is one
    bit from the in-memory test pattern, and the bit picks the view's colour
    multiplier. No files, no save, no menu. */
-#include "badapple.h"
+#include "wall_media.h"
 
 #include "car_model.h"
 #include "model.h"
@@ -29,7 +29,7 @@ static void *egg_audio_user;
 static double egg_audio_offset;
 static int egg_audio_on, egg_escaped;
 
-void badapple_audio_clock(bapple_audio_start_fn start, bapple_audio_clock_fn clock,
+void wall_media_audio_clock(bapple_audio_start_fn start, bapple_audio_clock_fn clock,
                           bapple_audio_ended_fn ended, void *user, double start_offset)
 {
     egg_audio_start = start;
@@ -39,7 +39,7 @@ void badapple_audio_clock(bapple_audio_start_fn start, bapple_audio_clock_fn clo
     egg_audio_offset = start_offset > 0 ? start_offset : 0;
     egg_audio_on = start != NULL && clock != NULL;
 }
-void badapple_audio_clock_off(void)
+void wall_media_audio_clock_off(void)
 {
     egg_audio_on = 0;
     egg_audio_start = NULL;
@@ -48,17 +48,17 @@ void badapple_audio_clock_off(void)
     egg_audio_user = NULL;
     egg_audio_offset = 0;
 }
-int badapple_easter_escaped(void) { return egg_escaped; }
+int wall_media_easter_escaped(void) { return egg_escaped; }
 
-extern const unsigned char moon_badapple_pack[];
-extern const unsigned long moon_badapple_pack_len;
+extern const unsigned char moon_wall_media_pack[];
+extern const unsigned long moon_wall_media_pack_len;
 
-void badapple_set_capture(bapple_capture_fn fn)
+void wall_media_set_capture(bapple_capture_fn fn)
 {
     capture_png = fn;
 }
 
-void badapple_set_hint_hook(bapple_hint_fn fn, void *user)
+void wall_media_set_hint_hook(bapple_hint_fn fn, void *user)
 {
     hint_draw = fn;
     hint_draw_user = user;
@@ -192,13 +192,13 @@ static int pack_readable(const char *path)
     return 1;
 }
 
-int badapple_content_available(void)
+int wall_media_content_available(void)
 {
-    if (moon_badapple_pack_len > 0)
+    if (moon_wall_media_pack_len > 0)
         return 1;
     char mods[1400], path[1500];
     if (moon_mods_dir(mods, sizeof mods)) {
-        snprintf(path, sizeof path, "%s/badapple.bpack", mods);
+        snprintf(path, sizeof path, "%s/wall.bpack", mods);
         if (pack_readable(path))
             return 1;
     }
@@ -206,7 +206,7 @@ int badapple_content_available(void)
     if (base) {
         size_t n = strlen(base);
         int sep = n && (base[n - 1] == '/' || base[n - 1] == '\\');
-        snprintf(path, sizeof path, "%s%sbadapple.bpack", base, sep ? "" : "/");
+        snprintf(path, sizeof path, "%s%swall.bpack", base, sep ? "" : "/");
         SDL_free(base);
         if (pack_readable(path))
             return 1;
@@ -221,26 +221,26 @@ static int pack_resolve(const char *explicit_path, bapple_pack *pack)
         if (!bapple_pack_open(explicit_path, pack))
             return 0;
         snprintf(pack->source, sizeof pack->source, "%s", explicit_path);
-        fprintf(stderr, "badapple: pack from file \"%s\" (frames=%u cols=%u rows=%u)\n",
+        fprintf(stderr, "wall: pack from file \"%s\" (frames=%u cols=%u rows=%u)\n",
                 explicit_path, pack->frames, pack->cols, pack->rows);
         return 1;
     }
-    if (moon_badapple_pack_len > 0) {
-        if (!bapple_pack_open_memory(moon_badapple_pack, (size_t)moon_badapple_pack_len, pack))
+    if (moon_wall_media_pack_len > 0) {
+        if (!bapple_pack_open_memory(moon_wall_media_pack, (size_t)moon_wall_media_pack_len, pack))
             return 0;
         snprintf(pack->source, sizeof pack->source, "%s", "<build>");
-        fprintf(stderr, "badapple: pack from build (frames=%u cols=%u rows=%u)\n", pack->frames,
+        fprintf(stderr, "wall: pack from build (frames=%u cols=%u rows=%u)\n", pack->frames,
                 pack->cols, pack->rows);
         return 1;
     }
     char mods[1400], path[1500];
     if (moon_mods_dir(mods, sizeof mods)) {
-        snprintf(path, sizeof path, "%s/badapple.bpack", mods);
+        snprintf(path, sizeof path, "%s/wall.bpack", mods);
         if (pack_readable(path)) {
             if (!bapple_pack_open(path, pack))
                 return 0;
             snprintf(pack->source, sizeof pack->source, "%s", path);
-            fprintf(stderr, "badapple: pack from mods (frames=%u cols=%u rows=%u)\n",
+            fprintf(stderr, "wall: pack from mods (frames=%u cols=%u rows=%u)\n",
                     pack->frames, pack->cols, pack->rows);
             return 1;
         }
@@ -249,13 +249,13 @@ static int pack_resolve(const char *explicit_path, bapple_pack *pack)
     if (base) {
         size_t n = strlen(base);
         int sep = n && (base[n - 1] == '/' || base[n - 1] == '\\');
-        snprintf(path, sizeof path, "%s%sbadapple.bpack", base, sep ? "" : "/");
+        snprintf(path, sizeof path, "%s%swall.bpack", base, sep ? "" : "/");
         SDL_free(base);
         if (pack_readable(path)) {
             if (!bapple_pack_open(path, pack))
                 return 0;
             snprintf(pack->source, sizeof pack->source, "%s", path);
-            fprintf(stderr, "badapple: pack beside the exe (frames=%u cols=%u rows=%u)\n",
+            fprintf(stderr, "wall: pack beside the exe (frames=%u cols=%u rows=%u)\n",
                     pack->frames, pack->cols, pack->rows);
             return 1;
         }
@@ -382,13 +382,13 @@ static void draw_grid(r3d_mesh *mesh, r3d_mesh *tile_mesh, const r3d_view *base,
     r3d_end();
 }
 
-int badapple_easter_play(const char *disc, const char *pack_path)
+int wall_media_easter_play(const char *disc, const char *pack_path)
 {
-    return badapple_run(disc, 0, 0, "ford_gt_no_stripe_05", NULL, pack_path, -1, 0.0, 0, 1, 1.0,
+    return wall_media_run(disc, 0, 0, "ford_gt_no_stripe_05", NULL, pack_path, -1, 0.0, 0, 1, 1.0,
                         NULL, 0.0, 1);
 }
 
-int badapple_run(const char *disc, int cols, int rows, const char *code, const char *pattern,
+int wall_media_run(const char *disc, int cols, int rows, const char *code, const char *pattern,
                  const char *pack_path, int freeze_frame, double gap, int stretch_fit, int tiles_on,
                  double scale_arg, const char *shot, double shot_delay, int exit_on_escape)
 {
@@ -587,7 +587,7 @@ int badapple_run(const char *disc, int cols, int rows, const char *code, const c
             gt4_vol_close(vol);
             return 1;
         }
-        fprintf(stderr, "badapple: playing %s frames=%u cols=%u rows=%u\n",
+        fprintf(stderr, "wall: playing %s frames=%u cols=%u rows=%u\n",
                 pack.source[0] ? pack.source : "<build>", pack.frames, pack.cols, pack.rows);
         plat_video_set_view(view_w, view_h);
         egg_escaped = 0;
@@ -609,7 +609,7 @@ int badapple_run(const char *disc, int cols, int rows, const char *code, const c
                     quit = 1;
                 } else if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_ESCAPE) {
                     egg_escaped = 1;
-                    fprintf(stderr, "badapple: escape\n");
+                    fprintf(stderr, "wall: escape\n");
                     quit = 1;
                 } else if (ev.type == SDL_KEYDOWN) {
                     if (!ev.key.repeat) {
@@ -635,11 +635,11 @@ int badapple_run(const char *disc, int cols, int rows, const char *code, const c
             int hint_on = hint_last_input && now - hint_last_input <= hint_hold_ns;
             if (hint_on != hint_visible) {
                 if (hint_on)
-                    fprintf(stderr, "badapple: hint shown at +%.2fs\n",
+                    fprintf(stderr, "wall: hint shown at +%.2fs\n",
                             (double)(now - egg_start) / 1e9);
                 else
                     fprintf(stderr,
-                            "badapple: hint hidden %.2fs after the last input at +%.2fs\n",
+                            "wall: hint hidden %.2fs after the last input at +%.2fs\n",
                             (double)(now - hint_last_input) / 1e9,
                             (double)(now - egg_start) / 1e9);
                 hint_visible = hint_on;
@@ -655,7 +655,7 @@ int badapple_run(const char *disc, int cols, int rows, const char *code, const c
                 if (!hold_since)
                     hold_since = now;
                 if (now - hold_since >= leave_hold_ns) {
-                    fprintf(stderr, "badapple: hold leave at +%.2fs\n",
+                    fprintf(stderr, "wall: hold leave at +%.2fs\n",
                             (double)(now - egg_start) / 1e9);
                     quit = 1;
                     break;
@@ -666,7 +666,7 @@ int badapple_run(const char *disc, int cols, int rows, const char *code, const c
             if (egg_audio_on) {
                 double song = egg_audio_clock(egg_audio_user);
                 if (egg_audio_ended && egg_audio_ended(egg_audio_user)) {
-                    fprintf(stderr, "badapple: song ended\n");
+                    fprintf(stderr, "wall: song ended\n");
                     quit = 1;
                     break;
                 }
@@ -694,7 +694,7 @@ int badapple_run(const char *disc, int cols, int rows, const char *code, const c
                     hint_draw(hint_draw_user, hint_alpha);
                 plat_video_end_frame();
                 if (wall_time - egg_last_log >= 1.0) {
-                    fprintf(stderr, "badapple: frame %d at +%.2fs\n", frame_index, wall_time);
+                    fprintf(stderr, "wall: frame %d at +%.2fs\n", frame_index, wall_time);
                     egg_last_log = wall_time;
                 }
                 plat_sleep_ms(5);
