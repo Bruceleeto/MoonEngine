@@ -172,3 +172,40 @@ after the profile is filled. Medians are over all opponent laps of the run (17-2
 
 Not verified: the `best` column picks up the 12 s first lap (rolling start), so it is not a lap record; the
 Windows exe was built but never run on Baki; every number above is the 6-car one-make at Tsukuba only.
+
+---
+
+# RESULTS — Experiments 2 and 4 (overnight)
+
+## Experiment 2: the authored line vs the minimum-time profile
+
+`MOON_LINE_DUMP=<path>` (`gt4_line_dump_course`, `ai.c:1826`) walks the game's own `line_at` interpolator and
+writes the racing line as CSV. First attempt dumped a straight ribbon (x -323..192, y 9..14 over 2115 points);
+that was the wrong axis pair and the wrong line index, and it produced a meaningless 31 s prediction **against
+a measured 64 s**. Corrected dump: real corners with radii 93 m, 156 m, closing the lap, ~2 km.
+
+The profile tool (`tools/ai_speed_profile.py`, mu = the CALC grip, top = the CALC top speed) predicts a lap
+**12-16 s faster than the AI actually drives** on the same line.
+
+Honest reading: that number is a ceiling, not a promise. The tool assumes constant mu, a braking decel of
+`mu*g` and only 55 % of it for acceleration, and it smooths curvature - all generous. The prize is real in
+direction (the AI leaves time on the same line) but its size has to be calibrated before anyone quotes it:
+dump the AI's own apex speeds per corner, fit mu and the braking decel to what the car actually achieves, and
+re-predict. That is Experiment 2c and it is the next thing I would run.
+
+## Experiment 4: what does defending cost?
+
+I ran `--ai-lab-defend 0` vs `1`, 5 laps, same field:
+
+| cell | car1 | car2 | car3 | car4 | car5 |
+|---|---|---|---|---|---|
+| defend 0 | 64.66 | 64.71 | 67.61 | 69.57 | 65.37 |
+| defend 1 | 64.29 | 64.98 | 67.58 | 69.36 | 65.42 |
+
+Identical inside 0.4 s - **and that is because the flag does not gate behaviour at all.** `--ai-lab-defend` is
+read only by the HUD (`race_game_hud.inc:1194`); both runs printed exactly 738 `dec=defend` trace lines. So
+this experiment compared a display toggle to itself. Result: **void, not negative.**
+
+Consequence: the standing claim that "ruthless is slower than hard because defending costs it time" has no
+measurement behind it. Defence cost needs a probe that removes the defend write only (`MOON_AI_NO_DEFEND=1`)
+and compares ruthless with and without it, on the same field.
