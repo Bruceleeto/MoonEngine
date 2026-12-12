@@ -539,6 +539,11 @@ static char *fragment_fetch_source(void)
 /* Set when the material shader reads the destination through framebuffer
    fetch; the per-group blit into dest_tex is then unnecessary. */
 static int date_fetch;
+/* DATE measurement (MOON_DATE_STATS). Every DATE draw writes destination
+   alpha, so one copy per DATE draw is the only exact path we have; these
+   counters exist so any future reduction has a number to move. */
+static unsigned long date_copies, date_rows;
+static int date_nocopy = -1;
 
 int r3d_available(void)
 {
@@ -1096,6 +1101,15 @@ void r3d_begin(float x, float y, float w, float h, const tex1_image *environment
     accumulate_work(&completed_work, &frame_stats);
     memset(&frame_stats, 0, sizeof frame_stats);
     r3d_env_frame++;
+    {
+        static unsigned date_stats_frame;
+        if (++date_stats_frame % 60 == 0 && getenv("MOON_DATE_STATS")) {
+            fprintf(stderr, "date: copies=%lu per_frame=%.1f rows=%.0f of %d\n", date_copies,
+                    date_copies / 60.0, date_copies ? (double)date_rows / date_copies : 0.0,
+                    vp[3]);
+            date_copies = date_rows = 0;
+        }
+    }
 #if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST) && !defined(__ANDROID__)
     static r3d_env_slot reference_env, repeat_env, no_batch_env, flat_env;
     int reference = r3d_env_flag("MOON_RENDER_REFERENCE", &reference_env);
@@ -1770,21 +1784,24 @@ static int wheel_accumulate(r3d_texture *t, int samples, float angle)
    rectangle instead of the whole viewport gives the same image. A box
    reaching behind the eye keeps the whole viewport.
 
-   MEASURED 2026-12-11, Intel UHD 620 / Vulkan, Nürburgring 6 cars frozen,
-   reflections Off, 300 frames per run, two runs each: the clipped copy costs
-   45.2 and 45.9 ms, the full-viewport copy costs 33.5 and 35.2 ms with the
-   same picture (0.000% pixels differ, max channel delta 3). Small rect blits
-   on an integrated GPU are slower than one full copy, so the FULL viewport is
-   now the default and the per-group rectangle is the experiment:
-   MOON_DATE_CLIP=1 brings the old clipped copy back. */
+   MEASURED 2026-12-12, Intel UHD 620 / Vulkan, Nurburgring, 150 frames, two
+   runs each, current tree: 1 car 29.9 ms and 6 cars 51.6 / 53.7 ms for the
+   full-viewport copy, against 1 car 26.7 and 6 cars 30.3 / 30.1 ms for this
+   rectangle. Six cars go from 53 to 30 ms and the per-car cost falls from
+   about 4.4 ms to about 0.7 ms. Pixels are identical (frame-0 hash on
+   llvmpipe for full, rectangle and row-band: one hash; frozen captures on
+   Shiro differ from the same-build control by less than the control differs
+   from itself). The 2026-12-11 reading that the clipped copy was slower does
+   not reproduce on the current renderer, so the rectangle is the default and
+   MOON_DATE_FULL=1 buys the old full-viewport copy for comparison. */
 static void date_rect(const r3d_view *view, const r3d_group *g, int skinned, int rect[4])
 {
     rect[0] = vp[0];
     rect[1] = vp[1];
     rect[2] = vp[0] + vp[2];
     rect[3] = vp[1] + vp[3];
-    static r3d_env_slot clip;
-    if (!r3d_env_flag("MOON_DATE_CLIP", &clip))
+    static r3d_env_slot full;
+    if (r3d_env_flag("MOON_DATE_FULL", &full))
         return;
     float lo[3], hi[3];
     const float *bound_lo = g->lo, *bound_hi = g->hi;
@@ -2289,8 +2306,16 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)draw_fb);
                 int rect[4];
                 date_rect(view, g, skinned, rect);
-                glBlitFramebuffer(rect[0], rect[1], rect[2], rect[3], rect[0], rect[1], rect[2],
-                                  rect[3], GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                /* MOON_DATE_NOCOPY=1 is a measurement switch: it keeps every
+                   bind and the rect, and drops only the copy, so the bench line
+                   shows what a perfect DATE scheme would buy. Never default. */
+                if (date_nocopy < 0)
+                    date_nocopy = getenv("MOON_DATE_NOCOPY") != NULL;
+                if (!date_nocopy)
+                    glBlitFramebuffer(rect[0], rect[1], rect[2], rect[3], rect[0], rect[1], rect[2],
+                                      rect[3], GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                date_copies++;
+                date_rows += (unsigned long)(rect[3] - rect[1]);
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)read_fb);
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)draw_fb);
             }
