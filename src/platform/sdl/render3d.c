@@ -693,7 +693,7 @@ static char *material_variant_source(const char *base, const char *defines)
 }
 
 static material_variant *material_variant_get(unsigned key, int wx, int wy, int has,
-                                              int mip, int minify, int near, int atest, int afunc)
+                                              int mip, int minify, int nhw, int atest, int afunc)
 {
     if (!material_variants_enabled || !material_base_source)
         return NULL;
@@ -717,7 +717,7 @@ static material_variant *material_variant_get(unsigned key, int wx, int wy, int 
              "#define MOON_NEAREST %d\n"
              "#define MOON_ATEST %d\n"
              "#define MOON_AFUNC %d\n",
-             wx, wy, has, mip, minify, near, atest, afunc);
+             wx, wy, has, mip, minify, nhw, atest, afunc);
     char *source = material_variant_source(material_base_source, defines);
     if (!source) {
         v->failed = 1;
@@ -729,8 +729,8 @@ static material_variant *material_variant_get(unsigned key, int wx, int wy, int 
     if (!prog) {
         v->failed = 1;
         fprintf(stderr,
-                "material variant: compile failed wrap=%d/%d has=%d mip=%d minify=%d near=%d atest=%d afunc=%d\n",
-                wx, wy, has, mip, minify, near, atest, afunc);
+                "material variant: compile failed wrap=%d/%d has=%d mip=%d minify=%d nearest=%d atest=%d afunc=%d\n",
+                wx, wy, has, mip, minify, nhw, atest, afunc);
         return NULL;
     }
     v->program = prog;
@@ -2347,7 +2347,7 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 int wy = t ? t->wrap_v : 0;
                 int mip = t ? t->mip_count : 0;
                 int minify = t ? t->minify : 0;
-                int near = t && !texture_smoothing && t->nearest ? 1 : 0;
+                int nhw = t && !texture_smoothing && t->nearest ? 1 : 0;
                 int atest = s->alpha_test;
                 int afunc = atest ? s->alpha_func : 0;
                 if (wx >= 0 && wx <= 3 && wy >= 0 && wy <= 3 && mip >= 0 && mip <= 31 &&
@@ -2355,9 +2355,9 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                     afunc >= 0 && afunc <= 7) {
                     unsigned key = (unsigned)wx | ((unsigned)wy << 2) |
                                    ((unsigned)has << 4) | ((unsigned)mip << 5) |
-                                   ((unsigned)minify << 10) | ((unsigned)near << 13) |
+                                   ((unsigned)minify << 10) | ((unsigned)nhw << 13) |
                                    ((unsigned)atest << 14) | ((unsigned)afunc << 15);
-                    mv = material_variant_get(key, wx, wy, has, mip, minify, near, atest,
+                    mv = material_variant_get(key, wx, wy, has, mip, minify, nhw, atest,
                                               afunc);
                 }
             }
