@@ -83,3 +83,22 @@ Shiro is the worst case, not the target. Every change must hold on any GPU:
 2. **Pixels identical everywhere.** The hash gate is per change, on at least two courses, and a change that only matches on one vendor is a bug.
 3. **Speed verified on at least two real GPUs** (Shiro Intel UHD 620 = floor, Baki NVIDIA = the normal case). Faster on Intel and slower on NVIDIA is a regression, not a win.
 4. **llvmpipe numbers never decide anything.** Cortex's CPU rasteriser read 2% where Shiro's real driver read 22% for the same commit, and it read reflections as free when they cost 31 ms. Cortex can attribute a cost; only real GPUs can price it.
+
+## Dead end: DATE texture barrier equals the copy (Shiro, 2026-12-12)
+
+`91c927a` adds `MOON_DATE_BARRIER=1`: instead of blitting the framebuffer into a copy texture, transition the colour image to SHADER_READ_ONLY and sample its existing view. Pixel gate passed on both courses (frame-0 hashes identical to the copy path), so it is exactly right - and exactly as fast as the copy, which means the copy was never the cost.
+
+Shiro, UHD 620, Nurburgring, 6 cars, 150 frames, 3 runs each, nothing else running:
+
+| path | runs (median ms) | mean |
+|---|---|---|
+| copy (default) | 21.80 / 23.48 / 23.35 | 22.88 |
+| barrier | 22.64 / 22.68 / 23.59 | 22.97 |
+
+Counters: `copies=0`, `barriers=6367-6371` per 150 frames = **42 barriers per frame**.
+
+What this actually bought: the knowledge that the DATE cost is not the 5.9 MB traffic, it is the **pipeline drain**. Every barrier/DATE group forces the GPU to finish before it can continue - 42 times a frame - so the GPU sits idle between groups. PCSX2's race frame shows **0 barriers and 0 pass switches**, which is exactly the shape we lack.
+
+First numbers from this bench were 34-35 ms and draws swung 262-437: PCSX2 was still running GT4 in the background, stealing the GPU. Captain caught it. Any bench on Shiro requires `pcsx2-qt` stopped first - written down so it cannot happen again.
+
+Next lever therefore: **fewer drains, not fewer copies.** Batch DATE groups so a frame has a handful of transitions instead of 42, or find a way to keep destination alpha without ever leaving the pass.
