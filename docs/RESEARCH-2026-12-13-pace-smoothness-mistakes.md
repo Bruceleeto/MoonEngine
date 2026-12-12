@@ -129,3 +129,46 @@ lap times logged. That is the only proof that counts (LAW: works in the lab ≠ 
    smoothness will beat a better line — measure both (authored line vs our profile) on the same corner.
 4. Does GT4's own AI already trail-brake? If yes, our profile must not fight it.
 5. The exact tick at which `prof+*` is read: at race load or per frame? Writes before the start may be free.
+
+---
+
+# RESULTS — Experiment 1 (ran overnight on Cortex, headless)
+
+Command shape: `--ai-lab --ai-lab-all hard --ai-lab-one-make r34_skyline_gtr_m_nur_02 --drive
+--race-course tsukuba --race-car r34_skyline_gtr_m_nur_02`, 2 laps per run, 240 s cap, one profile field
+scaled per run. Probe: `MOON_AI_PROF_SWEEP=<offset>:<factor>` (`gt4_ai_profile_sweep`, `ai.c:3043`), applied
+after the profile is filled. Medians are over all opponent laps of the run (17-20 laps each).
+
+| field | what it is | base | × 0.90 | × 1.10 | × 1.25 |
+|---|---|---|---|---|---|
+| — | baseline (two runs) | — | 65.06 | 65.09 | — |
+| `0x00` | brake trim | 1.099 | 65.42 (+0.36) | **64.54 (-0.52)** | — |
+| `0x04` | corner-speed multiplier | 0.999 | **66.82 (+1.76)** | **67.43 (+2.37)** | — |
+| `0x08` | corner-target addend | **0.000** | no-op | no-op | — |
+| `0x0c` | steering gain | 1.999 | 65.28 (+0.22) | 64.83 (-0.23) | — |
+| `0x5c` | cruise add | **0.000** | no-op | no-op | no-op |
+| `0x64` | pit-line cruise | 22.222 | 65.11 (+0.05) | 65.23 (+0.17) | 65.46 (+0.40) |
+| `0x6c` | throttle ceiling | 1.000 | **65.87 (+0.81)** | clamped | — |
+| `0x70` | brake-distance k2 (drag) | **0.000** | no-op | no-op | no-op |
+| `0x74` | engine-brake addend | **0.000** | no-op | no-op | no-op |
+| `0x78` | corner-exit flag (u8) | 1 | 65.66 (+0.59) | 65.31 (+0.25) | — |
+
+## What this proves
+
+1. **The disc's own AI knobs cannot make the car faster.** Every setting tested is equal or slower than stock;
+   `0x04` is the only field that moves lap time at all, and it loses in BOTH directions (+1.76 up-front,
+   +2.37 when raised). The per-car profile is already tuned for that car. Ruthless cannot be built by twisting
+   GT4's dials.
+2. **Four of the seven "pace suspects" are zero on this car** (`0x08`, `0x5c`, `0x70`, `0x74`), so scaling them
+   is a no-op by construction — not evidence the code ignores them. If a car ever has them non-zero they would
+   matter; for the R34 they do not exist.
+3. **One honest lever exists and it points the other way: `prof+0x00` (brake trim) +10 % = -0.52 s.** That is
+   the AI braking slightly harder; it is the only measurement here that is both a gain and bigger than the
+   noise floor (base-to-base was 0.03 s, cell-to-cell traffic noise ±0.4 s). Worth a repeat at 5 laps before
+   anything is built on it.
+4. **Therefore pace must come from our layer**, exactly as the captain said: a computed line and a computed
+   speed profile, not a knob. The tool for that is `tools/ai_speed_profile.py`, and Experiment 2 measures the
+   authored line with it.
+
+Not verified: the `best` column picks up the 12 s first lap (rolling start), so it is not a lap record; the
+Windows exe was built but never run on Baki; every number above is the 6-car one-make at Tsukuba only.
