@@ -1,0 +1,131 @@
+# AI pace by smoothness, mistakes, defence — research pass 1 (2026-12-12 night)
+
+Captain's decisions tonight, verbatim intent:
+1. **Speed comes from smoothness** — compute the best, smoothest, fastest way through a corner, faster.
+2. **No rubber-banding.** (He calls it a bug — so gap-based speed cheating is out.)
+3. **Mistakes are the difficulty.** Oversteer, over-braking, etc. — a window to gap them, not obvious.
+4. **Ruthless defends and is still fastest.** It only defends once you are actually there.
+5. **Officials too**, not just phantoms.
+
+---
+
+## 1. Where GT4's speed actually comes from (measured in the code, not guessed)
+
+Two functions decide an AI car's pace:
+
+**`section_speed`** (`ai.c:2312-2404`) — the target speed for a piece of track:
+
+```
+v = trim * f + base        /* prof+0x04 multiplies, prof+0x08 adds */
+if (top < v) return top    /* params+0xfd8 = car top speed  */
+if (v < 20 km/h) return 20 /* floor */
+```
+
+**`corner_speed`** (`ai.c:269-437`) — a 0..1 ratio that multiplies throttle (`OF(0x34)`), with a braking
+distance computed from `v0`, `v1`, grip cap and two profile gains (`prof+0x70`, `prof+0x74`).
+
+### The finding that reopens the pace question
+
+Our 2026-12-06 test concluded `prof+0x04` and `prof+0x00` are **inert**. Reading the code gives the likely
+reason: `section_speed` is **capped by the car's top speed**. On a fast car / short track the trim is
+multiplying a number that the cap already clamps, so changing it cannot move lap time. The trim was never the
+lever there — **the corner ratio and the braking distance are**.
+
+Untested pace suspects, one per line:
+
+| field | consumer | what it should do |
+|---|---|---|
+| `prof+0x70` | `ai.c:2354` corner-speed iteration gain | how hard the corner target converges — bigger = faster target |
+| `prof+0x74` | `ai.c:2350` corner-speed additive | directly adds to the corner target |
+| `prof+0x5c` | `ai.c:1321` corner-exit speed add | exit speed out of every corner |
+| `prof+0x64` | `ai.c:1269` cruise target | the speed it settles to with no threat |
+| `prof+0x78` | `ai.c:1322` per-corner bonus when turning (enabled by this field) | corner speed bonus, gated |
+| `prof+0x6c` | `ai.c:428` throttle ceiling, only when < 1 | the only *downward* pace lever that works today |
+| `prof+0x08` | `ai.c:2358` target-speed additive base | the "+" side of section speed |
+
+**Experiment 1 (the one that unlocks everything):** one-make R34, Tsukuba, flying lap, sweep each field above one
+at a time (±10%, ±25%), record lap time and the CALC line. Whichever fields move lap time become the pace
+vocabulary; whichever do not are proven dead and get written down as such.
+`MOON_AI_LAB_PACE` already provides a manual knob and `--ai-lab-one-make` gives a clean field.
+
+---
+
+## 2. Smoothness — the actual algorithm he asked for
+
+What "smooth and fast" means in numbers, and what we can compute from data we already have:
+
+1. **Curvature along the line.** `gt4_line_course_point()` already walks the authored line; a 3-point
+   circumradius at a look-ahead offset gives `R(s)` for free (the CALC log already prints `grip=1.29 R=93`).
+2. **Speed limit from grip.** `v_max(s) = sqrt(μ · g · R(s))` with μ from the same grip call the game uses
+   (`ai.c:332-344`) — no new physics, just the same numbers evaluated ahead of time instead of per corner.
+3. **Braking pass (backwards).** From the end of the straight to the apex: `v² = v_apex² + 2·a_brake·d`, walking
+   backwards until the profile rejoins the previous limit. This is the classic minimum-time profile, and it
+   replaces the game's per-corner "am I over the target" reaction with a plan.
+4. **Acceleration pass (forwards).** Limit `dv/ds` by the torque available at that speed so the exit is smooth
+   rather than a step.
+5. **Smoothness objective.** Minimise `∫|dv/ds|² ds` and `∫|dδ/dt|² dt` (steering rate). Two cars with the same
+   lap time are not equally fast drivers — the smoother one keeps more grip in reserve and makes fewer mistakes.
+
+**Experiment 2:** compute the profile offline for Tsukuba from the authored line and compare its predicted lap
+to the measured AI lap. If our profile predicts ~64 s and the AI drives 67 s, that 3 s is the size of the prize
+and it tells us the AI is leaving time on the table exactly where the profile says.
+
+---
+
+## 3. Mistakes — a taxonomy with magnitudes, not vibes
+
+Difficulty = how often and how badly a driver errs, and nothing else (per his call).
+
+| mistake | how we make it | cost (target) | subtlety rule |
+|---|---|---|---|
+| over-braking | `prof+0x00` brake trim −8 % for one corner | ~0.15-0.25 s | never two corners in a row |
+| missed apex / wide | aim offset +1.5 m outward on entry, recover by exit | ~0.2 s | must not leave the track |
+| oversteer | steering gain `prof+0x0c` +12 % for 300 ms mid-corner | ~0.3 s, visible slide | only when a rival is near, so it reads as pressure |
+| early throttle lift | throttle ceiling `prof+0x6c` 0.85 for 400 ms | ~0.2 s | on exit only |
+| wrong gear / short shift | gear write held 500 ms longer | ~0.3 s | rare, ruthless never |
+
+**Rates (proposal):** easy one mistake every ~12-18 s · medium every ~35 s · hard every ~80 s · ruthless never.
+Magnitudes scale with mode too, so easy errs big and rarely, medium errs small and often — that reads as "nervous
+amateur" vs "careless pro" instead of "slow" vs "fast".
+
+**Experiment 3:** run each mistake in isolation on the lab hero car and measure its lap-time cost. A mistake
+that costs nothing is not a mistake; one that costs 2 s is a crash.
+
+---
+
+## 4. Defence that costs nothing
+
+Current behaviour loses time (ruthless laps 69-74 s vs hard 64-66 s) because defence is a plan change.
+His rule: **defend only once the rival is actually there**, and never give up speed to do it.
+
+Design: defence becomes a **lateral offset with the same target speed** — move 1.2-1.8 m to the inside on the
+approach, hold the line, keep the throttle. No lift, no early cover, no weaving. Trigger: rival behind with
+projected catch time < 1.2 s AND within ~25 m. Release: once the rival is not alongside at the apex.
+
+**Experiment 4:** hero car + one rival behind, measure the defender's lap time with defence on vs off. Target:
+under 0.3 s of loss per defended corner. Anything more means it is braking to defend, which is wrong.
+
+---
+
+## 5. Officials, not just phantoms
+
+The craft layer is **lab-only today**: `ai_race_craft.c:152` returns unless `gt4_race_run_ai_lab_drive(r)`.
+That is why difficulty never appears in a normal race. Removing that gate is the whole feature:
+
+- mode 0 (VANILLA) must stay byte-identical — the guard already exists (`gt4_race_run_ai_difficulty<=0`).
+- officials get the same mode as the field (`P1` in the feature inventory: one field-wide setting).
+- the write whitelist (`AI-SYSTEM-COMPARE.md` B.3) has to be re-checked for every new field we touch.
+
+**Experiment 5:** a normal Arcade race on the captain's own route, officials on hard vs vanilla, five laps each,
+lap times logged. That is the only proof that counts (LAW: works in the lab ≠ works for him).
+
+---
+
+## 6. What I still need to establish (open, with the tool for each)
+
+1. Which of the seven pace fields actually move lap time — Experiment 1.
+2. Whether `section_speed`'s top-speed cap is why trim was inert — print `top`, `v` and the cap result per section.
+3. Whether the authored line is the fastest line at all. If the disc's line is conservative, no amount of
+   smoothness will beat a better line — measure both (authored line vs our profile) on the same corner.
+4. Does GT4's own AI already trail-brake? If yes, our profile must not fight it.
+5. The exact tick at which `prof+*` is read: at race load or per frame? Writes before the start may be free.
