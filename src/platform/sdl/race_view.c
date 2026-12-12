@@ -3551,7 +3551,7 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
             if (rv_env("MOON_SKY_NEARFIRST"))
                 r3d_draw_sky_nearfirst(v->sky_mesh, &s);
             else
-                r3d_draw(v->sky_mesh, &s);
+                r3d_draw_sky_no_discard(v->sky_mesh, &s);
             r3d_sky_stats_end();
         }
         /* The dome (some 40 m across) is behind everything: the distant
