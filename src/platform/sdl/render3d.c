@@ -697,6 +697,10 @@ static int date_dirty_target = -1;
 static unsigned long date_skip_groups, date_skip_fully, date_skip_rect, date_skip_keep;
 /* MOON_SKY_LAST: one draw with depth test EQUAL and no depth write. */
 static int depth_equal_draw;
+/* MOON_SKY_STATS per-sky-draw counters, defined before draw_mesh. */
+static int sky_stats_collecting;
+static unsigned sky_groups, sky_depthtest, sky_depthwrite, sky_blend, sky_discard;
+static unsigned sky_entries, sky_draws, sky_triangles;
 /* Per-block draw/batch counters for MOON_DATE_STATS. */
 static unsigned date_groups_frame, date_copies_frame, date_batch_flushes_frame;
 static void load_uniforms(GLuint prog)
@@ -2392,6 +2396,8 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
 {
     if (!mesh || !program)
         return;
+    if (sky_stats_collecting)
+        sky_entries++;
     SWP_PUSH(SWP_GL);
 #ifdef MOON_PC_VULKAN
     if (++material_epoch == 0)
@@ -2856,6 +2862,10 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
             }
             if (s->destination_test)
                 date_target_binding(1);
+            if (sky_stats_collecting) {
+                sky_draws++;
+                sky_triangles += vertices / 3;
+            }
             glDrawArrays(GL_TRIANGLES, g->first, vertices);
             if (s->destination_test)
                 date_target_binding(0);
@@ -2872,6 +2882,10 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 set_masks(s->color_mask, color, alpha);
                 if (s->destination_test)
                     date_target_binding(1);
+                if (sky_stats_collecting) {
+                    sky_draws++;
+                    sky_triangles += vertices / 3;
+                }
                 glDrawArrays(GL_TRIANGLES, g->first, vertices);
                 if (s->destination_test)
                     date_target_binding(0);
@@ -2884,6 +2898,42 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
     }
     glActiveTexture(GL_TEXTURE0);
     SWP_POP();
+}
+
+/* MOON_SKY_STATS=1 measurement: the groups inside the sky mesh, their
+   depth/blend/discard state, and what the sky draw actually submits. */
+void r3d_sky_stats_begin(r3d_mesh *mesh)
+{
+    static r3d_env_slot sky_stats_env;
+    int on = r3d_env_flag("MOON_SKY_STATS", &sky_stats_env);
+    sky_stats_collecting = on && mesh != NULL;
+    sky_groups = sky_depthtest = sky_depthwrite = sky_blend = sky_discard = 0;
+    sky_entries = sky_draws = sky_triangles = 0;
+    if (!sky_stats_collecting)
+        return;
+    sky_groups = (unsigned)mesh->ngroups;
+    for (int i = 0; i < mesh->ngroups; i++) {
+        const r3d_group *g = &mesh->groups[i];
+        const gt4_draw_state *st = &g->state;
+        if (st->depth_test)
+            sky_depthtest++;
+        if (st->depth_write)
+            sky_depthwrite++;
+        if (g->blend_enabled)
+            sky_blend++;
+        if (st->alpha_test || st->destination_test)
+            sky_discard++;
+    }
+}
+void r3d_sky_stats_end(void)
+{
+    if (!sky_stats_collecting)
+        return;
+    fprintf(stderr,
+            "sky: groups=%u depthtest=%u depthwrite=%u blend=%u discard=%u entries=%u draws=%u triangles=%u\n",
+            sky_groups, sky_depthtest, sky_depthwrite, sky_blend, sky_discard, sky_entries, sky_draws,
+            sky_triangles);
+    sky_stats_collecting = 0;
 }
 
 void r3d_draw(r3d_mesh *mesh, const r3d_view *view)

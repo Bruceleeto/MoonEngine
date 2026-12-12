@@ -3546,8 +3546,11 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
         if (rv_env("MOON_SKY_LAST") && !rv_env("MOON_SKIP_SKYDOME")) {
             sky_pending_view = s;
             sky_pending = 1;
-        } else if (!rv_env("MOON_SKIP_SKYDOME"))
+        } else if (!rv_env("MOON_SKIP_SKYDOME")) {
+            r3d_sky_stats_begin(v->sky_mesh);
             r3d_draw(v->sky_mesh, &s);
+            r3d_sky_stats_end();
+        }
         /* The dome (some 40 m across) is behind everything: the distant
            set (+0x58, kilometres away, the hills on the horizon of
            the PCSX2 captures) draws over it. The original's way of
@@ -3564,8 +3567,11 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
 #endif
     if (!rv_env("MOON_SKIP_WORLD"))
         r3d_draw(v->world, &selected);
-    if (sky_pending)
+    if (sky_pending) {
+        r3d_sky_stats_begin(v->sky_mesh);
         r3d_draw_depth_equal(v->sky_mesh, &sky_pending_view);
+        r3d_sky_stats_end();
+    }
 #ifndef MOON_DEKO3D
     road_sheen(v, &world);
 #endif /* P: native Switch forward shading replaces the road reflection passes. */

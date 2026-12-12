@@ -171,6 +171,9 @@ void r3d_environment_changed(void);
 void r3d_draw(r3d_mesh *mesh, const r3d_view *view);
 /* MOON_SKY_LAST: same draw with depth test EQUAL and no depth write. */
 void r3d_draw_depth_equal(r3d_mesh *mesh, const r3d_view *view);
+/* MOON_SKY_STATS=1 measurement around the sky mesh draw. */
+void r3d_sky_stats_begin(r3d_mesh *mesh);
+void r3d_sky_stats_end(void);
 /* Run a mesh's wheel-blur accumulation now (into its own small targets, which
    do not read the scene), so a frame can emit every wheel pair before its
    scene draws. The later draw recomputes the same angle and hits the cache;
