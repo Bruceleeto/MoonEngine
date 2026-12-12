@@ -250,3 +250,16 @@ Rules that follow, and they are hard-earned:
 
 Re-test the sky-discard change on a healthy box; it is reverted until then, because "no evidence" is not
 "shipped".
+
+### Today's shipped state (end of 2026-12-12)
+
+| commit | what | measured |
+|---|---|---|
+| `4926b43` | DATE copy clipped to the group rectangle | 6 cars 54.5 -> 30.1 ms |
+| `ab29cc1` | material shader specialised per draw state | 29.0 -> 22.5 ms (Shiro) |
+| `955a094` | no-varying material pair on the Classic preset | 22.3 -> 21.2 ms (Shiro), neutral on AMD |
+| `078c72f` | revert of `857865b` (sky discard) - unproven | - |
+
+Frame journey on Shiro today: **52.2 ms (19 fps) -> 21.2 ms (47 fps)** on the 6-car Nurburgring bench,
+pixels hash-identical, at the same resolution. On Baki with the same settings: 2.79-3.06 ms (~330-360 fps),
+CPU-bound.
