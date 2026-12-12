@@ -608,6 +608,88 @@ static char *fragment_probe_source(const char *base, int probe)
         return NULL;
     return replace_between(base, from, to, repl);
 }
+/* The no-varying pair: vertex and fragment with the six v_material_*
+   varyings removed. materialSample is the only reader, so its declaration,
+   body and call go with them. Everything else stays byte-identical. */
+static char *vertex_novarying_source(void)
+{
+    char *s = malloc(strlen(vs) + 1);
+    if (!s)
+        return NULL;
+    strcpy(s, vs);
+    static const char *const drop[] = {
+        "out vec3 v_material_normal; out vec3 v_material_ray; out vec3 v_material_rgb; out vec3 v_material_amb; out vec3 v_material_spec;\n",
+        "out float v_material_shine;\n",
+        "  v_material_normal=u_rot*normal; if(u_mirror==1)v_material_normal.y=-v_material_normal.y;\n",
+        "  v_material_ray=w;v_material_rgb=a_rgb;v_material_amb=a_amb;v_material_spec=a_spec;v_material_shine=a_shine_alpha.x;\n",
+    };
+    for (unsigned i = 0; i < sizeof drop / sizeof drop[0]; i++) {
+        char *next = replace_once(s, drop[i], "");
+        free(s);
+        if (!next)
+            return NULL;
+        s = next;
+    }
+    return s;
+}
+static char *fragment_novarying_source(const char *base)
+{
+    char *s = malloc(strlen(base) + 1);
+    if (!s)
+        return NULL;
+    strcpy(s, base);
+    static const char *const drop[] = {
+        "in vec3 v_material_normal; in vec3 v_material_ray; in vec3 v_material_rgb; in vec3 v_material_amb; in vec3 v_material_spec;\n",
+        "in float v_material_shine;\n",
+    };
+    for (unsigned i = 0; i < sizeof drop / sizeof drop[0]; i++) {
+        char *next = replace_once(s, drop[i], "");
+        free(s);
+        if (!next)
+            return NULL;
+        s = next;
+    }
+    char *next = replace_between(s, "void materialSample(",
+                                 "uniform int u_shadow_on,u_daylight;", "");
+    free(s);
+    if (!next)
+        return NULL;
+    s = next;
+    next = replace_once(s, "  materialSample(light,spec,envuv);\n", "");
+    free(s);
+    if (!next)
+        return NULL;
+    s = next;
+    /* The modern, daylight and car-lamp functions also read the varyings.
+       They are gated off by the ship condition; replace their reads with
+       constants so the source compiles without the varyings. */
+    static const char *const vars[][2] = {
+        {"v_material_normal", "vec3(0.)"}, {"v_material_ray", "vec3(0.)"},
+        {"v_material_rgb", "vec3(1.)"},    {"v_material_amb", "vec3(1.)"},
+        {"v_material_spec", "vec3(0.)"},   {"v_material_shine", "0."},
+    };
+    for (unsigned i = 0; i < sizeof vars / sizeof vars[0]; i++) {
+        while (strstr(s, vars[i][0])) {
+            char *rep = replace_once(s, vars[i][0], vars[i][1]);
+            if (!rep) {
+                free(s);
+                return NULL;
+            }
+            free(s);
+            s = rep;
+        }
+    }
+    return s;
+}
+static GLuint material_novarying_build(const char *fbase)
+{
+    char *vsrc = vertex_novarying_source();
+    char *fsrc = fragment_novarying_source(fbase);
+    GLuint prog = vsrc && fsrc ? gl_program(vsrc, fsrc) : 0;
+    free(vsrc);
+    free(fsrc);
+    return prog;
+}
 #endif
 /* Set when the material shader reads the destination through framebuffer
    fetch; the per-group blit into dest_tex is then unnecessary. */
@@ -786,6 +868,7 @@ static material_variant *material_variant_get(unsigned key, int wx, int wy, int 
     U_live = saved;
     return v;
 }
+
 #endif
 
 int r3d_available(void)
@@ -817,25 +900,34 @@ int r3d_available(void)
     const char *probe_env = getenv("MOON_SHADER_PROBE");
     if (probe_env) {
         probe = atoi(probe_env);
-        if (probe < 1 || probe > 4)
+        if (probe < 1 || probe > 5)
             probe = 0;
     }
 #endif
     int flat_material = probe == 0 && getenv("MOON_FLAT_MATERIAL") != NULL;
     if (probe) {
 #ifdef MOON_PC_VULKAN
-        char *probed = fragment_probe_source(fragment, probe);
-        if (probed) {
-            program = gl_program(vs, probed);
-            free(probed);
+        if (probe == 5) {
+            program = material_novarying_build(fragment);
+            if (!program)
+                program = gl_program(vs, fragment);
         } else {
-            fprintf(stderr, "material probe: source build failed, using default\n");
-            program = gl_program(vs, fragment);
+            char *probed = fragment_probe_source(fragment, probe);
+            if (probed) {
+                program = gl_program(vs, probed);
+                free(probed);
+            } else {
+                fprintf(stderr, "material probe: source build failed, using default\n");
+                program = gl_program(vs, fragment);
+            }
         }
 #else
         program = gl_program(vs, fragment);
 #endif
-        fprintf(stderr, "material probe: %d (measurement path, wrong pixels)\n", probe);
+        if (probe == 5)
+            fprintf(stderr, "material probe: 5 (no material varyings; safe only when material shading is off)\n");
+        else
+            fprintf(stderr, "material probe: %d (measurement path, wrong pixels)\n", probe);
     } else if (flat_material) {
         static const char *flat =
             "#version 330 core\n"
@@ -3128,6 +3220,12 @@ int r3d_warmup(void)
         return 1;
     if (!r3d_available())
         return 0;
+#ifdef MOON_PC_VULKAN
+    /* TODO: warm the per-draw material_variant table at race load. Its keys
+       depend on the loaded race textures and group states, and r3d_warmup runs
+       before the race is loaded, so there is no safe enumeration here yet.
+       Probe 5 is compiled at renderer creation, not lazily. */
+#endif
     /* Exercise actual draw paths on a tiny temporary target, so Mesa also
        sees their vertex/blend variants. The next loading frame replaces
        the destination; no readback or GPU completion is requested. */
