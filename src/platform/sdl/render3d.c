@@ -565,7 +565,22 @@ int r3d_available(void)
             date_fetch = 0;
     }
 #endif
-    program = gl_program(vs, fragment);
+    /* MOON_FLAT_MATERIAL=1 is a MEASUREMENT switch: it swaps the material
+       fragment shader for a two-instruction one (sample, write) so a bench can
+       say how much of the frame is fragment work at all. Pixels are wrong on
+       purpose; never enable it in a product path. */
+    if (getenv("MOON_FLAT_MATERIAL")) {
+        static const char *flat =
+            "#version 330 core\n"
+            "uniform sampler2D u_tex;uniform vec2 u_texsize;uniform ivec2 u_size;"
+            "uniform int u_has_tex;\n"
+            "in vec2 v_uv;in float v_alpha;out vec4 o;\n"
+            "void main(){vec4 t=vec4(v_alpha);"
+            "if(u_has_tex==1)t=texture(u_tex,v_uv*u_texsize/vec2(u_size));"
+            "o=vec4(t.rgb,1.);}\n";
+        program = gl_program(vs, flat);
+    } else
+        program = gl_program(vs, fragment);
 #ifdef MOON_PC_VULKAN
     if (fragment != fs)
         free((void *)fragment);
