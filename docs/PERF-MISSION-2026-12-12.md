@@ -72,3 +72,14 @@ use). Warm-up at load or during the race loading screen is a follow-up, not a li
 
 The draw counter wanders between runs (626-717, one outlier 156) both before and after; it is not a
 stable number on this box and it is not what the frame is paying for.
+
+## The hardware law (captain, 2026-12-12)
+
+> "every optimization were doing right now has to work on every hardware ... im not trying to optimize the game specifically on shiro im trying to optimize the game in general while shiro is the test rabbit"
+
+Shiro is the worst case, not the target. Every change must hold on any GPU:
+
+1. **No vendor-specific product code.** A fast path that only one driver can run is allowed only behind a capability check, with the generic path kept intact and default. Framebuffer fetch is the example: it exists, it works on llvmpipe, Shiro's driver reports `raster_order=0`, so it stays a probe and never the default.
+2. **Pixels identical everywhere.** The hash gate is per change, on at least two courses, and a change that only matches on one vendor is a bug.
+3. **Speed verified on at least two real GPUs** (Shiro Intel UHD 620 = floor, Baki NVIDIA = the normal case). Faster on Intel and slower on NVIDIA is a regression, not a win.
+4. **llvmpipe numbers never decide anything.** Cortex's CPU rasteriser read 2% where Shiro's real driver read 22% for the same commit, and it read reflections as free when they cost 31 ms. Cortex can attribute a cost; only real GPUs can price it.
