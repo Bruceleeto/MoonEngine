@@ -562,6 +562,52 @@ static char *fragment_fetch_source(void)
     free(declaration);
     return source;
 }
+static char *replace_between(const char *source, const char *from, const char *to,
+                             const char *replacement)
+{
+    const char *a = strstr(source, from);
+    if (!a)
+        return NULL;
+    const char *b = strstr(a + strlen(from), to);
+    if (!b)
+        return NULL;
+    size_t head = (size_t)(a - source);
+    size_t tail = strlen(b);
+    size_t mid = strlen(replacement);
+    char *out = malloc(head + mid + tail + 1);
+    if (!out)
+        return NULL;
+    memcpy(out, source, head);
+    memcpy(out + head, replacement, mid);
+    memcpy(out + head + mid, b, tail + 1);
+    return out;
+}
+/* MOON_SHADER_PROBE=<1..4> is a MEASUREMENT switch. Each value removes one
+   block of the material shader and renders wrong pixels on purpose; it is
+   never selected as a default. */
+static char *fragment_probe_source(const char *base, int probe)
+{
+    const char *from = NULL, *to = NULL, *repl = NULL;
+    if (probe == 1) {
+        from = "  if(MOON_HAS_TEX==1){\n";
+        to = "  float na=v_alpha;\n";
+        repl = "  if(MOON_HAS_TEX==1) t=texture(u_tex,v_uv*u_texsize/vec2(u_size));\n";
+    } else if (probe == 2) {
+        from = "  float na=v_alpha;\n";
+        to = "  if(u_date==1){";
+        repl = "  float na=v_alpha;\n";
+    } else if (probe == 3) {
+        from = "  vec3 light=v_light,spec=v_spec;vec2 envuv=v_envuv;\n";
+        to = "  o=vec4(src,clamp(na,0.,1.)*u_fade);\n";
+        repl = "  vec3 src=t.rgb;\n";
+    } else if (probe == 4) {
+        from = "  vec2 dx=dFdx(v_uv*u_texsize),dy=dFdy(v_uv*u_texsize); float lod=log2(max(max(length(dx),length(dy)),1e-8));\n";
+        to = "  if(u_mirror==1 && v_floor<0.) discard;";
+        repl = "  vec2 dx=vec2(0.),dy=vec2(0.); float lod=0.;\n";
+    } else
+        return NULL;
+    return replace_between(base, from, to, repl);
+}
 #endif
 /* Set when the material shader reads the destination through framebuffer
    fetch; the per-group blit into dest_tex is then unnecessary. */
@@ -766,8 +812,31 @@ int r3d_available(void)
        fragment shader for a two-instruction one (sample, write) so a bench can
        say how much of the frame is fragment work at all. Pixels are wrong on
        purpose; never enable it in a product path. */
-    int flat_material = getenv("MOON_FLAT_MATERIAL") != NULL;
-    if (flat_material) {
+    int probe = 0;
+#ifdef MOON_PC_VULKAN
+    const char *probe_env = getenv("MOON_SHADER_PROBE");
+    if (probe_env) {
+        probe = atoi(probe_env);
+        if (probe < 1 || probe > 4)
+            probe = 0;
+    }
+#endif
+    int flat_material = probe == 0 && getenv("MOON_FLAT_MATERIAL") != NULL;
+    if (probe) {
+#ifdef MOON_PC_VULKAN
+        char *probed = fragment_probe_source(fragment, probe);
+        if (probed) {
+            program = gl_program(vs, probed);
+            free(probed);
+        } else {
+            fprintf(stderr, "material probe: source build failed, using default\n");
+            program = gl_program(vs, fragment);
+        }
+#else
+        program = gl_program(vs, fragment);
+#endif
+        fprintf(stderr, "material probe: %d (measurement path, wrong pixels)\n", probe);
+    } else if (flat_material) {
         static const char *flat =
             "#version 330 core\n"
             "uniform sampler2D u_tex;uniform vec2 u_texsize;uniform ivec2 u_size;"
@@ -788,7 +857,7 @@ int r3d_available(void)
 #ifdef MOON_PC_VULKAN
     if (fragment != fs)
         free((void *)fragment);
-    material_variants_enabled = !flat_material && program != 0 && material_base_source != NULL;
+    material_variants_enabled = probe == 0 && !flat_material && program != 0 && material_base_source != NULL;
 #endif
 #ifdef __SWITCH__
     fprintf(stderr, "Switch shader: model compile/link %.2f ms, success=%d\n",
