@@ -167,3 +167,24 @@ changing the image - which would be another quarter of the frame - or those runs
 that the frozen-frame hash happens not to catch. **Find out which before building anything on it:**
 instrument the draw counter per frame and capture a hash from a run that reports <200 draws, with
 `MOON_DATE_STATS=1` alongside to see the copies in the same run.
+
+## Verdict: AMD local-read DATE is a renderer rebuild, not a DATE patch (2026-12-12)
+
+Baki's RX 9070 XT reports `raster_order=0 dynamic_local_read=1`, so the framebuffer-fetch route that is dead
+on Intel might live there. Feasibility check says **not as a scoped change**:
+
+- The renderer is built entirely on classic `VkRenderPass` / `vkCmdBeginRenderPass`. Local read
+  (`VK_KHR_dynamic_rendering_local_read`) requires **dynamic rendering** (`vkCmdBeginRendering`).
+- Converting the scene pass touches 7 files: `vk_context.cpp` (device creation, `app.apiVersion` is pinned
+  at 1.0 at :1323), `vk_pipeline.cpp`, `vk_commands.cpp` (the clear also begins a classic pass),
+  `vk_internal.hpp`, `vk_recipes.cpp` (recipes keyed by `VkRenderPass`), `vk_render.h`, `render3d.c`.
+- Highest risk: the pipeline cache/recipes encode classic render passes, so a mixed classic/dynamic tree is
+  a correctness hazard, not just plumbing.
+
+Cost/benefit call: it buys nothing on Shiro (the floor, no extension) and only helps discrete AMD/NVIDIA.
+Under the hardware law - build for the weakest box - it is **parked**, recorded here so it is not
+re-proposed as a quick win. Revisit only if the floor moves to a GPU that has the extension.
+
+Baki numbers for the record, same settings as Shiro (Classic, AA 0, reflections off, 1920x1080 fullscreen,
+6 cars, Nurburgring): **2.79 / 2.84 / 3.06 ms = ~330-360 fps**, which matches the November throughput bench
+(315-330 fps) - so Baki is **CPU-bound**, not GPU-bound, and its frame is set by draw recording, not fill.
