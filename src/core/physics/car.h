@@ -595,6 +595,7 @@ int gt4_car_take_back(uint32_t car);              /* func_003452F0 */
 void gt4_ai_handicap(uint32_t obj, uint32_t n);   /* func_00467148 */
 void gt4_ai_settings_load(uint32_t dst, uint32_t src);             /* func_00468EE8 */
 void gt4_ai_profile_init(uint32_t obj, uint32_t n, uint32_t mode); /* func_00466C20 */
+void gt4_ai_profile_sweep(uint32_t obj);
 void gt4_race_player_styles(uint32_t cond);                        /* func_003F1E60 */
 void gt4_input_curve_set(uint32_t t, uint32_t type, int32_t p);    /* func_0035A818 */
 void gt4_drive_settings(uint32_t cond);                            /* func_00347A00 */

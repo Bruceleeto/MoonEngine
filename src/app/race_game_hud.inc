@@ -1102,12 +1102,13 @@ static void lab_ai_plans(race_game *g)
         }
         lap = car ? (int)(int16_t)GT4_U16(car + CAR_POSITION + CAR_BLOCK_LAP_COUNT) : 0;
         if (lap != last_lap_no[id]) {
-            if (last_lap_no[id] >= 0 && frame > lap_frame[id]) {
+            if (frame > lap_frame[id]) {
                 float t = (float)(frame - lap_frame[id]) / 60.f;
                 if (t > 1.f) {
                     last_lap[id] = t;
                     if (getenv("MOON_AI_LAB_TRACE"))
-                        fprintf(stderr, "ai lap: car=%d lap=%.2f\n", id, (double)t);
+                        fprintf(stderr, "ai lap: car=%d lap=%d time=%.2f\n", id, lap,
+                                (double)t);
                     lap3[id][0] = lap3[id][1];
                     lap3[id][1] = lap3[id][2];
                     lap3[id][2] = t;
@@ -1433,6 +1434,42 @@ static void lab_ai_plans(race_game *g)
         pace_print_sec = sec;
 }
 
+static void lab_lap_trace(race_game *g)
+{
+    static const gt4_race_run *run;
+    static int last_lap[MOON_MAX_CARS];
+    static unsigned lap0[MOON_MAX_CARS];
+    unsigned f;
+    int n;
+    if (!g || !g->run || !g->ai_lab)
+        return;
+    f = gt4_race_run_frames(g->run);
+    n = gt4_race_run_cars(g->run);
+    if (run != g->run) {
+        run = g->run;
+        for (int i = 0; i < MOON_MAX_CARS; i++) {
+            last_lap[i] = -2;
+            lap0[i] = 0;
+        }
+    }
+    for (int i = 0; i < n && i < MOON_MAX_CARS; i++) {
+        uint32_t c = gt4_race_run_car(g->run, i);
+        int lap = (int)(int16_t)GT4_U16(c + CAR_POSITION + CAR_BLOCK_LAP_COUNT);
+        if (last_lap[i] == -2) {
+            last_lap[i] = lap;
+            lap0[i] = f;
+            continue;
+        }
+        if (lap != last_lap[i]) {
+            float t = (float)(f - lap0[i]) / 60.f;
+            if (t > 1.f && getenv("MOON_AI_LAB_TRACE"))
+                fprintf(stderr, "ai lap: car=%d lap=%d time=%.2f\n", i, lap, (double)t);
+            lap0[i] = f;
+            last_lap[i] = lap;
+        }
+    }
+}
+
 /* Stage 1 evidence and the panel/log overlays. The lap limit was lifted in
    gt4_race_run_set_ai_lab_drive; this logs the configured count and the
    live lap count once a race second, proving the field passes it without a
@@ -1441,6 +1478,7 @@ static void draw_ai_lab(race_game *g, double dt)
 {
     if (!g || !g->ai_lab || !g->run)
         return;
+    lab_lap_trace(g);
     if (g->lab_calc_on || g->lab_act_on || g->ai_lab_view == AI_LAB_TOP_VIEW) {
         if (g_lab_aware_run != g->run) {
             g_lab_aware_run = g->run;

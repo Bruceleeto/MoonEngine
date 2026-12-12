@@ -3037,6 +3037,37 @@ void gt4_ai_profile_init(uint32_t obj, uint32_t n, uint32_t mode)
 #undef RB
 }
 
+void gt4_ai_profile_sweep(uint32_t obj)
+{
+    const char *sweep = getenv("MOON_AI_PROF_SWEEP");
+    if (!sweep || !*sweep)
+        return;
+    uint32_t prof = profile(obj);
+    char *end = NULL;
+    unsigned long off = strtoul(sweep, &end, 16);
+    if (!end || *end != ':' || off > 0xf8)
+        return;
+    float factor = strtof(end + 1, NULL);
+    if (!(factor > 0) || !isfinite(factor))
+        return;
+    int car_id = (int)GT4_U8(GT4_U32(obj + 0xe8) + CAR_PLAYER);
+    if (off == 0x78) {
+        unsigned from = GT4_U8(prof + off);
+        unsigned to = (unsigned)((float)from * factor);
+        if (to > 255)
+            to = 255;
+        GT4_U8(prof + off) = (uint8_t)to;
+        fprintf(stderr, "ai prof sweep: car=%d off=0x%lx from=%.3f to=%.3f\n", car_id, off,
+                (double)from, (double)to);
+    } else {
+        float from = GT4_F32(prof + off);
+        float to = from * factor;
+        GT4_F32(prof + off) = to;
+        fprintf(stderr, "ai prof sweep: car=%d off=0x%lx from=%.3f to=%.3f\n", car_id, off,
+                (double)from, (double)to);
+    }
+}
+
 /* func_00468BC8: a + b/100... the factor a/100 + (b/100)(x/1000). */
 static float style_factor(uint8_t a, int8_t b, uint32_t x)
 {

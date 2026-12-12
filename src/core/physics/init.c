@@ -645,6 +645,7 @@ uint32_t gt4_car_init(uint32_t car, uint32_t rec, uint32_t ground, uint32_t a3, 
             GT4_F32(prof + 0x74) =
                 GT4_F32(params + 0x1084) * K(0x3f4cccccu) / GT4_F32(params + 0x103c);
     }
+    gt4_ai_profile_sweep(s6);
     s5 = 0;
     { /* func_00362E10 */
         int8_t k = (int8_t)GT4_U8(b + CAR_BLOCK_DRIVING_CONTROL_MODE);
