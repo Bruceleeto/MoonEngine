@@ -4791,6 +4791,37 @@ static int race_game_draw_scene(race_game *g)
                 free(pts);
             }
         }
+        {
+            static const gt4_race_run *line_dumped;
+            const char *line_path = getenv("MOON_LINE_DUMP");
+            if (lines && line_dumped != g->run && line_path && *line_path) {
+                line_dumped = g->run;
+                int pts = gt4_line_dump_course(lines, line_index, line_path);
+                fprintf(stderr, "line dump: course=%s points=%d length=%.1f -> %s\n",
+                        g->last_course, pts,
+                        (double)gt4_race_run_course_length(g->run), line_path);
+            }
+        }
+        if (g->ai_lab && g->run && getenv("MOON_AI_LAB_TRACE")) {
+            static const gt4_race_run *calc_run;
+            static unsigned calc_sec = ~0u;
+            unsigned sec = gt4_race_run_frames(g->run) / 60u;
+            if (calc_run != g->run) {
+                calc_run = g->run;
+                calc_sec = ~0u;
+            }
+            if (sec != calc_sec) {
+                calc_sec = sec;
+                float rad = 0.f, grip = 0.f;
+                if (player && gt4_ai_lab_corner(player + CAR_FIELD_DRIVER_MODEL, &rad, &grip)) {
+                    uint32_t params = GT4_U32(player + CAR_PARAMS);
+                    fprintf(stderr,
+                            "ai lab calc: car=0 grip=%.2f mu=%.2f radius=%.1f top=%.2f\n",
+                            (double)grip, (double)(grip / 9.81f), (double)rad,
+                            (double)GT4_F32(params + 0xfd8));
+                }
+            }
+        }
         int authored = show && licence &&
                        race_view_set_best_line(g->view, g->last_desc.license_code, 1);
         if (authored)

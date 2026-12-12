@@ -1823,6 +1823,30 @@ int gt4_ai_line_export(uint32_t lines, int index, gt4_ai_line_point *out, int ca
     return n;
 }
 
+int gt4_line_dump_course(uint32_t lines, int index, const char *path)
+{
+    float len = course_length(lines);
+    int cap, n, active = -1, written = 0;
+    gt4_ai_line_point *pts;
+    FILE *f;
+    if (!(len > 1.f) || !path || !*path)
+        return 0;
+    cap = (int)len + 8;
+    pts = malloc((size_t)cap * sizeof *pts);
+    if (!pts)
+        return 0;
+    n = gt4_ai_line_export(lines, index, pts, cap, &active);
+    f = n > 1 ? fopen(path, "w") : NULL;
+    if (f) {
+        for (int i = 0; i < n; i++)
+            if (fprintf(f, "%.3f,%.3f\n", (double)pts[i].x, (double)pts[i].y) > 0)
+                written++;
+        fclose(f);
+    }
+    free(pts);
+    return written;
+}
+
 /* func_0034C518's line part: line i (through its fallbacks,
    func_0046BB48) at distance d along the course, in the physics frame;
    0 when there is none. The replay's cameras measure the course by it. */
