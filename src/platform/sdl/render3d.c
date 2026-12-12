@@ -695,6 +695,8 @@ static int date_dirty_valid;
 static int date_dirty_rect[4];
 static int date_dirty_target = -1;
 static unsigned long date_skip_groups, date_skip_fully, date_skip_rect, date_skip_keep;
+/* Per-block draw/batch counters for MOON_DATE_STATS. */
+static unsigned date_groups_frame, date_copies_frame, date_batch_flushes_frame;
 static void load_uniforms(GLuint prog)
 {
 #define UNI(field, name) U.field = glGetUniformLocation(prog, name)
@@ -1400,6 +1402,7 @@ void r3d_mesh_destroy(r3d_mesh *mesh)
 
 void r3d_begin(float x, float y, float w, float h, const tex1_image *environment)
 {
+    unsigned prev_draws = frame_stats.draws, prev_merges = frame_stats.merged_groups;
     accumulate_work(&completed_work, &frame_stats);
     memset(&frame_stats, 0, sizeof frame_stats);
     r3d_env_frame++;
@@ -1408,6 +1411,11 @@ void r3d_begin(float x, float y, float w, float h, const tex1_image *environment
         static unsigned date_stats_frame;
         date_stats_on = r3d_env_flag("MOON_DATE_STATS", &date_stats_env);
         if (date_stats_on) {
+            fprintf(stderr,
+                    "draw_frame: draws=%u date_groups=%u copies=%u merges=%u date_flush=%u\n",
+                    prev_draws, date_groups_frame, date_copies_frame, prev_merges,
+                    date_batch_flushes_frame);
+            date_groups_frame = date_copies_frame = date_batch_flushes_frame = 0;
             date_dirty_valid = 0;
             date_dirty_target = -1;
         }
@@ -2516,13 +2524,22 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 !s->destination_test)
                 while (i + 1 < end) {
 #if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST)
-                    if (i + 1 >= g->batch_end)
+                    if (i + 1 >= g->batch_end) {
+                        const r3d_group *next = mesh->groups + i + 1;
+                        if (date_stats_on && next->state.destination_test &&
+                            !s->destination_test)
+                            date_batch_flushes_frame++;
                         break;
+                    }
 #endif
                     const r3d_group *next = mesh->groups + i + 1;
 #if defined(__SWITCH__) || defined(MOON_SWITCH_RENDER_TEST)
-                    if (next->first != g->first + vertices || !same_opaque_group(g, next))
+                    if (next->first != g->first + vertices || !same_opaque_group(g, next)) {
+                        if (date_stats_on && next->state.destination_test &&
+                            !s->destination_test)
+                            date_batch_flushes_frame++;
                         break;
+                    }
 #endif
                     if (cull) {
                         if (!spatial)
@@ -2758,6 +2775,8 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 glUniform1i(U.date, s->destination_test);
                 glUniform1i(U.date_bit, s->destination_bit);
             }
+            if (date_stats_on && s->destination_test)
+                date_groups_frame++;
             if (s->destination_test && !date_fetch && !date_barrier) {
                 /* 00455708, commands 29/31: DATE reads the preceding draws'
                framebuffer alpha. The PC MSAA target must be resolved first:
@@ -2789,9 +2808,12 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                    shows what a perfect DATE scheme would buy. Never default. */
                 if (date_nocopy < 0)
                     date_nocopy = getenv("MOON_DATE_NOCOPY") != NULL;
-                if (!date_nocopy)
+                if (!date_nocopy) {
                     glBlitFramebuffer(rect[0], rect[1], rect[2], rect[3], rect[0], rect[1], rect[2],
                                       rect[3], GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                    if (date_stats_on)
+                        date_copies_frame++;
+                }
                 date_copies++;
                 date_rows += (unsigned long)(rect[3] - rect[1]);
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)read_fb);
