@@ -4796,9 +4796,10 @@ static int race_game_draw_scene(race_game *g)
             const char *line_path = getenv("MOON_LINE_DUMP");
             if (lines && line_dumped != g->run && line_path && *line_path) {
                 line_dumped = g->run;
-                int pts = gt4_line_dump_course(lines, line_index, line_path);
-                fprintf(stderr, "line dump: course=%s points=%d length=%.1f -> %s\n",
-                        g->last_course, pts,
+                int line = -1;
+                int pts = gt4_line_dump_course(lines, line_index, line_path, &line);
+                fprintf(stderr, "line dump: course=%s line=%d points=%d length=%.1f -> %s\n",
+                        g->last_course, line, pts,
                         (double)gt4_race_run_course_length(g->run), line_path);
             }
         }

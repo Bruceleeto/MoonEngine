@@ -1823,12 +1823,14 @@ int gt4_ai_line_export(uint32_t lines, int index, gt4_ai_line_point *out, int ca
     return n;
 }
 
-int gt4_line_dump_course(uint32_t lines, int index, const char *path)
+int gt4_line_dump_course(uint32_t lines, int index, const char *path, int *line_out)
 {
     float len = course_length(lines);
     int cap, n, active = -1, written = 0;
     gt4_ai_line_point *pts;
     FILE *f;
+    if (line_out)
+        *line_out = -1;
     if (!(len > 1.f) || !path || !*path)
         return 0;
     cap = (int)len + 8;
@@ -1836,10 +1838,12 @@ int gt4_line_dump_course(uint32_t lines, int index, const char *path)
     if (!pts)
         return 0;
     n = gt4_ai_line_export(lines, index, pts, cap, &active);
+    if (line_out)
+        *line_out = active;
     f = n > 1 ? fopen(path, "w") : NULL;
     if (f) {
         for (int i = 0; i < n; i++)
-            if (fprintf(f, "%.3f,%.3f\n", (double)pts[i].x, (double)pts[i].y) > 0)
+            if (fprintf(f, "%.3f,%.3f\n", (double)pts[i].x, (double)-pts[i].z) > 0)
                 written++;
         fclose(f);
     }

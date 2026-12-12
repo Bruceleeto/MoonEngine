@@ -34,7 +34,7 @@ typedef struct {
    into points, dropping the pit line and every -128 skip point. Returns the
    number written; *active is the line actually read. */
 int gt4_ai_line_export(uint32_t lines, int index, gt4_ai_line_point *out, int cap, int *active);
-int gt4_line_dump_course(uint32_t lines, int index, const char *path);
+int gt4_line_dump_course(uint32_t lines, int index, const char *path, int *line_out);
 /* How many lines the table holds (non-null entries), for the STEP 0 dump. */
 int gt4_ai_line_table_count(uint32_t lines);
 /* Builds the ribbon from the game's own AI line. The old RNW4-section
