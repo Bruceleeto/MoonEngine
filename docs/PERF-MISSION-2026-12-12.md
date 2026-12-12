@@ -102,3 +102,33 @@ What this actually bought: the knowledge that the DATE cost is not the 5.9 MB tr
 First numbers from this bench were 34-35 ms and draws swung 262-437: PCSX2 was still running GT4 in the background, stealing the GPU. Captain caught it. Any bench on Shiro requires `pcsx2-qt` stopped first - written down so it cannot happen again.
 
 Next lever therefore: **fewer drains, not fewer copies.** Batch DATE groups so a frame has a handful of transitions instead of 42, or find a way to keep destination alpha without ever leaving the pass.
+
+## The coarse drain skip is dead; the unused varyings are worth 8% (Shiro, 2026-12-12)
+
+`fd19346` counts avoidable DATE drains without changing behaviour: union the rectangles of every colour
+write since the last drain, compare with the rectangle the next DATE group reads. Result over 150 frames:
+
+```
+date_skip: groups=960 fully=0 rect=0 keep=960   (steady state, 6 cars and 1 car alike)
+```
+
+**fully=0 rect=0.** A colour write always happened between DATE groups AND its union always overlaps the
+next DATE rectangle - because the draws that invalidated the buffer are the same car's own body. Under a
+bounding-union model no drain is avoidable. A finer representation (write-rectangle list or a screen tile
+grid) is the only way this idea can speak; the coarse version is finished and must not be re-chased.
+
+Then the no-varying pair (`MOON_SHADER_PROBE=5`, `5668cf0`), which Cortex priced at 1%, on Shiro
+(6 cars, Nurburgring, 150 frames, three runs each):
+
+| build | runs (median ms) | mean |
+|---|---|---|
+| current default | 22.25 / 21.93 / 22.54 | 22.24 |
+| no v_material_* varyings | 19.31 / 20.95 / 21.13 | 20.46 |
+
+**8% (44 -> 47 fps) for zero visual change**, on the preset Shiro actually runs (`material_shading=0`,
+hash-identical on both courses: `a9f62457…` / `6e17b010…`). Third time today that llvmpipe inverted the
+verdict (2% -> 22% on specialisation, 1% -> 8% here), which is why Cortex may attribute a cost but never
+price one.
+
+Being shipped as a real variant, gated on material shading being off, falling back to the full pair
+wherever the reflection path could read those varyings.
