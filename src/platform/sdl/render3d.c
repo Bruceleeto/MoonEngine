@@ -74,8 +74,7 @@ struct r3d_mesh {
     int wheel_screen_valid;
 };
 
-static GLuint program, program_nodiscard, dest_tex, dest_fbo, env_tex;
-static int program_nodiscard_failed;
+static GLuint program, dest_tex, dest_fbo, env_tex;
 static int dest_w, dest_h, env_w, env_h, env_dirty, failed, vp[4];
 static const tex1_image *env_source;
 static unsigned environment_revision;
@@ -247,7 +246,7 @@ r3d_stats r3d_frame_stats(void)
 {
     return frame_stats;
 }
-typedef struct {
+static struct {
     GLint rot, pos, cam, r, u, f, focal, jitter, clip, mode, flat, reflect, specular;
     GLint nlights, local_lights, ldir, lamb, ldif, lspe, lspec_scale, lvertex, shadow_alpha, shadow_rgb, mirror,
         cscale, untex, envk;
@@ -269,10 +268,7 @@ typedef struct {
 #if defined(__SWITCH__) || defined(MOON_SWITCH_RENDER_TEST)
     GLint switch_fast;
 #endif
-} r3d_uniforms;
-static r3d_uniforms U, U_nodiscard;
-static r3d_uniforms *U_live = &U;
-#define U (*U_live)
+} U;
 
 static const char *vs =
     "#version 330 core\n"
@@ -539,35 +535,6 @@ static char *fragment_fetch_source(void)
     free(declaration);
     return source;
 }
-/* The same material source with every discard removed: the alpha test, the
-   DATE test and the mirror floor cut. Used only where none of them can
-   reject a fragment, so early depth test survives. */
-static char *fragment_nodiscard_source(void)
-{
-    char *source = malloc(strlen(fs) + 1);
-    if (!source)
-        return NULL;
-    strcpy(source, fs);
-    static const char *const drop[] = {
-        "  if(u_atest==1){ float a=na*128.; bool p=false;\n"
-        "    if(u_afunc==1)p=true; else if(u_afunc==2)p=a<u_aref; else if(u_afunc==3)p=a<=u_aref; else if(u_afunc==4)p=a==u_aref;\n"
-        "    else if(u_afunc==5)p=a>=u_aref; else if(u_afunc==6)p=a>u_aref; else if(u_afunc==7)p=a!=u_aref;\n"
-        "    if(u_pass==2){ if(p) discard; } else if(!p) discard; }\n",
-        "  if(u_date==1){ bool set=texelFetch(u_dest,ivec2(gl_FragCoord.xy),0).a>=.999; if(set!=(u_date_bit==1)) discard; }\n",
-    };
-    for (unsigned i = 0; i < sizeof drop / sizeof drop[0]; i++) {
-        char *next = replace_once(source, drop[i], "");
-        free(source);
-        if (!next)
-            return NULL;
-        source = next;
-    }
-    char *next = replace_once(source,
-        "  if(u_mirror==1 && v_floor<0.) discard; vec4 t=vec4(1.); float ta=128.;\n",
-        "  vec4 t=vec4(1.); float ta=128.;\n");
-    free(source);
-    return next;
-}
 #endif
 /* Set when the material shader reads the destination through framebuffer
    fetch; the per-group blit into dest_tex is then unnecessary. */
@@ -578,9 +545,44 @@ static int date_fetch;
 static unsigned long date_copies, date_rows;
 static int date_nocopy = -1;
 
-static void load_uniforms(GLuint prog)
+int r3d_available(void)
 {
-#define UNI(field, name) U.field = glGetUniformLocation(prog, name)
+    if (program)
+        return 1;
+    if (failed)
+        return 0;
+#ifdef __SWITCH__
+    uint64_t compile_started = plat_time_ns();
+#endif
+    const char *fragment = fs;
+#ifdef MOON_PC_VULKAN
+    date_fetch = moon_vk_framebuffer_fetch();
+    if (date_fetch) {
+        char *fetch = fragment_fetch_source();
+        if (fetch)
+            fragment = fetch;
+        else
+            date_fetch = 0;
+    }
+#endif
+    program = gl_program(vs, fragment);
+#ifdef MOON_PC_VULKAN
+    if (fragment != fs)
+        free((void *)fragment);
+#endif
+#ifdef __SWITCH__
+    fprintf(stderr, "Switch shader: model compile/link %.2f ms, success=%d\n",
+            (plat_time_ns() - compile_started) / 1e6, program != 0);
+    fprintf(
+        stderr,
+        "Switch renderer: adapted-gl state_cache=%d shader_fast=%d draw_state_cache=1 generated_mips=0 anisotropy=1\n",
+        getenv("MOON_SWITCH_UNCACHED") == NULL, getenv("MOON_SWITCH_SHADER_REFERENCE") == NULL);
+#endif
+    if (!program) {
+        failed = 1;
+        return 0;
+    }
+#define UNI(field, name) U.field = glGetUniformLocation(program, name)
 #if defined(__SWITCH__) || defined(MOON_SWITCH_RENDER_TEST)
     UNI(switch_fast, "u_switch_fast");
 #endif
@@ -679,73 +681,6 @@ static void load_uniforms(GLuint prog)
     UNI(grade_rgb, "u_grade_rgb");
     UNI(grade, "u_grade");
 #undef UNI
-}
-#ifdef MOON_PC_VULKAN
-/* Compile the no-discard material program on its first eligible draw. */
-static int ensure_nodiscard_program(void)
-{
-    if (program_nodiscard)
-        return 1;
-    if (program_nodiscard_failed || !program)
-        return 0;
-    char *source = fragment_nodiscard_source();
-    if (!source) {
-        program_nodiscard_failed = 1;
-        return 0;
-    }
-    program_nodiscard = gl_program(vs, source);
-    free(source);
-    if (!program_nodiscard) {
-        program_nodiscard_failed = 1;
-        return 0;
-    }
-    r3d_uniforms *saved = U_live;
-    U_live = &U_nodiscard;
-    load_uniforms(program_nodiscard);
-    U_live = saved;
-    return 1;
-}
-#endif
-
-int r3d_available(void)
-{
-    if (program)
-        return 1;
-    if (failed)
-        return 0;
-#ifdef __SWITCH__
-    uint64_t compile_started = plat_time_ns();
-#endif
-    const char *fragment = fs;
-#ifdef MOON_PC_VULKAN
-    date_fetch = moon_vk_framebuffer_fetch();
-    if (date_fetch) {
-        char *fetch = fragment_fetch_source();
-        if (fetch)
-            fragment = fetch;
-        else
-            date_fetch = 0;
-    }
-#endif
-    program = gl_program(vs, fragment);
-#ifdef MOON_PC_VULKAN
-    if (fragment != fs)
-        free((void *)fragment);
-#endif
-#ifdef __SWITCH__
-    fprintf(stderr, "Switch shader: model compile/link %.2f ms, success=%d\n",
-            (plat_time_ns() - compile_started) / 1e6, program != 0);
-    fprintf(
-        stderr,
-        "Switch renderer: adapted-gl state_cache=%d shader_fast=%d draw_state_cache=1 generated_mips=0 anisotropy=1\n",
-        getenv("MOON_SWITCH_UNCACHED") == NULL, getenv("MOON_SWITCH_SHADER_REFERENCE") == NULL);
-#endif
-    if (!program) {
-        failed = 1;
-        return 0;
-    }
-    U_live = &U;
-    load_uniforms(program);
     return 1;
 }
 
@@ -1976,15 +1911,29 @@ void r3d_wheel_prepare(r3d_mesh *mesh, const r3d_view *view)
     wheel_blur_accumulate(mesh, view, planes, cull, wheel_angle);
 }
 
-static void set_view_uniforms(const r3d_view *view, r3d_mesh *mesh, const r3d_lights *lights,
-                              int skinned, int n, int cloud_ready, int environment_ready)
+static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *lights)
 {
+    if (!mesh || !program)
+        return;
+    SWP_PUSH(SWP_GL);
+#if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST) && !defined(__ANDROID__)
+    int cloud_ready=cloud_cache_prepare(view);
+    int environment_ready=environment_cache_prepare(view);
+#endif
+    float planes[6][4];
+    r3d_frustum(view, projection_x, planes);
+    static r3d_env_slot no_cull;
+    int cull = !r3d_env_flag("MOON_DISABLE_CULL", &no_cull);
+    float wheel_angle = wheel_blur_angle(mesh, view, 1);
+    wheel_blur_accumulate(mesh, view, planes, cull, wheel_angle);
+    glUseProgram(program);
 #if defined(__SWITCH__) || defined(MOON_SWITCH_RENDER_TEST)
     static r3d_env_slot shader_reference;
     glUniform1i(U.switch_fast, !r3d_env_flag("MOON_SWITCH_SHADER_REFERENCE", &shader_reference));
 #endif
+    int skinned = mesh->skinned && view->skin_palette != NULL;
     glUniform1i(U.skinned, skinned);
-    glUniform1i(U.morph_color, mesh->morph_color);
+    glUniform1i(U.morph_color,mesh->morph_color);
     glUniform1f(U.morph, mesh->morph && isfinite(view->grasp)
                              ? fminf(1, fmaxf(0, view->grasp)) * mesh->grasp_scale
                              : 0);
@@ -1994,6 +1943,18 @@ static void set_view_uniforms(const r3d_view *view, r3d_mesh *mesh, const r3d_li
     glUniform3fv(U.coloradd, 1, view->color_add);
     if (skinned)
         glUniformMatrix4fv(U.palette, 20, GL_FALSE, &view->skin_palette[0][0]);
+    int n = lights ? lights->count : 0;
+    n = n < 0 ? 0 : n > 4 ? 4 : n;
+    const char *measure_lights = getenv("MOON_MEASURE_LIGHTS");
+    if (measure_lights) {
+        int cap = atoi(measure_lights);
+        if (cap >= 0 && cap < n)
+            n = cap;
+    }
+    measure_light_draws++;
+    measure_light_sum += (unsigned)n;
+    if ((unsigned)n > measure_light_max)
+        measure_light_max = (unsigned)n;
     glUniform1i(U.nlights, n);
     glUniform1i(U.local_lights, n ? lights->authored_local : 0);
     glUniform1f(U.lvertex, n ? lights->vertex_limit : 0);
@@ -2004,6 +1965,7 @@ static void set_view_uniforms(const r3d_view *view, r3d_mesh *mesh, const r3d_li
         glUniform3fv(U.lspe, n, &lights->specular[0][0]);
         glUniform1f(U.lspec_scale, lights->specular_scale > 0 ? lights->specular_scale : 1);
     }
+    glBindVertexArray(mesh->vao);
     /* rot is row-major; GLSL mat3 is column-major */
     glUniformMatrix3fv(U.rot, 1, GL_TRUE, view->rot);
     glUniform3fv(U.pos, 1, view->pos);
@@ -2025,32 +1987,27 @@ static void set_view_uniforms(const r3d_view *view, r3d_mesh *mesh, const r3d_li
     glUniform1i(U.material_shading, pc_submission.material_shading && !view->shadow && !view->unlit);
     glUniform1i(U.skip_material_light, getenv("MOON_MEASURE_SKIP_MATERIAL_LIGHT") != NULL);
     shadow_map_receiver(view);
-    glUniform1i(U.hdr, video_hdr_active());
+    glUniform1i(U.hdr,video_hdr_active());
     glUniform1i(U.daylight, view->daylight);
-    glUniform1i(U.authored_environment, view->authored_environment);
-    cloud_cache_bind(cloud_ready, view);
+    glUniform1i(U.authored_environment,view->authored_environment);
+    cloud_cache_bind(cloud_ready,view);
     environment_cache_bind(environment_ready);
     glUniform1f(U.sky_seconds, view->sky_seconds);
-    glUniform1i(U.night_sky, night_sky_enabled);
+    glUniform1i(U.night_sky,night_sky_enabled);
     glUniform1f(U.authored_night, view->authored_night);
-    glUniform3fv(U.sun_direction, 1, view->sun_direction);
-    glUniform3fv(U.sun_color, 1, view->sun_color);
-    glUniform3fv(U.sky_color, 1, view->sky_color);
-    glUniform3fv(U.haze_color, 1, view->haze_color);
-    int lamp_count = car_lamps_enabled && !view->ghost && !view->shadow ? car_lamp_count : 0;
-    glUniform1i(U.car_lamp_count, lamp_count);
+    glUniform3fv(U.sun_direction,1,view->sun_direction);
+    glUniform3fv(U.sun_color,1,view->sun_color);
+    glUniform3fv(U.sky_color,1,view->sky_color);
+    glUniform3fv(U.haze_color,1,view->haze_color);
+    int lamp_count=car_lamps_enabled && !view->ghost && !view->shadow?car_lamp_count:0;
+    glUniform1i(U.car_lamp_count,lamp_count);
     lamp_shadow_receiver(lamp_count);
-    float positions[R3D_CAR_LAMPS][4], directions[R3D_CAR_LAMPS][4], colors[R3D_CAR_LAMPS][4];
-    for (int i = 0; i < lamp_count; i++) {
-        memcpy(positions[i], car_lamp_frame[i].position, 16);
-        memcpy(directions[i], car_lamp_frame[i].direction, 16);
-        memcpy(colors[i], car_lamp_frame[i].color, 16);
+    float positions[R3D_CAR_LAMPS][4],directions[R3D_CAR_LAMPS][4],colors[R3D_CAR_LAMPS][4];
+    for(int i=0;i<lamp_count;i++) {
+        memcpy(positions[i],car_lamp_frame[i].position,16);memcpy(directions[i],car_lamp_frame[i].direction,16);memcpy(colors[i],car_lamp_frame[i].color,16);
     }
-    if (lamp_count) {
-        glUniform4fv(U.car_lamp_position, lamp_count, positions[0]);
-        glUniform4fv(U.car_lamp_direction, lamp_count, directions[0]);
-        glUniform4fv(U.car_lamp_color, lamp_count, colors[0]);
-    }
+    if(lamp_count){glUniform4fv(U.car_lamp_position,lamp_count,positions[0]);glUniform4fv(U.car_lamp_direction,lamp_count,directions[0]);glUniform4fv(U.car_lamp_color,lamp_count,colors[0]);}
+
     glUniform1i(U.modern_lighting, pc_submission.modern_lighting && view->modern_light && !view->ghost && !view->shadow);
     glUniform1i(U.measure_no_env, getenv("MOON_MEASURE_NO_ENV") != NULL);
     glUniform1i(U.measure_no_spec, getenv("MOON_MEASURE_NO_SPEC") != NULL);
@@ -2061,9 +2018,6 @@ static void set_view_uniforms(const r3d_view *view, r3d_mesh *mesh, const r3d_li
             samples = 0;
         glUniform1i(U.measure_ggx_samples, samples);
     }
-#else
-    (void)cloud_ready;
-    (void)environment_ready;
 #endif
     glUniform1f(U.shadow_alpha, view->shadow_alpha > 0 ? view->shadow_alpha : .55f);
     glUniform3fv(U.shadow_rgb, 1, view->shadow_rgb);
@@ -2083,61 +2037,23 @@ static void set_view_uniforms(const r3d_view *view, r3d_mesh *mesh, const r3d_li
         else
             glUniform3f(U.fog, -1, 0, 0);
     }
+    float fog_scale = view->unlit && view->color_scale > 0 ? view->color_scale : 1.f;
     glUniform2f(U.focal_px, view->focal * projection_x, fy);
     glUniform4f(U.viewport, (float)vp[0], (float)vp[1], (float)vp[2], (float)vp[3]);
     glUniform1i(U.tex, 0);
     glUniform1i(U.dest, 1);
     glUniform1i(U.envtex, 2);
-#ifndef MOON_DEKO3D
-    glUniform2i(U.envsize, gpu_environment ? gpu_environment_w : env_w,
-                gpu_environment ? gpu_environment_h : env_h);
-#else
-    glUniform2i(U.envsize, env_w, env_h);
-#endif
-}
-
-static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *lights)
-{
-    if (!mesh || !program)
-        return;
-    SWP_PUSH(SWP_GL);
-    int cloud_ready = 0, environment_ready = 0;
-#if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST) && !defined(__ANDROID__)
-    cloud_ready=cloud_cache_prepare(view);
-    environment_ready=environment_cache_prepare(view);
-#endif
-    float planes[6][4];
-    r3d_frustum(view, projection_x, planes);
-    static r3d_env_slot no_cull;
-    int cull = !r3d_env_flag("MOON_DISABLE_CULL", &no_cull);
-    float wheel_angle = wheel_blur_angle(mesh, view, 1);
-    wheel_blur_accumulate(mesh, view, planes, cull, wheel_angle);
-    glUseProgram(program);
-    U_live = &U;
-    int skinned = mesh->skinned && view->skin_palette != NULL;
-    int n = lights ? lights->count : 0;
-    n = n < 0 ? 0 : n > 4 ? 4 : n;
-    const char *measure_lights = getenv("MOON_MEASURE_LIGHTS");
-    if (measure_lights) {
-        int cap = atoi(measure_lights);
-        if (cap >= 0 && cap < n)
-            n = cap;
-    }
-    measure_light_draws++;
-    measure_light_sum += (unsigned)n;
-    if ((unsigned)n > measure_light_max)
-        measure_light_max = (unsigned)n;
-    set_view_uniforms(view, mesh, lights, skinned, n, cloud_ready, environment_ready);
-    glBindVertexArray(mesh->vao);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, dest_tex);
     glActiveTexture(GL_TEXTURE2);
 #ifndef MOON_DEKO3D
     glBindTexture(GL_TEXTURE_2D, gpu_environment ? gpu_environment : env_tex);
+    glUniform2i(U.envsize, gpu_environment ? gpu_environment_w : env_w,
+                gpu_environment ? gpu_environment_h : env_h);
 #else
     glBindTexture(GL_TEXTURE_2D, env_tex);
+    glUniform2i(U.envsize, env_w, env_h);
 #endif
-    float fog_scale = view->unlit && view->color_scale > 0 ? view->color_scale : 1.f;
     glEnable(GL_CULL_FACE);
     glFrontFace((view->mirror != 0) != (view->screen_reflect != 0)
                     ? GL_CW
@@ -2151,8 +2067,6 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
     const r3d_texture *last_texture = NULL;
     GLuint last_texture_id = 0;
     int texture_valid = 0;
-    GLuint active_program = program;
-    int nodiscard_views = 0;
 #if defined(__SWITCH__) || defined(MOON_SWITCH_RENDER_TEST)
     static r3d_env_slot uncached;
     int cache_textures = !r3d_env_flag("MOON_SWITCH_UNCACHED", &uncached);
@@ -2275,36 +2189,6 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 accumulated.wrap_u = accumulated.wrap_v = 1;
                 t = &accumulated;
             }
-#ifdef MOON_PC_VULKAN
-            /* The no-discard shader may only be used when nothing in the draw
-               can reject a fragment: no alpha test, no DATE test, and no
-               mirror floor cut. Pass 2 exists only when alpha_test is set, so
-               it never reaches this path and keeps the discard program. */
-            int use_nodiscard = moon_vk_render_active() && s->alpha_test == 0 &&
-                                s->destination_test == 0 && view->mirror == 0;
-            if (use_nodiscard && ensure_nodiscard_program()) {
-                if (active_program != program_nodiscard) {
-                    glUseProgram(program_nodiscard);
-                    U_live = &U_nodiscard;
-                    if (!nodiscard_views) {
-                        set_view_uniforms(view, mesh, lights, skinned, n, cloud_ready,
-                                          environment_ready);
-                        nodiscard_views = 1;
-                    }
-                    active_program = program_nodiscard;
-                    last_draw_state = NULL;
-                    last_texture = NULL;
-                    texture_valid = 0;
-                }
-            } else if (active_program != program) {
-                glUseProgram(program);
-                U_live = &U;
-                active_program = program;
-                last_draw_state = NULL;
-                last_texture = NULL;
-                texture_valid = 0;
-            }
-#endif
             int state_changed = 1;
             state_changed = !cache_textures || view->ghost || !last_draw_state ||
                             !same_draw_state(last_draw_state, g);
