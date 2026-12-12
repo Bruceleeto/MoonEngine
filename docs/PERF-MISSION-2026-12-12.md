@@ -132,3 +132,38 @@ price one.
 
 Being shipped as a real variant, gated on material shading being off, falling back to the full pair
 wherever the reflection path could read those varyings.
+
+## Shipped: the no-varying pair (955a094), and an unexplained fast state
+
+`955a094` makes the no-varying material pair a real variant (same source, `#define`-driven), gated on
+material shading being off, falling back wherever the reflection path could read the varyings.
+
+Shiro, 6 cars, Nurburgring, 150 frames, three runs each, nothing else running:
+
+| build | runs (median ms) | mean |
+|---|---|---|
+| before | 22.17 / 21.83 / 22.86 | 22.29 |
+| shipped | (15.90) / 21.26 / 21.23 | 21.25 |
+
+One run carried 158 draws and 15.9 ms; the other two sat at 653-654 draws and ~21.2 ms. The 158-draw run
+is an outlier in the same family seen twice earlier today (156 and 261 draws with much lower times), so it
+is not quoted as the result - but see below.
+
+Pixel identity at the deterministic frame (`MOON_RACE_FREEZE_AT=0 MOON_RACE_SIM_FRAME_AT=0`), four runs,
+one parent + three shipped builds:
+
+```
+3908c24e84688a4ea4430b8ac7176b895be05c9cc63c5d8bdaf48230a1e157af   (all four, 1719418 bytes)
+```
+
+**Day total on this frame: 29.0 ms -> 21.2 ms, 34 -> 47 fps, pixels unchanged.**
+
+### The open lead: the 158-draw state
+
+Three separate runs today (156, 261, 158 draws) each landed ~30% faster than the same build's normal
+626-654-draw state, in the same binary and settings. In every one the pixels hashed identical on the runs
+we captured. Either the engine sometimes merges the opaque batches across DATE boundaries without
+changing the image - which would be another quarter of the frame - or those runs skipped a DATE refresh
+that the frozen-frame hash happens not to catch. **Find out which before building anything on it:**
+instrument the draw counter per frame and capture a hash from a run that reports <200 draws, with
+`MOON_DATE_STATS=1` alongside to see the copies in the same run.
