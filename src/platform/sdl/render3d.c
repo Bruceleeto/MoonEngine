@@ -287,10 +287,16 @@ static material_variant material_variants[MATERIAL_VARIANT_MAX];
 static unsigned material_variant_count, material_epoch;
 static int material_variants_enabled;
 static char *material_base_source;
+/* Product no-varying pair and its per-mesh view-uniform epoch. */
+static GLuint program_novarying;
+static int program_novarying_failed;
+static unsigned novarying_view_epoch;
+static r3d_uniforms U_novarying;
 #endif
 
 static const char *vs =
     "#version 330 core\n"
+    "#ifndef MOON_NO_MATERIAL_VARYINGS\n#define MOON_NO_MATERIAL_VARYINGS 0\n#endif\n"
 #if defined(__SWITCH__) || defined(MOON_SWITCH_RENDER_TEST)
     "uniform int u_switch_fast;\n"
 #endif
@@ -306,8 +312,10 @@ static const char *vs =
     "uniform int u_nlights; uniform vec3 u_ldir[4],u_lamb[4],u_ldif[4],u_lspe[4]; uniform float u_lspec_scale, u_lvertex;\n"
     "out float v_floor; out vec3 v_light; out vec3 v_spec; out vec2 v_envuv; out vec2 v_uv; out float v_alpha;\n"
 #if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST) && !defined(__ANDROID__)
+    "#if !MOON_NO_MATERIAL_VARYINGS\n"
     "out vec3 v_material_normal; out vec3 v_material_ray; out vec3 v_material_rgb; out vec3 v_material_amb; out vec3 v_material_spec;\n"
     "out float v_material_shine;\n"
+    "#endif\n"
     "out vec3 v_shadow_world;\n"
 #endif
     /* the GS interpolates F across the screen as it does the colours */
@@ -324,8 +332,10 @@ static const char *vs =
     "  vec3 w=u_rot*p+u_pos; v_floor=w.y; if(u_mirror==1) w.y=-w.y; w-=u_cam; float x=dot(w,u_r), y=dot(w,u_u), z=dot(w,u_f);\n"
 #if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST) && !defined(__ANDROID__)
     "  v_shadow_world=u_rot*p+u_pos;\n"
+    "#if !MOON_NO_MATERIAL_VARYINGS\n"
     "  v_material_normal=u_rot*normal; if(u_mirror==1)v_material_normal.y=-v_material_normal.y;\n"
     "  v_material_ray=w;v_material_rgb=a_rgb;v_material_amb=a_amb;v_material_spec=a_spec;v_material_shine=a_shine_alpha.x;\n"
+    "#endif\n"
 #endif
     /* u_clip: the z coefficients of the depth for the near/far planes (depth_coeffs) */
     "  gl_Position=vec4(x*u_focal.x, y*u_focal.y, z*u_clip.x+u_clip.y, z);\n"
@@ -397,6 +407,7 @@ static const char *vs =
 
 static const char *fs =
     "#version 330 core\n"
+    "#ifndef MOON_NO_MATERIAL_VARYINGS\n#define MOON_NO_MATERIAL_VARYINGS 0\n#endif\n"
     "#ifndef MOON_WRAP_X\n#define MOON_WRAP_X u_wrap.x\n#endif\n"
     "#ifndef MOON_WRAP_Y\n#define MOON_WRAP_Y u_wrap.y\n#endif\n"
     "#ifndef MOON_HAS_TEX\n#define MOON_HAS_TEX u_has_tex\n#endif\n"
@@ -608,30 +619,15 @@ static char *fragment_probe_source(const char *base, int probe)
         return NULL;
     return replace_between(base, from, to, repl);
 }
-/* The no-varying pair: vertex and fragment with the six v_material_*
-   varyings removed. materialSample is the only reader, so its declaration,
-   body and call go with them. Everything else stays byte-identical. */
-static char *vertex_novarying_source(void)
-{
-    char *s = malloc(strlen(vs) + 1);
-    if (!s)
-        return NULL;
-    strcpy(s, vs);
-    static const char *const drop[] = {
-        "out vec3 v_material_normal; out vec3 v_material_ray; out vec3 v_material_rgb; out vec3 v_material_amb; out vec3 v_material_spec;\n",
-        "out float v_material_shine;\n",
-        "  v_material_normal=u_rot*normal; if(u_mirror==1)v_material_normal.y=-v_material_normal.y;\n",
-        "  v_material_ray=w;v_material_rgb=a_rgb;v_material_amb=a_amb;v_material_spec=a_spec;v_material_shine=a_shine_alpha.x;\n",
-    };
-    for (unsigned i = 0; i < sizeof drop / sizeof drop[0]; i++) {
-        char *next = replace_once(s, drop[i], "");
-        free(s);
-        if (!next)
-            return NULL;
-        s = next;
-    }
-    return s;
-}
+/* The no-varying pair: the same shader source with MOON_NO_MATERIAL_VARYINGS
+   defined. The vertex drops its declarations/writes; the fragment drops the
+   material inputs and materialSample and defines the removed varyings to
+   constants for the other readers. */
+static char *material_variant_source(const char *base, const char *defines);
+/* The material include is a C include outside this file, so its varying
+   declarations and readers cannot be selected with a GLSL define here. The
+   fragment form is the same source text with those parts removed, the way
+   probe 5 already did it; the vertex form uses the define above. */
 static char *fragment_novarying_source(const char *base)
 {
     char *s = malloc(strlen(base) + 1);
@@ -660,9 +656,6 @@ static char *fragment_novarying_source(const char *base)
     if (!next)
         return NULL;
     s = next;
-    /* The modern, daylight and car-lamp functions also read the varyings.
-       They are gated off by the ship condition; replace their reads with
-       constants so the source compiles without the varyings. */
     static const char *const vars[][2] = {
         {"v_material_normal", "vec3(0.)"}, {"v_material_ray", "vec3(0.)"},
         {"v_material_rgb", "vec3(1.)"},    {"v_material_amb", "vec3(1.)"},
@@ -683,7 +676,8 @@ static char *fragment_novarying_source(const char *base)
 }
 static GLuint material_novarying_build(const char *fbase)
 {
-    char *vsrc = vertex_novarying_source();
+    static const char defines[] = "#define MOON_NO_MATERIAL_VARYINGS 1\n";
+    char *vsrc = material_variant_source(vs, defines);
     char *fsrc = fragment_novarying_source(fbase);
     GLuint prog = vsrc && fsrc ? gl_program(vsrc, fsrc) : 0;
     free(vsrc);
@@ -691,24 +685,16 @@ static GLuint material_novarying_build(const char *fbase)
     return prog;
 }
 #endif
-/* Set when the material shader reads the destination through framebuffer
-   fetch; the per-group blit into dest_tex is then unnecessary. */
+/* DATE framebuffer fetch and the DATE measurement state. */
 static int date_fetch;
-/* DATE texture barrier (MOON_DATE_BARRIER=1, measurement only): sample the
-   live colour target behind a pass split instead of copying it. */
 static int date_barrier;
-/* DATE measurement (MOON_DATE_STATS). copies stays 0 on the barrier path;
-   barriers counts the DATE draws that bind the live target. */
 static unsigned long date_copies, date_rows, date_barriers;
 static int date_nocopy = -1;
-/* MOON_DATE_STATS measurement: projected dirty union since the last DATE
-   drain, and how many DATE groups would not need that drain. */
 static int date_stats_on;
 static int date_dirty_valid;
 static int date_dirty_rect[4];
 static int date_dirty_target = -1;
 static unsigned long date_skip_groups, date_skip_fully, date_skip_rect, date_skip_keep;
-
 static void load_uniforms(GLuint prog)
 {
 #define UNI(field, name) U.field = glGetUniformLocation(prog, name)
@@ -876,6 +862,25 @@ static material_variant *material_variant_get(unsigned key, int wx, int wy, int 
     load_uniforms(prog);
     U_live = saved;
     return v;
+}
+static GLuint material_novarying_program(void)
+{
+    if (program_novarying)
+        return program_novarying;
+    if (program_novarying_failed || !material_base_source)
+        return 0;
+    GLuint prog = material_novarying_build(material_base_source);
+    if (!prog) {
+        program_novarying_failed = 1;
+        fprintf(stderr, "material no-varying pair: compile failed, using the current pair\n");
+        return 0;
+    }
+    program_novarying = prog;
+    r3d_uniforms *saved = U_live;
+    U_live = &U_novarying;
+    load_uniforms(prog);
+    U_live = saved;
+    return prog;
 }
 
 #endif
@@ -2590,6 +2595,34 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 t = &accumulated;
             }
 #if defined(MOON_PC_VULKAN) && !defined(__ANDROID__)
+            /* The no-varying pair is provably safe only when material shading
+               is off, u_reflect is 0, and the modern, daylight, car-lamp and
+               shadow readers (which also touch the removed varyings) are off.
+               Anything else keeps the current program. */
+            int modern_off = !(pc_submission.modern_lighting && view->modern_light &&
+                               !view->ghost && !view->shadow);
+            int lamps_off = !(car_lamps_enabled && !view->ghost && !view->shadow &&
+                              car_lamp_count > 0);
+            int no_vary_safe = !pc_submission.material_shading && !g->reflection &&
+                               modern_off && !view->daylight && lamps_off && !view->shadow;
+            GLuint chosen = 0;
+            if (no_vary_safe)
+                chosen = material_novarying_program();
+            if (chosen) {
+                if (chosen != active_program) {
+                    glUseProgram(chosen);
+                    U_live = &U_novarying;
+                    if (novarying_view_epoch != material_epoch) {
+                        set_view_uniforms(view, mesh, lights, skinned, n, cloud_ready,
+                                          environment_ready);
+                        novarying_view_epoch = material_epoch;
+                    }
+                    active_program = chosen;
+                    last_draw_state = NULL;
+                    last_texture = NULL;
+                    texture_valid = 0;
+                }
+            } else {
             /* Pick the material variant whose branches are constant for this
                draw. Unknown wrap/mip/test values fall back to the default
                program; a variant is never guessed. */
@@ -2631,6 +2664,7 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 last_draw_state = NULL;
                 last_texture = NULL;
                 texture_valid = 0;
+            }
             }
 #endif
             int state_changed = 1;
@@ -3321,10 +3355,10 @@ int r3d_warmup(void)
     if (!r3d_available())
         return 0;
 #ifdef MOON_PC_VULKAN
-    /* TODO: warm the per-draw material_variant table at race load. Its keys
-       depend on the loaded race textures and group states, and r3d_warmup runs
-       before the race is loaded, so there is no safe enumeration here yet.
-       Probe 5 is compiled at renderer creation, not lazily. */
+    /* Warm the one product no-varying pair. TODO: the per-draw
+       material_variant table depends on the loaded race textures and group
+       states; r3d_warmup runs before the race, so it is still lazy. */
+    material_novarying_program();
 #endif
     /* Exercise actual draw paths on a tiny temporary target, so Mesa also
        sees their vertex/blend variants. The next loading frame replaces
