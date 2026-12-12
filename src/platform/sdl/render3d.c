@@ -695,6 +695,8 @@ static int date_dirty_valid;
 static int date_dirty_rect[4];
 static int date_dirty_target = -1;
 static unsigned long date_skip_groups, date_skip_fully, date_skip_rect, date_skip_keep;
+/* MOON_SKY_LAST: one draw with depth test EQUAL and no depth write. */
+static int depth_equal_draw;
 /* Per-block draw/batch counters for MOON_DATE_STATS. */
 static unsigned date_groups_frame, date_copies_frame, date_batch_flushes_frame;
 static void load_uniforms(GLuint prog)
@@ -1943,6 +1945,8 @@ static void set_depth(const gt4_draw_state *s, int depth_write)
        Do not add an estimated offset to read-only passes. */
     else if (s->depth_func == 2)
         glDepthFunc(GL_DEPTH_FUNC_LESS);
+    else if (s->depth_func == 4)
+        glDepthFunc(GL_EQUAL);
     else
         glDepthFunc(GL_DEPTH_FUNC_LEQUAL);
     glDepthMask(depth_write ? GL_TRUE : GL_FALSE);
@@ -2509,6 +2513,14 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 }
             }
             const gt4_draw_state *s = &g->state;
+            gt4_draw_state depth_equal_state;
+            if (depth_equal_draw) {
+                depth_equal_state = *s;
+                depth_equal_state.depth_test = 1;
+                depth_equal_state.depth_write = 0;
+                depth_equal_state.depth_func = 4; /* EQUAL */
+                s = &depth_equal_state;
+            }
             int vertices = g->count;
             /* P: combine consecutive visible opaque slices of the same
                resident VBO. Keep primitive order and model-list boundaries.
@@ -2877,6 +2889,13 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
 void r3d_draw(r3d_mesh *mesh, const r3d_view *view)
 {
     draw_mesh(mesh, view, NULL);
+}
+void r3d_draw_depth_equal(r3d_mesh *mesh, const r3d_view *view)
+{
+    int saved = depth_equal_draw;
+    depth_equal_draw = 1;
+    r3d_draw(mesh, view);
+    depth_equal_draw = saved;
 }
 int r3d_mesh_update_positions(r3d_mesh *m, const float (*p)[3], unsigned count, float alpha)
 {
