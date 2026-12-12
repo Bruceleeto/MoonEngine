@@ -188,3 +188,32 @@ re-proposed as a quick win. Revisit only if the floor moves to a GPU that has th
 Baki numbers for the record, same settings as Shiro (Classic, AA 0, reflections off, 1920x1080 fullscreen,
 6 cars, Nurburgring): **2.79 / 2.84 / 3.06 ms = ~330-360 fps**, which matches the November throughput bench
 (315-330 fps) - so Baki is **CPU-bound**, not GPU-bound, and its frame is set by draw recording, not fill.
+
+## The sky: two reorder attempts die, the shader becomes the suspect (2026-12-12)
+
+Measured on Shiro first: `MOON_SKIP_SKYDOME=1` takes the 6-car Nürburgring frame from **20.1 ms to
+9.1 / 10.3 ms** - the sky is half the frame. On Baki the same flag changes nothing (2.745 -> 2.776 ms),
+because Baki is CPU-bound at ~340 fps; fill work only pays on the floor machine.
+
+Sky geometry (`d028ebf`, `MOON_SKY_STATS`):
+
+```
+Nurburgring: groups=4 depthtest=4 depthwrite=4 blend=2 discard=4 entries=1 draws=6 triangles=180
+Tsukuba:     groups=9 depthtest=9 depthwrite=3 blend=6 discard=3 entries=1 draws=2 triangles=294
+```
+
+So it is **one mesh, a handful of huge triangles**, not dozens of stacked shells. Two attempts to exploit
+that both failed, and both were caught before shipping:
+
+1. **`MOON_SKY_LAST=1`** (draw the dome after the world, depth-equal) - the dome sits at its authored ~40 m,
+   not at far depth, so every fragment was rejected: Tsukuba changed **22.09%** of pixels (the sky
+   vanished), Nürburgring happened to match. Stopped at the gate.
+2. **`MOON_SKY_NEARFIRST=1`** (reorder opaque sky groups nearest-first so depth rejects the rest) - **inert**:
+   the safe set is empty. Nürburgring has `discard=4` of 4 groups, Tsukuba has 6 blending + 3 discarding,
+   so no group qualifies as "provably opaque, no discard". `sky_order: before == after` on both courses.
+   Cortex bench confirms: 417/420 vs 420/421 ms.
+
+Lesson: with **every** sky group carrying a discard, early-Z is disabled for the whole sky, so all those
+full-screen triangles shade through the material program. The next question is not order, it is whether
+that discard can ever reject anything - if it cannot, dropping it is pixel-safe and re-enables depth
+rejection.
