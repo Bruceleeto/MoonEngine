@@ -698,6 +698,7 @@ static unsigned long date_skip_groups, date_skip_fully, date_skip_rect, date_ski
 /* MOON_SKY_LAST: one draw with depth test EQUAL and no depth write. */
 static int depth_equal_draw;
 /* MOON_SKY_STATS per-sky-draw counters, defined before draw_mesh. */
+static int sky_nearfirst;
 static int sky_stats_collecting;
 static unsigned sky_groups, sky_depthtest, sky_depthwrite, sky_blend, sky_discard;
 static unsigned sky_entries, sky_draws, sky_triangles;
@@ -2174,6 +2175,22 @@ static void date_rect(const r3d_view *view, const r3d_group *g, int skinned, int
     if (py1 < rect[3])
         rect[3] = py1 > rect[1] ? (int)ceilf(py1) : rect[1];
 }
+/* Camera-space forward depth of a group's model-space centre, for the
+   sky near-first ordering. */
+static float sky_group_depth(const r3d_group *g, const r3d_view *v)
+{
+    float p[3] = {(g->lo[0] + g->hi[0]) * .5f, (g->lo[1] + g->hi[1]) * .5f,
+                  (g->lo[2] + g->hi[2]) * .5f};
+    float w[3];
+    for (int r = 0; r < 3; r++)
+        w[r] = v->rot[r * 3] * p[0] + v->rot[r * 3 + 1] * p[1] + v->rot[r * 3 + 2] * p[2] +
+               v->pos[r];
+    if (v->mirror)
+        w[1] = -w[1];
+    for (int k = 0; k < 3; k++)
+        w[k] -= v->cam[k];
+    return w[0] * v->f[0] + w[1] * v->f[1] + w[2] * v->f[2];
+}
 static int date_rect_overlap(const int a[4], const int b[4])
 {
     return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
@@ -2495,7 +2512,52 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
             frame_stats.visibility_tests += mesh->visibility.tests;
             frame_stats.spatial_rejected += mesh->visibility.rejected;
         }
-        for (int i = first; i < end; i++) {
+        int *sky_order = NULL;
+        if (sky_nearfirst && end > first) {
+            int n = end - first;
+            sky_order = malloc((size_t)n * sizeof *sky_order);
+            if (sky_order) {
+                int oc = 0;
+                for (int i = first; i < end; i++) {
+                    const r3d_group *g = &mesh->groups[i];
+                    const gt4_draw_state *st = &g->state;
+                    if (st->depth_test && st->depth_write && !g->blend_enabled &&
+                        !(st->alpha_test || st->destination_test) && view->mirror == 0)
+                        sky_order[oc++] = i;
+                }
+                for (int a = 1; a < oc; a++) {
+                    int key = sky_order[a];
+                    float kd = sky_group_depth(&mesh->groups[key], view);
+                    int b = a - 1;
+                    while (b >= 0 && sky_group_depth(&mesh->groups[sky_order[b]], view) > kd) {
+                        sky_order[b + 1] = sky_order[b];
+                        b--;
+                    }
+                    sky_order[b + 1] = key;
+                }
+                for (int i = first; i < end; i++) {
+                    const r3d_group *g = &mesh->groups[i];
+                    const gt4_draw_state *st = &g->state;
+                    if (!(st->depth_test && st->depth_write && !g->blend_enabled &&
+                          !(st->alpha_test || st->destination_test) && view->mirror == 0))
+                        sky_order[oc++] = i;
+                }
+                if (sky_stats_collecting) {
+                    fprintf(stderr, "sky_order: before=");
+                    for (int i = first; i < end; i++)
+                        fprintf(stderr, "%s%.2f", i == first ? "" : ",",
+                                sky_group_depth(&mesh->groups[i], view));
+                    fprintf(stderr, " after=");
+                    for (int k = 0; k < end - first; k++)
+                        fprintf(stderr, "%s%.2f", k ? "," : "",
+                                sky_group_depth(&mesh->groups[sky_order[k]], view));
+                    fprintf(stderr, "\n");
+                }
+                batch_opaque = 0;
+            }
+        }
+        for (int oi = first; oi < end; oi++) {
+            int i = sky_order ? sky_order[oi - first] : oi;
             const r3d_group *g = &mesh->groups[i];
             if (g->lamp && (g->lamp == 2) != (view->brake != 0))
                 continue; /* the brake lamps' branch */
@@ -2895,6 +2957,7 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 last_draw_state = NULL;
             }
         }
+        free(sky_order);
     }
     glActiveTexture(GL_TEXTURE0);
     SWP_POP();
@@ -2934,6 +2997,13 @@ void r3d_sky_stats_end(void)
             sky_groups, sky_depthtest, sky_depthwrite, sky_blend, sky_discard, sky_entries, sky_draws,
             sky_triangles);
     sky_stats_collecting = 0;
+}
+void r3d_draw_sky_nearfirst(r3d_mesh *mesh, const r3d_view *view)
+{
+    int saved = sky_nearfirst;
+    sky_nearfirst = 1;
+    r3d_draw(mesh, view);
+    sky_nearfirst = saved;
 }
 
 void r3d_draw(r3d_mesh *mesh, const r3d_view *view)
