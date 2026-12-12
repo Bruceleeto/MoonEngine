@@ -218,48 +218,28 @@ full-screen triangles shade through the material program. The next question is n
 that discard can ever reject anything - if it cannot, dropping it is pixel-safe and re-enables depth
 rejection.
 
-## Machine-state trap: Shiro lost half its speed at ~19:00 and it was not our code (2026-12-12)
+## CORRECTED: the 2x slowdown was a probe commit, not the machine (2026-12-12)
 
-The sky-discard change (`857865b`) measured 41-43 ms where the same frame read 20.1 ms at 18:00, so it was
-reverted (`078c72f`). Then the **reverted** build measured 41.2 / 42.7 ms in the same session - i.e. the
-regression was not in the commit at all. Every number on the box had roughly doubled:
+First read (wrong, kept here on purpose): Shiro appeared to lose half its speed at ~19:00 because the
+sky-discard build read 41-43 ms against 20.1 ms earlier, and the reverted build read the same 41 ms. The
+conclusion "the machine degraded" was published, and it was wrong - what was missing is the control.
 
-| when | build | 6-car median |
+The control, same machine, same session, back to back:
+
+| build | runs (median ms) | draws |
 |---|---|---|
-| 18:00 | `nv.exe` (today's shipped build) | 20.1 ms |
-| 19:24 | `sky.exe` (sky discard dropped) | 41.3 / 43.4 / 42.9 |
-| 19:36 | `rev.exe` (revert, same tree as 18:00) | 41.5 / 42.8 |
-| 19:41 | `rev.exe` after Defender exclusions | 41.2 / 42.7 |
-| 19:45 | `rev.exe` on the High Performance plan | 44.9 / 43.6 |
+| `nv.exe` (before the sky probes) | 22.17 / 21.30 | 654-661 |
+| `rev.exe` (three sky-probe commits + discard revert) | **45.54 / 42.62** | 336-434 |
 
-Diagnosis so far: on AC power, battery 99%, thermal zone 26.9 C, CPU pinned at exactly **1706 MHz** (base
-clock, never boosting), Defender had 361 s of CPU, 164 processes. Excluding the bench exes from Defender
-changed nothing; switching the power plan changed nothing; a reboot was issued and the box came back with
-**no logged-in desktop session** (explorer count 0), so `schtasks /it` benchmarks cannot run until someone
-logs in.
+Same clock (1706 MHz), same process count, same session, minutes apart. So the box never slowed down: the
+sky probe commits did. They are reverted (`781c1f1`, `fca0fce`, `fe6a380`) and the clean tree measures
+**21.9 / 21.8 ms** again, against `nv.exe` at 20.7 ms in the same batch - inside the box's noise.
 
-Rules that follow, and they are hard-earned:
-1. **Before any A/B on Shiro, read the machine state**: `CurrentClockSpeed`, whether the process count and
-   Defender CPU look normal, and a warm-up run of a known build. A 2x shift in a *known* binary is a machine
-   event, not a code event - check the control before blaming the change.
-2. The flat probe moved with it (8.9 ms -> 13.0 ms), which is the tell: when instrumentation and default
-   both slow by the same factor, stop debugging the renderer.
-3. `schtasks /run /it` needs a logged-in interactive session. After a reboot with nobody logged in, every
-   bench silently does nothing and the old results file stays on disk - check `.State` and `LastTaskResult`,
-   not just that the file exists.
+What the probes did to the default path, despite being "default off": the draw count fell from ~655 to
+336-434, i.e. batching broke, and the frame doubled. A hook that replaces the direct sky draw call with a
+wrapper is not free just because the wrapper's sort is disabled.
 
-Re-test the sky-discard change on a healthy box; it is reverted until then, because "no evidence" is not
-"shipped".
-
-### Today's shipped state (end of 2026-12-12)
-
-| commit | what | measured |
-|---|---|---|
-| `4926b43` | DATE copy clipped to the group rectangle | 6 cars 54.5 -> 30.1 ms |
-| `ab29cc1` | material shader specialised per draw state | 29.0 -> 22.5 ms (Shiro) |
-| `955a094` | no-varying material pair on the Classic preset | 22.3 -> 21.2 ms (Shiro), neutral on AMD |
-| `078c72f` | revert of `857865b` (sky discard) - unproven | - |
-
-Frame journey on Shiro today: **52.2 ms (19 fps) -> 21.2 ms (47 fps)** on the 6-car Nurburgring bench,
-pixels hash-identical, at the same resolution. On Baki with the same settings: 2.79-3.06 ms (~330-360 fps),
-CPU-bound.
+Hard rule for the rest of this campaign: **before any A/B on Shiro, run the previous known-good binary on
+the same machine in the same batch.** A 2x shift in a new build is a code event until an old build proves
+otherwise on that box, minutes apart. This is the same mistake as quoting a single-run light probe: the
+control is the experiment.
