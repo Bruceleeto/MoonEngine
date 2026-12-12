@@ -217,3 +217,36 @@ Lesson: with **every** sky group carrying a discard, early-Z is disabled for the
 full-screen triangles shade through the material program. The next question is not order, it is whether
 that discard can ever reject anything - if it cannot, dropping it is pixel-safe and re-enables depth
 rejection.
+
+## Machine-state trap: Shiro lost half its speed at ~19:00 and it was not our code (2026-12-12)
+
+The sky-discard change (`857865b`) measured 41-43 ms where the same frame read 20.1 ms at 18:00, so it was
+reverted (`078c72f`). Then the **reverted** build measured 41.2 / 42.7 ms in the same session - i.e. the
+regression was not in the commit at all. Every number on the box had roughly doubled:
+
+| when | build | 6-car median |
+|---|---|---|
+| 18:00 | `nv.exe` (today's shipped build) | 20.1 ms |
+| 19:24 | `sky.exe` (sky discard dropped) | 41.3 / 43.4 / 42.9 |
+| 19:36 | `rev.exe` (revert, same tree as 18:00) | 41.5 / 42.8 |
+| 19:41 | `rev.exe` after Defender exclusions | 41.2 / 42.7 |
+| 19:45 | `rev.exe` on the High Performance plan | 44.9 / 43.6 |
+
+Diagnosis so far: on AC power, battery 99%, thermal zone 26.9 C, CPU pinned at exactly **1706 MHz** (base
+clock, never boosting), Defender had 361 s of CPU, 164 processes. Excluding the bench exes from Defender
+changed nothing; switching the power plan changed nothing; a reboot was issued and the box came back with
+**no logged-in desktop session** (explorer count 0), so `schtasks /it` benchmarks cannot run until someone
+logs in.
+
+Rules that follow, and they are hard-earned:
+1. **Before any A/B on Shiro, read the machine state**: `CurrentClockSpeed`, whether the process count and
+   Defender CPU look normal, and a warm-up run of a known build. A 2x shift in a *known* binary is a machine
+   event, not a code event - check the control before blaming the change.
+2. The flat probe moved with it (8.9 ms -> 13.0 ms), which is the tell: when instrumentation and default
+   both slow by the same factor, stop debugging the renderer.
+3. `schtasks /run /it` needs a logged-in interactive session. After a reboot with nobody logged in, every
+   bench silently does nothing and the old results file stays on disk - check `.State` and `LastTaskResult`,
+   not just that the file exists.
+
+Re-test the sky-discard change on a healthy box; it is reverted until then, because "no evidence" is not
+"shipped".
