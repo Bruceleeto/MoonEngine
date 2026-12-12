@@ -3529,8 +3529,6 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
         }
     }
 #endif
-    r3d_view sky_pending_view;
-    int sky_pending = 0;
     if (v->sky_mesh) {
         /* A sky centred on the eye keeps its authored angular size and
            orientation while the camera travels through the course. */
@@ -3543,10 +3541,7 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
         s.daylight=0;
 #endif
         s.fog = 0; /* func_00396B80: the sky with the fog at distance 0 and floor 1, none */
-        if (rv_env("MOON_SKY_LAST") && !rv_env("MOON_SKIP_SKYDOME")) {
-            sky_pending_view = s;
-            sky_pending = 1;
-        } else if (!rv_env("MOON_SKIP_SKYDOME"))
+        if (!rv_env("MOON_SKIP_SKYDOME"))
             r3d_draw(v->sky_mesh, &s);
         /* The dome (some 40 m across) is behind everything: the distant
            set (+0x58, kilometres away, the hills on the horizon of
@@ -3564,8 +3559,6 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
 #endif
     if (!rv_env("MOON_SKIP_WORLD"))
         r3d_draw(v->world, &selected);
-    if (sky_pending)
-        r3d_draw_depth_equal(v->sky_mesh, &sky_pending_view);
 #ifndef MOON_DEKO3D
     road_sheen(v, &world);
 #endif /* P: native Switch forward shading replaces the road reflection passes. */
