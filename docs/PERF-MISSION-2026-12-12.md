@@ -51,3 +51,24 @@ Bench: `C:\Users\Public\bench.ps1 -exe <exe> -tag <name> -field N -envs "A=1;B=2
 `C:\Users\Public\band-results.txt`. Pixel gate: `px3.ps1` (frozen desktop shot) or the deterministic
 `MOON_RACE_SIM_FRAME_SHOT` hash. All runs go through a scheduled task launcher (see the skill for the
 space-in-path trap and the wscript-hidden trick).
+
+## Result: material shader specialised per draw state (`ab29cc1`, MinGW fix `4e87165`)
+
+Cortex's llvmpipe said 2%. Shiro says otherwise, which is exactly why the verdict comes from Shiro.
+
+| config (6 cars, Nurburgring, 150 frames) | runs (ms) | median |
+|---|---|---|
+| before (uniform-branch shader) | 28.77 / 29.02 / 30.15 | 29.0 |
+| after (per-state variants) | 14.86 / 23.22 / 23.12 / 21.81 / 21.88 / 23.39 | **22.5** |
+| 1 car before / after | 26.23 / 20.16 | — |
+
+So **29.0 -> 22.5 ms at six cars (34 -> 44 fps)** and 26.2 -> 20.2 ms with one car. Pixels: frozen
+6-car captures differ from the parent by 0.044% and 0.0995%, both below the same-build control pair
+(0.1155%), and the frame-0 hashes on Tsukuba and Nurburgring are identical to the parent. Identical
+picture, as required.
+
+Open item from this dish: the variants compile lazily, and one bench run carried a 1112 ms stall (first
+use). Warm-up at load or during the race loading screen is a follow-up, not a licence to skip.
+
+The draw counter wanders between runs (626-717, one outlier 156) both before and after; it is not a
+stable number on this box and it is not what the frame is paying for.
