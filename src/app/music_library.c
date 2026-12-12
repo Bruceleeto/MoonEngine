@@ -1077,6 +1077,42 @@ static int decoder_read(decoder *d, int16_t *out, int frames)
     return -1;
 #endif
 }
+int music_library_first_audible(const char *path, double *seconds)
+{
+    if (seconds)
+        *seconds = 0;
+    if (!path || !*path)
+        return 0;
+    decoder d;
+    if (!decoder_open(&d, path, NULL))
+        return 0;
+    /* decoder_read is 48 kHz stereo. 1% of int16 full scale is 327.68. */
+    int16_t chunk[2048 * 2];
+    int total = 0, limit = 48000 * 5, found = 0;
+    for (int guard = 0; total < limit && guard < 20000; guard++) {
+        int n = decoder_read(&d, chunk, 2048);
+        if (n < 0)
+            break;
+        if (n == 0) {
+            SDL_Delay(1);
+            continue;
+        }
+        for (int i = 0; i < n; i++) {
+            int16_t l = chunk[i * 2], r = chunk[i * 2 + 1];
+            if (l > 327 || l < -328 || r > 327 || r < -328) {
+                if (seconds)
+                    *seconds = (double)(total + i) / 48000.0;
+                found = 1;
+                break;
+            }
+        }
+        if (found)
+            break;
+        total += n;
+    }
+    decoder_close(&d);
+    return 1;
+}
 static int player_thread(void *user)
 {
     music_library *m = user;

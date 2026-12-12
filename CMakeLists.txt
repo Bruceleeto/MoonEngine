@@ -267,6 +267,19 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/moon_logo.c
           ${CMAKE_SOURCE_DIR}/res/moonengine_icon.png
           ${CMAKE_SOURCE_DIR}/src/app/assets/ui/cog_24.png
           ${CMAKE_SOURCE_DIR}/cmake/embed_logo.cmake)
+# BAD APPLE content (the user's own .bpack, gitignored) embedded if present;
+# absent means the same two symbols with length 0, never a build error.
+set(MOON_BADAPPLE_ASSET ${CMAKE_SOURCE_DIR}/assets/badapple.bpack)
+set(MOON_BADAPPLE_GEN ${CMAKE_BINARY_DIR}/badapple_embedded.c)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MOON_BADAPPLE_ASSET})
+set(MOON_BADAPPLE_DEPS ${CMAKE_SOURCE_DIR}/cmake/embed_badapple.cmake)
+if(EXISTS ${MOON_BADAPPLE_ASSET})
+  list(APPEND MOON_BADAPPLE_DEPS ${MOON_BADAPPLE_ASSET})
+endif()
+add_custom_command(OUTPUT ${MOON_BADAPPLE_GEN}
+  COMMAND ${CMAKE_COMMAND} -DOUT=${MOON_BADAPPLE_GEN} -DIN=${MOON_BADAPPLE_ASSET}
+          -P ${CMAKE_SOURCE_DIR}/cmake/embed_badapple.cmake
+  DEPENDS ${MOON_BADAPPLE_DEPS})
 if(NINTENDO_SWITCH OR ANDROID)
   set(MOON_FSR_SOURCES src/platform/sdl/fsr_disabled.c)
 else()
@@ -281,7 +294,7 @@ else()
     src/platform/sdl/render3d.c src/platform/sdl/switch_render.c ${MOON_FSR_SOURCES})
 endif()
 add_library(moon_platform_sdl STATIC src/platform/sdl/music_override.c src/platform/sdl/plat_sdl.c src/platform/sdl/moon_pref.c src/platform/sdl/pad_sdl.c src/platform/sdl/frame_profile.c ${MOON_GRAPHICS_SOURCES}
-  src/platform/sdl/movie.c src/platform/sdl/showroom.c
+  src/platform/sdl/movie.c src/platform/sdl/showroom.c src/platform/sdl/badapple.c ${MOON_BADAPPLE_GEN}
   src/platform/sdl/screen_setting.c
   src/platform/sdl/car_model.c src/platform/sdl/race_view.c src/platform/sdl/race_lights.c src/platform/sdl/license_scene.c
   src/platform/sdl/plat_process.c src/platform/sdl/dev_overlay.c)
@@ -723,7 +736,8 @@ target_link_libraries(adhoc_array_move PRIVATE ${MOON_CORE_STACK})
 add_test(NAME adhoc_array_move COMMAND adhoc_array_move)
 add_test(NAME adhoc_array_move_negative COMMAND adhoc_array_move --negative)
 set_tests_properties(adhoc_array_move_negative PROPERTIES WILL_FAIL TRUE)
-add_executable(custom_music_tests tests/ui/custom_music.c src/app/music_library.c src/app/options_store.c)
+add_executable(custom_music_tests tests/ui/custom_music.c src/app/music_library.c src/app/options_store.c
+  src/platform/sdl/music_override.c)
 add_executable(engine_swaps_tests tests/ui/engine_swaps.c src/app/engine_swaps.c)
 target_include_directories(custom_music_tests PRIVATE src/app src/platform/sdl include)
 target_link_libraries(custom_music_tests PRIVATE SDL2::SDL2 ${MOON_CORE_STACK})

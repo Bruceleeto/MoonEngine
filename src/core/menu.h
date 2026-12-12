@@ -118,6 +118,10 @@ void menu_animate(menu *m, float seconds);
 void menu_project_entry(menu *m);
 float menu_cursor_speed(menu *m);
 void menu_send_input(menu *m, menu_input input);
+/* Optional host hook before an ACCEPT reaches the scripts. A nonzero return
+   consumes the activation; zero lets the authored onActivate run. */
+typedef int (*menu_accept_hook_fn)(menu *m, ui_widget *w);
+void menu_set_accept_hook(menu_accept_hook_fn fn);
 /* P: host pointer boundary. action: 0 move, 1 left release, 2 right release,
    3 left press, 4 motion with left held (slider drag only).
    enabled=0 is a strict no-op apart from restoring controller cursor ownership. */

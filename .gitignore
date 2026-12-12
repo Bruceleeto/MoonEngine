@@ -94,3 +94,6 @@ build-native/
 build-*/
 Testing/
 .opencode/
+
+*.mp4
+*.mp3

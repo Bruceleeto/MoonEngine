@@ -2,6 +2,11 @@
 #include "pcm_music.h"
 #include <stdarg.h>
 
+/* Implemented by music_download.inc (included after this file). */
+static void md_badapple_begin(void);
+static int md_badapple_poll(char *out, size_t size, char *reason, size_t rsize);
+static int md_badapple_cached(char *out, size_t size);
+
 static int mlj_file_exists(const char *path)
 {
     FILE *f = path && *path ? fopen(path, "rb") : NULL;
@@ -499,6 +504,7 @@ static void mlj_audio_tick(ml_jukebox *j, int allowed)
 static void mlj_file_buttons(menu *m);
 void mlj_tip_refresh(menu *m);
 static int mlj_buttons_done;
+static int mlj_badapple_active(void);
 static int app_jukebox_pcm(menu *m, int allowed)
 {
     if (!mlj_buttons_done && m && menu_jukebox_page_widget(m)) {
@@ -508,9 +514,281 @@ static int app_jukebox_pcm(menu *m, int allowed)
     if (m && menu_jukebox_page_widget(m)) mlj_tip_refresh(m);
     if (!m || m != app_jukebox.page)
         return 0;
+    if (mlj_badapple_active()) {
+        /* the egg owns the stream: the page's own sound must not restart it */
+        if (!plat_audio_music_owned(&app_jukebox))
+            plat_audio_set_music(mlj_audio, &app_jukebox);
+        return 1;
+    }
     mlj_audio_tick(&app_jukebox, allowed);
     return 1;
 }
+
+/* Hidden Jukebox egg: 15 activations of the Racing folder inside 30 s. The
+   sequence is strict: fade, download the one song, stay black, first audible
+   sample, then the car wall from the song clock; ESC or the song's end returns. */
+enum { MLJ_EGG_IDLE, MLJ_EGG_FADE, MLJ_EGG_WAIT, MLJ_EGG_WALL, MLJ_EGG_FADE_IN };
+static struct {
+    int state, audio_list, audio_track, audio_started, fill_window, cached;
+    double start_offset;
+    unsigned audio_base;
+    char path[ML_PATH];
+} mlj_egg;
+static uint64_t mlj_egg_taps[15];
+static int mlj_egg_ntaps;
+
+static int mlj_badapple_active(void) { return mlj_egg.state != MLJ_EGG_IDLE; }
+
+static int mlj_widget_is_race(ui_widget *w)
+{
+    if (!w)
+        return 0;
+    if ((w->text && (strstr(w->text, "Racing") || !strcmp(w->text, "Race"))) ||
+        (w->text_key && !strcmp(w->text_key, "FolderRace")))
+        return 1;
+    for (int i = 0; i < w->nkids; i++)
+        if (mlj_widget_is_race(w->kids[i]))
+            return 1;
+    return 0;
+}
+
+static void mlj_egg_stop_audio(void)
+{
+    if (app_jukebox.library)
+        music_library_preview(app_jukebox.library, -1, -1);
+    SDL_AtomicSet(&app_jukebox.playing, 0);
+    SDL_AtomicSet(&app_jukebox.paused, 0);
+}
+static void mlj_egg_cancel_list(void)
+{
+    if (app_jukebox.library && mlj_egg.audio_list >= 0) {
+        music_library_delete(app_jukebox.library, mlj_egg.audio_list);
+        mlj_egg.audio_list = -1;
+    }
+}
+static void mlj_egg_resume_music(void)
+{
+    if (!app_jukebox.page)
+        return;
+    int sequence = -1, repeat = 0;
+    unsigned serial = 0;
+    menu_pcm_parameters(app_jukebox.page, &sequence, &repeat, &serial);
+    app_jukebox.serial = serial ^ 1u; /* force the page's own preview to restart */
+    SDL_AtomicSet(&app_jukebox.playing, 0);
+    SDL_AtomicSet(&app_jukebox.paused, 0);
+}
+static void mlj_egg_finish(int fade_in)
+{
+    mlj_egg_stop_audio();
+    mlj_egg_cancel_list();
+    if (mlj_egg.fill_window >= 0) {
+        video_set_fill_window(mlj_egg.fill_window);
+        mlj_egg.fill_window = -1;
+    }
+    plat_video_set_view(640, 480); /* the wall changed the view to its own raster */
+    if (app_jukebox.page) {
+        ui_project *p = menu_ui(app_jukebox.page);
+        ui_fade(p, ui_fade_opacity(p), 0.f, fade_in ? 1.f : 0.f);
+    }
+    if (fade_in)
+        mlj_egg.state = MLJ_EGG_FADE_IN;
+    else {
+        mlj_egg.state = MLJ_EGG_IDLE;
+        mlj_egg_resume_music();
+    }
+}
+static void mlj_egg_audio_start(void *user)
+{
+    ml_jukebox *j = user;
+    if (!j || !j->library || mlj_egg.audio_list < 0)
+        return;
+    mlj_egg.audio_base = music_library_played(j->library);
+    mlj_egg.audio_started = 0;
+    music_library_preview(j->library, mlj_egg.audio_list, mlj_egg.audio_track);
+    SDL_AtomicSet(&j->playing, 1);
+    SDL_AtomicSet(&j->paused, 0);
+    SDL_AtomicSet(&j->volume, 120);
+    fprintf(stderr, "badapple: wall\n");
+}
+static double mlj_egg_clock(void *user)
+{
+    ml_jukebox *j = user;
+    if (!j || !j->library)
+        return -1;
+    unsigned played = music_library_played(j->library);
+    if (played < mlj_egg.audio_base)
+        return -1;
+    unsigned delta = played - mlj_egg.audio_base;
+    if (!mlj_egg.audio_started) {
+        if (!delta)
+            return -1; /* the first samples are not rendered yet */
+        mlj_egg.audio_started = 1;
+    }
+    return (double)delta / 48000.0;
+}
+static int mlj_egg_ended(void *user)
+{
+    ml_jukebox *j = user;
+    if (!mlj_egg.audio_started || !j || !j->library)
+        return 0;
+    return !music_library_preview_playing(j->library);
+}
+/* The wall's leave hint: drawn by the page's own UI project, in the Jukebox's
+   own font, over the wall raster the player set. */
+static void mlj_badapple_hint(void *user, float alpha)
+{
+    if (!user || alpha <= 0.f)
+        return;
+    ui_project *p = menu_ui((menu *)user);
+    if (!p)
+        return;
+    static const char text[] = "HOLD ANY BUTTON TO LEAVE";
+    static float width;
+    const uint8_t clear[4] = {255, 255, 255, 0};
+    const uint8_t shadow[4] = {0, 0, 0, (uint8_t)(180.f * alpha + .5f)};
+    const uint8_t ink[4] = {255, 255, 255, (uint8_t)(255.f * alpha + .5f)};
+    const float scale = .62f;
+    if (width <= 0.f)
+        width = ui_draw_string(p, NULL, 0, 0, scale, 0, clear, text);
+    int vw = 0, vh = 0;
+    plat_video_view_rect(&vw, &vh, NULL, NULL);
+    if (vw <= 0 || vh <= 0)
+        return;
+    float h = ui_string_height(p, NULL, scale);
+    float x = ((float)vw - width) * .5f, y = (float)vh - h - 16.f;
+    ui_draw_string(p, NULL, x + 1.f, y + 1.f, scale, 0, shadow, text);
+    ui_draw_string(p, NULL, x, y, scale, 0, ink, text);
+}
+static void mlj_egg_begin(void)
+{
+    if (!app_jukebox.page)
+        return;
+    if (!badapple_content_available()) {
+        fprintf(stderr, "badapple: song unavailable (no wall content)\n");
+        return;
+    }
+    app_music_ensure(1);
+    if (!app_jukebox.library && app_music_library) {
+        app_jukebox.library = app_music_library;
+        app_jukebox.catalog = music_library_catalog(app_music_library);
+    }
+    mlj_egg.audio_list = -1;
+    mlj_egg.fill_window = -1;
+    mlj_egg.audio_started = 0;
+    mlj_egg.cached = 0;
+    mlj_egg.state = MLJ_EGG_FADE;
+    fprintf(stderr, "badapple: fade\n");
+    mlj_egg_stop_audio();
+    if (!plat_audio_music_owned(&app_jukebox))
+        plat_audio_set_music(mlj_audio, &app_jukebox);
+    ui_fade(menu_ui(app_jukebox.page), ui_fade_opacity(menu_ui(app_jukebox.page)), 1.f, 1.f);
+    char cached[ML_PATH];
+    if (md_badapple_cached(cached, sizeof cached)) {
+        snprintf(mlj_egg.path, sizeof mlj_egg.path, "%s", cached);
+        mlj_egg.cached = 1;
+        fprintf(stderr, "badapple: cached %s\n", cached);
+    } else
+        md_badapple_begin();
+}
+static void mlj_badapple_cancel(void)
+{
+    if (mlj_egg.state == MLJ_EGG_IDLE || mlj_egg.state == MLJ_EGG_WALL)
+        return;
+    mlj_egg_finish(0);
+}
+static void mlj_badapple_tick(void)
+{
+    if (mlj_egg.state == MLJ_EGG_IDLE)
+        return;
+    ui_project *p = app_jukebox.page ? menu_ui(app_jukebox.page) : NULL;
+    if (mlj_egg.state == MLJ_EGG_FADE) {
+        if (!p || ui_fade_remaining(p) > 0)
+            return;
+        mlj_egg.state = MLJ_EGG_WAIT;
+    }
+    if (mlj_egg.state == MLJ_EGG_WAIT) {
+        char reason[240];
+        if (!mlj_egg.cached) {
+            int ready =
+                md_badapple_poll(mlj_egg.path, sizeof mlj_egg.path, reason, sizeof reason);
+            if (!ready)
+                return;
+            if (ready < 0) {
+                fprintf(stderr, "badapple: song unavailable (%s)\n",
+                        reason[0] ? reason : "download failed");
+                mlj_egg_finish(1);
+                return;
+            }
+        }
+        double start = 0;
+        if (!music_library_first_audible(mlj_egg.path, &start) || !app_jukebox.library) {
+            fprintf(stderr, "badapple: song unavailable (cannot open the audio)\n");
+            mlj_egg_finish(1);
+            return;
+        }
+        mlj_egg.start_offset = start;
+        fprintf(stderr, "badapple: song starts at +%.2fs\n", start);
+        int list = music_library_create(app_jukebox.library, ".badapple");
+        if (list < 0 ||
+            !music_library_add(app_jukebox.library, list, mlj_egg.path, "Bad Apple")) {
+            if (list >= 0)
+                music_library_delete(app_jukebox.library, list);
+            fprintf(stderr, "badapple: song unavailable (cannot open the audio)\n");
+            mlj_egg_finish(1);
+            return;
+        }
+        mlj_egg.audio_list = list;
+        mlj_egg.audio_track = 0;
+        mlj_egg.fill_window = video_fill_window();
+        mlj_egg.state = MLJ_EGG_WALL;
+        badapple_audio_clock(mlj_egg_audio_start, mlj_egg_clock, mlj_egg_ended, &app_jukebox,
+                             start);
+        badapple_set_hint_hook(mlj_badapple_hint, app_jukebox.page);
+        badapple_easter_play(presentation_disc, NULL);
+        badapple_set_hint_hook(NULL, NULL);
+        badapple_audio_clock_off();
+        mlj_egg_finish(badapple_easter_escaped() ? 0 : 1);
+        return;
+    }
+    if (mlj_egg.state == MLJ_EGG_FADE_IN) {
+        if (p && ui_fade_remaining(p) > 0)
+            return;
+        mlj_egg.state = MLJ_EGG_IDLE;
+        mlj_egg_resume_music();
+    }
+}
+static int mlj_badapple_accept(menu *m, ui_widget *w)
+{
+    if (getenv("MOON_BADAPPLE_DEBUG"))
+        fprintf(stderr, "badapple: accept m=%p page=%p w=%s type=%s text=%s key=%s race=%d\n",
+                (void *)m, (void *)app_jukebox.page, w && w->name ? w->name : "",
+                w && w->type ? w->type : "", w && w->text ? w->text : "",
+                w && w->text_key ? w->text_key : "", mlj_widget_is_race(w));
+    if (!m || m != app_jukebox.page)
+        return 0;
+    if (mlj_egg.state != MLJ_EGG_IDLE)
+        return 1; /* consume further activations while the egg is running */
+    if (!mlj_widget_is_race(w))
+        return 0;
+    uint64_t now = plat_time_ns();
+    int drop = 0;
+    while (drop < mlj_egg_ntaps && now - mlj_egg_taps[drop] > UINT64_C(30000000000))
+        drop++;
+    if (drop) {
+        memmove(mlj_egg_taps, mlj_egg_taps + drop,
+                (size_t)(mlj_egg_ntaps - drop) * sizeof *mlj_egg_taps);
+        mlj_egg_ntaps -= drop;
+    }
+    if (mlj_egg_ntaps < 15) {
+        mlj_egg_taps[mlj_egg_ntaps++] = now;
+        if (mlj_egg_ntaps < 15)
+            return 1; /* the 14 before it must not switch the page */
+    }
+    mlj_egg_ntaps = 0;
+    mlj_egg_begin();
+    return 1;
+}
+
 static int mlj_bind(ml_jukebox *j, menu *m, gt4_vol *vol)
 {
     const ml_playlist *catalog = music_library_list(j->library, j->catalog);

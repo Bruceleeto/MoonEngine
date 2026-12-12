@@ -49,6 +49,10 @@ int music_library_export(music_library *m, int list, const char *path);
 void music_library_preview(music_library *m, int list, int track); /* -1 stops */
 int music_library_preview_playing(music_library *m);
 void music_library_status(music_library *m, char *out, int bytes);
+/* Decode the opening five seconds and return the first sample above ~1% of
+   full scale. 1 when the file opened (seconds gets 0 if the prefix is silent),
+   0 when it cannot be opened. */
+int music_library_first_audible(const char *path, double *seconds);
 int music_library_available(const char *path);
 /* Source substitution only; zero preserves the original music path. */
 int music_library_render(music_library *, int context, int16_t *out, int frames, int gain,

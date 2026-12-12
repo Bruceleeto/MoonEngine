@@ -8,6 +8,18 @@
  *   F1/F2 = debug screen browsing, PageUp/PageDown = debug project browsing.
  */
 #include "moon_pref.h"
+#ifdef _WIN32
+/* MinGW's CRT has no setenv()/unsetenv(); map them onto _putenv_s(). An empty
+ * value removes the variable, which is what every caller here expects. */
+#include <stdlib.h>
+static int moon_win_setenv(const char *name, const char *value, int overwrite) {
+    (void)overwrite;
+    return _putenv_s(name, value ? value : "");
+}
+static int moon_win_unsetenv(const char *name) { return _putenv_s(name, ""); }
+#define setenv moon_win_setenv
+#define unsetenv moon_win_unsetenv
+#endif
 #ifdef __ANDROID__
 #include "android_host.h"
 #endif
@@ -22,6 +34,7 @@
 #include "plat_sdl.h"
 #include "movie.h"
 #include "showroom.h"
+#include "badapple.h"
 #include "car_model.h"
 #include "mot1.h"
 #include "race_view.h"
@@ -234,6 +247,25 @@ static void moon_cpu_profile_report(void)
 }
 #include "custom_modes.inc"
 #include "main_support.inc"
+
+/* Dev-only bapple capture: the PNG is evidence, not a console message; the
+   mode's stdout must stay exactly one bapple: line. */
+static void bapple_capture_png(const char *path)
+{
+    int w = 0, h = 0;
+    unsigned char *px = plat_sdl_read_pixels(&w, &h);
+    if (!px)
+        return;
+    size_t len = 0;
+    void *png = tdefl_write_image_to_png_file_in_memory(px, w, h, 4, &len);
+    FILE *f = png ? fopen(path, "wb") : NULL;
+    if (f) {
+        fwrite(png, 1, len, f);
+        fclose(f);
+    }
+    mz_free(png);
+    free(px);
+}
 static int bench_freeze;
 #include "main_race_flow.inc"
 
@@ -3405,6 +3437,8 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
         1; /* the room opens with the camera held: he frames it once, then works on the rest */
     studio_dock dock = {0};
     int dock_sel = 0, dock_dirty = 1;
+    int egg_armed = 0, egg_taps = 0;
+    uint64_t egg_tap[3] = {0};
     int guide_intro = (!shot || getenv("MOONSTUDIO_GUIDE_SHOT")) && (!getenv("MOON_WINDOW_HIDDEN") || getenv("MOONSTUDIO_GUIDE_SHOT")) && app_video_settings && moon_options_int(&app_video_settings->store, "launcher.guided_intro", 1, 0, 1) && !moon_options_int(&app_video_settings->store, "launcher.guide_seen", 0, 0, 1);
     int guide_request = guide_intro || (getenv("MOONSTUDIO_GUIDE_SHOT") && getenv("MOON_WINDOW_HIDDEN"));
     int start_fade = 0, start_launch = 0, fade_prints = 0,
@@ -3412,6 +3446,9 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
     /* The studio fills the window: no 4:3 bars, and a resize changes the resolution
        (the framebuffer already tracks the drawable; this drops the letterbox). */
     video_set_fill_window(1);
+    egg_armed = badapple_content_available();
+    if (egg_armed)
+        fprintf(stderr, "badapple: easter egg armed\n");
     for (int i = 0; i < DOCK_COUNT; i++) {
         float crop[4];
         dock_icons[i].tex = dock_icon_load_crop(vol, dock_icons[i].pkg, dock_icons[i].asset,
@@ -3762,6 +3799,23 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                     }
                 }
                 SDL_free(ev.drop.file);
+                continue;
+            }
+            /* Hidden BAD APPLE: three B taps inside two seconds, idle room only.
+               Consumed even without a pack so the room's idle/camera state is untouched. */
+            if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_b && !options_open &&
+                !mods_open && !upd_popup && !mixer.open && !music_download_active() &&
+                !studio_binding_picker.open && start_fade == 0 && exit_fade == 0) {
+                if (!ev.key.repeat && egg_armed) {
+                    uint64_t now = plat_time_ns();
+                    if (egg_taps && now - egg_tap[egg_taps - 1] > UINT64_C(2000000000))
+                        egg_taps = 0;
+                    egg_tap[egg_taps++] = now;
+                    if (egg_taps == 3) {
+                        egg_taps = 0;
+                        badapple_easter_play(studio_disc, NULL);
+                    }
+                }
                 continue;
             }
             if (ev.type == SDL_KEYDOWN || ev.type == SDL_MOUSEMOTION ||
@@ -4945,6 +4999,7 @@ int main(int argc, char **argv)
     signal(SIGABRT, lab_crash);
     signal(SIGILL, lab_crash);
     studio_argv = argv;
+    menu_set_accept_hook(mlj_badapple_accept);
 #ifdef __ANDROID__
     moon_android_init();
     /* No arguments is the launcher's own first-run wizard / studio room, exactly as on
@@ -5012,6 +5067,14 @@ int main(int argc, char **argv)
     const char *shot = NULL;
     const char *studio_car = NULL; /* --studio <car>: the white studio room instead of the menu */
     const char *preview_car = NULL; /* --preview <car>: the studio scene with no UI, mouse only */
+    int bapple_mode = 0, bapple_cols = 0, bapple_rows = 0, bapple_freeze = -1,
+        bapple_stretch = 0;
+    int bapple_egg = 0; /* --bapple-egg: play the embedded pack the way the easter egg does */
+    double bapple_gap = 0.0;
+    double bapple_scale = 1.0;
+    int bapple_tiles = 1;
+    const char *bapple_car = "ford_gt_no_stripe_05", *bapple_pattern = "checker",
+               *bapple_play = NULL;
     double shot_delay = 0, input_interval = 0;
     const char *quick_input =
         NULL; /* --quick-input: inputs for the quick menu (tests), 1.5 s after it opens */
@@ -5621,6 +5684,83 @@ int main(int argc, char **argv)
             music_with_shot = 1;
             continue;
         }
+        if (!strcmp(argv[i], "--bapple") && i + 2 < argc) {
+            char *end = NULL;
+            long c = strtol(argv[++i], &end, 10);
+            if (!*argv[i] || *end || c < 1 || c > 256)
+                return 2;
+            bapple_cols = (int)c;
+            long r = strtol(argv[++i], &end, 10);
+            if (!*argv[i] || *end || r < 1 || r > 256)
+                return 2;
+            bapple_rows = (int)r;
+            bapple_mode = 1;
+            continue;
+        } /* dev: the car pixel screen */
+        if (!strcmp(argv[i], "--bapple-car") && i + 1 < argc) {
+            bapple_car = argv[++i];
+            continue;
+        }
+        if (!strcmp(argv[i], "--bapple-test") && i + 1 < argc) {
+            bapple_pattern = argv[++i];
+            continue;
+        }
+        if (!strcmp(argv[i], "--bapple-gap") && i + 1 < argc) {
+            char *end = NULL;
+            double g = strtod(argv[++i], &end);
+            if (!*argv[i] || *end || !(g >= -0.6 && g <= 1.0))
+                return 2;
+            bapple_gap = g;
+            continue;
+        }
+        if (!strcmp(argv[i], "--bapple-tiles") && i + 1 < argc) {
+            const char *v = argv[++i];
+            if (!strcmp(v, "on"))
+                bapple_tiles = 1;
+            else if (!strcmp(v, "off"))
+                bapple_tiles = 0;
+            else
+                return 2;
+            continue;
+        }
+        if (!strcmp(argv[i], "--bapple-scale") && i + 1 < argc) {
+            char *end = NULL;
+            double s = strtod(argv[++i], &end);
+            if (!*argv[i] || *end || !(s >= 0.5 && s <= 3.0))
+                return 2;
+            bapple_scale = s;
+            continue;
+        }
+        if (!strcmp(argv[i], "--bapple-fit") && i + 1 < argc) {
+            const char *fit = argv[++i];
+            if (!strcmp(fit, "uniform"))
+                bapple_stretch = 0;
+            else if (!strcmp(fit, "stretch"))
+                bapple_stretch = 1;
+            else
+                return 2;
+            continue;
+        }
+        if (!strcmp(argv[i], "--bapple-play") && i + 1 < argc) {
+            bapple_play = argv[++i];
+            bapple_mode = 1;
+            continue;
+        }
+        if (!strcmp(argv[i], "--bapple-egg")) {
+            /* the easter-egg path with the pack baked into the binary: it plays
+               the full song-length animation instead of the 0.25 s still. */
+            bapple_egg = 1;
+            bapple_mode = 1;
+            continue;
+        }
+        if (!strcmp(argv[i], "--bapple-freeze") && i + 1 < argc) {
+            char *end = NULL;
+            long n = strtol(argv[++i], &end, 10);
+            if (!*argv[i] || *end || n < 0 || n > 2147483647L)
+                return 2;
+            bapple_freeze = (int)n;
+            continue;
+        }
         if (!strcmp(argv[i], "--studio") && i + 1 < argc) {
             studio_car = argv[++i];
             continue;
@@ -5697,6 +5837,10 @@ int main(int argc, char **argv)
     argc = positional;
     if (argc < 2) {
         fprintf(stderr, "usage: %s <disc.iso|GT4.VOL> [project] [screen]\n", argv[0]);
+        return 2;
+    }
+    if (bapple_freeze >= 0 && !bapple_play) {
+        fprintf(stderr, "--bapple-freeze requires --bapple-play\n");
         return 2;
     }
     app_presence_enabled =
@@ -5842,6 +5986,23 @@ int main(int argc, char **argv)
         argv[1] = (char *)front_disc;
     }
 #endif
+    /* Dev-only car pixel screen: its own disc/model lifetime, no menu. */
+    if (bapple_mode) {
+        if (bapple_egg)
+            return badapple_easter_play(argv[1], NULL);
+        if (bapple_freeze >= 0 && !bapple_play) {
+            fprintf(stderr, "--bapple-freeze requires --bapple-play\n");
+            return 2;
+        }
+        if (!bapple_car || !*bapple_car) {
+            fprintf(stderr, "--bapple-car needs a car label\n");
+            return 2;
+        }
+        badapple_set_capture(bapple_capture_png);
+        return badapple_run(argv[1], bapple_cols, bapple_rows, bapple_car, bapple_pattern,
+                            bapple_play, bapple_freeze, bapple_gap, bapple_stretch, bapple_tiles,
+                            bapple_scale, shot, shot_delay, 0);
+    }
     /* Disc-dependent tables and the volume open now that the disc is known. */
 
     app_car_ratings = gt4_car_ratings_open(argv[1]);
@@ -7021,6 +7182,10 @@ int main(int argc, char **argv)
                 if (ev.key == SDLK_RETURN || ev.key == SDLK_KP_ENTER)
                     menu_send_input(mn, MENU_ACCEPT);
                 if (ev.key == SDLK_ESCAPE) {
+                    if (mlj_badapple_active()) {
+                        mlj_badapple_cancel();
+                        continue;
+                    }
                     int at_top = menu_active_root(mn) >= 0 &&
                                  !strcmp(ui_root_name(menu_ui(mn), menu_active_root(mn)),
                                          "TopRoot");
@@ -7066,6 +7231,7 @@ int main(int argc, char **argv)
             }
         }
         video_profile_bucket(VIDEO_BUCKET_EVENTS, plat_time_ns() - event_start);
+        mlj_badapple_tick();
         if (moon_cpu_profile_on)
             cpu_input_ns += plat_time_ns() - event_start;
         if (mn && menu_take_quit(mn))

@@ -17,6 +17,7 @@ debugging surface for the two of us — not a mode for players and not a feature
 | `phantom` | phantom spawn/pace/contact and whether officials see them | `MOON_PHANTOM_POS_TRACE=1`, `MOON_PHANTOM_SEE=1` |
 | `engine` | torque/redline/sound identity of a car or a swap | `MOON_ENGINE_TRACE=1` (+ `--engine-swap`, `--engine-scale`) |
 | `chime` | the lap-completion trigger fires, and the custom file loads | `MOON_LAP_CHIME_TRACE=1` |
+| `bench` | frame cost and the GPU traffic behind it, on a repeatable scene | `--bench-frames N --drive --race-course <course> [--field-size N] [--bench-freeze]`, plus `MOON_VK_COUNTS=1` (draw/bind/barrier counts per 60 frames) and `MOON_CPU_PROFILE=1` (begin/draw/submit/fencewait/hud per frame) |
 | `replay` | (planned) seek to frame N and re-trace | see `/mnt/ssd/moon-work/TRACE-HARNESS-PLAN.md` |
 
 ## Rules for a test in here

@@ -33,6 +33,8 @@ static char film_loaded[96];
 #include "gpb.h"
 #include "pcm_music.h"
 #include "ranking_code.h"
+static menu_accept_hook_fn accept_hook;
+void menu_set_accept_hook(menu_accept_hook_fn fn) { accept_hook = fn; }
 static char memcard_origin[64]; /* where the memory card screen goes back to */
 static int replay_action;       /* MMemoryCardManager::setAction: 1 plays the replay loaded */
 static char replay_loaded[64];  /* the replay a memory card screen loaded (below) */
@@ -2269,6 +2271,8 @@ void menu_send_input(menu *m, menu_input input)
     if (!w && (input == MENU_ACCEPT || input == MENU_BACK))
         w = ui_root_widget(m->ui, root);
     if (!w)
+        return;
+    if (input == MENU_ACCEPT && accept_hook && accept_hook(m, w))
         return;
     /* P: these icons can receive focus/tooltips, but cannot finish the menu,
        stop its music, save data or launch an unimplemented mode. */
