@@ -701,6 +701,13 @@ static int date_barrier;
    barriers counts the DATE draws that bind the live target. */
 static unsigned long date_copies, date_rows, date_barriers;
 static int date_nocopy = -1;
+/* MOON_DATE_STATS measurement: projected dirty union since the last DATE
+   drain, and how many DATE groups would not need that drain. */
+static int date_stats_on;
+static int date_dirty_valid;
+static int date_dirty_rect[4];
+static int date_dirty_target = -1;
+static unsigned long date_skip_groups, date_skip_fully, date_skip_rect, date_skip_keep;
 
 static void load_uniforms(GLuint prog)
 {
@@ -1392,12 +1399,21 @@ void r3d_begin(float x, float y, float w, float h, const tex1_image *environment
     memset(&frame_stats, 0, sizeof frame_stats);
     r3d_env_frame++;
     {
+        static r3d_env_slot date_stats_env;
         static unsigned date_stats_frame;
-        if (++date_stats_frame % 60 == 0 && getenv("MOON_DATE_STATS")) {
+        date_stats_on = r3d_env_flag("MOON_DATE_STATS", &date_stats_env);
+        if (date_stats_on) {
+            date_dirty_valid = 0;
+            date_dirty_target = -1;
+        }
+        if (++date_stats_frame % 60 == 0 && date_stats_on) {
             fprintf(stderr, "date: copies=%lu per_frame=%.1f rows=%.0f of %d barriers=%lu\n",
                     date_copies, date_copies / 60.0,
                     date_copies ? (double)date_rows / date_copies : 0.0, vp[3], date_barriers);
+            fprintf(stderr, "date_skip: groups=%lu fully=%lu rect=%lu keep=%lu\n",
+                    date_skip_groups, date_skip_fully, date_skip_rect, date_skip_keep);
             date_copies = date_rows = date_barriers = 0;
+            date_skip_groups = date_skip_fully = date_skip_rect = date_skip_keep = 0;
         }
     }
 #if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST) && !defined(__ANDROID__)
@@ -2137,6 +2153,26 @@ static void date_rect(const r3d_view *view, const r3d_group *g, int skinned, int
     if (py1 < rect[3])
         rect[3] = py1 > rect[1] ? (int)ceilf(py1) : rect[1];
 }
+static int date_rect_overlap(const int a[4], const int b[4])
+{
+    return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+}
+static void date_dirty_union(const int r[4])
+{
+    if (!date_dirty_valid) {
+        memcpy(date_dirty_rect, r, sizeof date_dirty_rect);
+        date_dirty_valid = 1;
+        return;
+    }
+    if (r[0] < date_dirty_rect[0])
+        date_dirty_rect[0] = r[0];
+    if (r[1] < date_dirty_rect[1])
+        date_dirty_rect[1] = r[1];
+    if (r[2] > date_dirty_rect[2])
+        date_dirty_rect[2] = r[2];
+    if (r[3] > date_dirty_rect[3])
+        date_dirty_rect[3] = r[3];
+}
 /* DATE texture barrier: point the DATE sampler at the live colour target
    before a draw, then release it. Inert unless MOON_DATE_BARRIER=1. */
 static void date_target_binding(int bind)
@@ -2394,6 +2430,7 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
     const r3d_texture *last_texture = NULL;
     GLuint last_texture_id = 0;
     int texture_valid = 0;
+    int date_stats_fb = -1, date_stats_fb_known = 0;
     GLuint active_program = program;
 #if defined(__SWITCH__) || defined(MOON_SWITCH_RENDER_TEST)
     static r3d_env_slot uncached;
@@ -2469,6 +2506,7 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                adjacent ranges preserves both primitive and fragment order. */
             single_pass |= s->alpha_fail == 0;
 #endif
+            int batch_start = i;
             if (batch_opaque && !skinned && !view->ghost && !g->blend_enabled && single_pass &&
                 !s->destination_test)
                 while (i + 1 < end) {
@@ -2496,6 +2534,40 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 continue;
             if (!g->reflection && only_reflect)
                 continue;
+
+            if (date_stats_on && !view->shadow) {
+                if (!date_stats_fb_known) {
+                    GLint fb = 0;
+                    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
+                    date_stats_fb = (int)fb;
+                    date_stats_fb_known = 1;
+                }
+                if (date_stats_fb != date_dirty_target) {
+                    date_dirty_valid = 0;
+                    date_dirty_target = date_stats_fb;
+                }
+                int writes = view->ghost != 1 && (s->color_mask & 0xffffff) != 0xffffff;
+                int rect[4];
+                if (s->destination_test) {
+                    date_rect(view, g, skinned, rect);
+                    date_skip_groups++;
+                    if (!date_dirty_valid)
+                        date_skip_fully++;
+                    else if (!date_rect_overlap(date_dirty_rect, rect))
+                        date_skip_rect++;
+                    else
+                        date_skip_keep++;
+                    /* The copy would refresh the snapshot before this draw. */
+                    date_dirty_valid = 0;
+                    if (writes)
+                        date_dirty_union(rect);
+                } else if (writes) {
+                    for (int j = batch_start; j <= i; j++) {
+                        date_rect(view, &mesh->groups[j], skinned, rect);
+                        date_dirty_union(rect);
+                    }
+                }
+            }
 
             int texture = view->wheel_blur == 1 && g->wheel_blur_texture ? g->wheel_blur_texture - 1
                                                                          : g->texture;
