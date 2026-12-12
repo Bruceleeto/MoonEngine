@@ -97,3 +97,6 @@ Testing/
 
 *.mp4
 *.mp3
+
+# build trees
+build-linux/
