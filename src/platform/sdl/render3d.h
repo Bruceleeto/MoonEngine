@@ -176,8 +176,6 @@ void r3d_sky_stats_begin(r3d_mesh *mesh);
 void r3d_sky_stats_end(void);
 /* MOON_SKY_NEARFIRST=1: draw the sky opaque groups nearest first. */
 void r3d_draw_sky_nearfirst(r3d_mesh *mesh, const r3d_view *view);
-/* Draw the sky with the per-group no-alpha-discard variant where safe. */
-void r3d_draw_sky_no_discard(r3d_mesh *mesh, const r3d_view *view);
 /* Run a mesh's wheel-blur accumulation now (into its own small targets, which
    do not read the scene), so a frame can emit every wheel pair before its
    scene draws. The later draw recomputes the same angle and hits the cache;

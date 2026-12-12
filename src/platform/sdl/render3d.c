@@ -54,9 +54,6 @@ typedef struct {
     int wheel_samples, wheel_size;
     int filtering_applied;
     float anisotropy_max, anisotropy_original;
-    /* CPU-side alpha range of the uploaded texture; has_alpha=0 means no
-       native alpha channel (treated as opaque 255 for the sky probe). */
-    uint8_t min_alpha, max_alpha, has_alpha;
 } r3d_texture;
 
 struct r3d_mesh {
@@ -702,9 +699,7 @@ static unsigned long date_skip_groups, date_skip_fully, date_skip_rect, date_ski
 static int depth_equal_draw;
 /* MOON_SKY_STATS per-sky-draw counters, defined before draw_mesh. */
 static int sky_nearfirst;
-static int sky_no_discard;
 static int sky_stats_collecting;
-static int sky_group_never_rejects(const r3d_group *g, const r3d_texture *t);
 static unsigned sky_groups, sky_depthtest, sky_depthwrite, sky_blend, sky_discard;
 static unsigned sky_entries, sky_draws, sky_triangles;
 /* Per-block draw/batch counters for MOON_DATE_STATS. */
@@ -1262,29 +1257,6 @@ r3d_mesh *r3d_mesh_create_shared(const gt4_model *m, const r3d_mesh *shared)
         t->tex_w = im->tex_w;
         t->tex_h = im->tex_h;
         t->native = im->native_alpha != NULL;
-        t->has_alpha = im->native_alpha != NULL;
-        if (im->native_alpha) {
-            unsigned mn = 255, mx = 0;
-            for (int p = 0; p < im->width * im->height; p++) {
-                unsigned a = im->native_alpha[p];
-                if (a < mn) mn = a;
-                if (a > mx) mx = a;
-            }
-            for (int level = 1; level <= im->mip_count; level++) {
-                const uint8_t *m = im->mip_rgba[level - 1];
-                if (!m) continue;
-                int mw = im->tex_w >> level, mh = im->tex_h >> level;
-                for (int p = 0; p < mw * mh; p++) {
-                    unsigned a = m[p * 4 + 3];
-                    if (a < mn) mn = a;
-                    if (a > mx) mx = a;
-                }
-            }
-            t->min_alpha = (uint8_t)mn;
-            t->max_alpha = (uint8_t)mx;
-        } else {
-            t->min_alpha = t->max_alpha = 255;
-        }
         t->color_component = im->color_component;
         t->mip_count = im->mip_count;
         t->minify = im->minify;
@@ -2731,7 +2703,7 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
             int no_vary_safe = !pc_submission.material_shading && !g->reflection &&
                                modern_off && !view->daylight && lamps_off && !view->shadow;
             GLuint chosen = 0;
-            if (no_vary_safe && !sky_no_discard)
+            if (no_vary_safe)
                 chosen = material_novarying_program();
             if (chosen) {
                 if (chosen != active_program) {
@@ -2761,10 +2733,6 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 int nhw = t && !texture_smoothing && t->nearest ? 1 : 0;
                 int atest = s->alpha_test;
                 int afunc = atest ? s->alpha_func : 0;
-                if (sky_no_discard && atest && sky_group_never_rejects(g, t)) {
-                    atest = 0;
-                    afunc = 0;
-                }
                 if (wx >= 0 && wx <= 3 && wy >= 0 && wy <= 3 && mip >= 0 && mip <= 31 &&
                     minify >= 0 && minify <= 7 && (atest == 0 || atest == 1) &&
                     afunc >= 0 && afunc <= 7) {
@@ -2997,32 +2965,6 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
 
 /* MOON_SKY_STATS=1 measurement: the groups inside the sky mesh, their
    depth/blend/discard state, and what the sky draw actually submits. */
-/* Whether the group's alpha test provably cannot discard in pass 1, and
-   the group has no separate pass-2 alpha-fail draw. */
-static int sky_group_never_rejects(const r3d_group *g, const r3d_texture *t)
-{
-    const gt4_draw_state *st = &g->state;
-    if (!st->alpha_test)
-        return 1;
-    if (st->alpha_fail != 0)
-        return 0;
-    int mn = t ? t->min_alpha : 255;
-    int mx = t ? t->max_alpha : 255;
-    int ha = t ? t->has_alpha : 0;
-    int ref = st->alpha_ref;
-    if (!ha)
-        mn = mx = 255;
-    switch (st->alpha_func) {
-    case 1: return 1;
-    case 2: return mx < ref;
-    case 3: return mx <= ref;
-    case 4: return mn == mx && mn == ref;
-    case 5: return mn >= ref;
-    case 6: return mn > ref;
-    case 7: return mn == mx && mn != ref;
-    default: return 0;
-    }
-}
 void r3d_sky_stats_begin(r3d_mesh *mesh)
 {
     static r3d_env_slot sky_stats_env;
@@ -3044,17 +2986,6 @@ void r3d_sky_stats_begin(r3d_mesh *mesh)
             sky_blend++;
         if (st->alpha_test || st->destination_test)
             sky_discard++;
-        const r3d_texture *t = g->texture >= 0 && g->texture < mesh->ntextures
-                                   ? &mesh->textures[g->texture]
-                                   : NULL;
-        int mn = t ? t->min_alpha : 255;
-        int mx = t ? t->max_alpha : 255;
-        int ha = t ? t->has_alpha : 0;
-        int never = sky_group_never_rejects(g, t);
-        fprintf(stderr,
-                "sky group %d: atest=%d afunc=%d ref=%.3f min_alpha=%d max_alpha=%d has_alpha=%d date=%d afail=%d -> %s\n",
-                i, st->alpha_test, st->alpha_func, st->alpha_ref / 255.0, mn, mx, ha,
-                st->destination_test, st->alpha_fail, never ? "never rejects" : "may reject");
     }
 }
 void r3d_sky_stats_end(void)
@@ -3073,13 +3004,6 @@ void r3d_draw_sky_nearfirst(r3d_mesh *mesh, const r3d_view *view)
     sky_nearfirst = 1;
     r3d_draw(mesh, view);
     sky_nearfirst = saved;
-}
-void r3d_draw_sky_no_discard(r3d_mesh *mesh, const r3d_view *view)
-{
-    int saved = sky_no_discard;
-    sky_no_discard = 1;
-    r3d_draw(mesh, view);
-    sky_no_discard = saved;
 }
 
 void r3d_draw(r3d_mesh *mesh, const r3d_view *view)
