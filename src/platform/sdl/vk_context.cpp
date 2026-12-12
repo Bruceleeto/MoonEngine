@@ -583,6 +583,34 @@ void Context::transition(Image &im, VkImageLayout layout)
     statistics.barriers++;
     im.layout = layout;
 }
+void Context::date_barrier(Image &im, bool to_shader)
+{
+    begin();
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = im.handle;
+    barrier.subresourceRange = {im.aspect, 0, (uint32_t)im.levels, 0, 1};
+    VkPipelineStageFlags src_stage, dst_stage;
+    if (to_shader) {
+        barrier.oldLayout = im.layout;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        src_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        dst_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    } else {
+        barrier.oldLayout = im.layout;
+        barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        src_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dst_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    }
+    statistics.vk_pipeline_barrier++;
+    statistics.barriers++;
+    vkCmdPipelineBarrier(command, src_stage, dst_stage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    im.layout = barrier.newLayout;
+}
 void Context::end_pass()
 {
     if (!pass_color)
@@ -1213,6 +1241,12 @@ extern "C" void moon_vk_prepare_sampled(unsigned id)
     if (active->pass_color || active->pass_depth)
         active->barrier();
     active->transition(im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+}
+extern "C" void moon_vk_bind_target_sampler(int unit)
+{
+    if (!moon::active)
+        return;
+    moon::active->target_sampler_unit = unit >= 0 && unit < 16 ? unit : -1;
 }
 extern "C" moon_vk_render_stats moon_vk_render_statistics(void)
 {

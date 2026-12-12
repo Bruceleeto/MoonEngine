@@ -694,10 +694,12 @@ static GLuint material_novarying_build(const char *fbase)
 /* Set when the material shader reads the destination through framebuffer
    fetch; the per-group blit into dest_tex is then unnecessary. */
 static int date_fetch;
-/* DATE measurement (MOON_DATE_STATS). Every DATE draw writes destination
-   alpha, so one copy per DATE draw is the only exact path we have; these
-   counters exist so any future reduction has a number to move. */
-static unsigned long date_copies, date_rows;
+/* DATE texture barrier (MOON_DATE_BARRIER=1, measurement only): sample the
+   live colour target behind a pass split instead of copying it. */
+static int date_barrier;
+/* DATE measurement (MOON_DATE_STATS). copies stays 0 on the barrier path;
+   barriers counts the DATE draws that bind the live target. */
+static unsigned long date_copies, date_rows, date_barriers;
 static int date_nocopy = -1;
 
 static void load_uniforms(GLuint prog)
@@ -881,8 +883,11 @@ int r3d_available(void)
     uint64_t compile_started = plat_time_ns();
 #endif
     const char *fragment = fs;
-#ifdef MOON_PC_VULKAN
-    date_fetch = moon_vk_framebuffer_fetch();
+#if defined(MOON_PC_VULKAN) && !defined(__ANDROID__)
+    /* MOON_DATE_BARRIER=1 forces the texture barrier for measurement; the
+       default keeps framebuffer fetch first and the copy otherwise. */
+    int force_barrier = getenv("MOON_DATE_BARRIER") != NULL;
+    date_fetch = force_barrier ? 0 : moon_vk_framebuffer_fetch();
     if (date_fetch) {
         char *fetch = fragment_fetch_source();
         if (fetch)
@@ -890,6 +895,7 @@ int r3d_available(void)
         else
             date_fetch = 0;
     }
+    date_barrier = !date_fetch && force_barrier;
 #endif
     /* MOON_FLAT_MATERIAL=1 is a MEASUREMENT switch: it swaps the material
        fragment shader for a two-instruction one (sample, write) so a bench can
@@ -1388,10 +1394,10 @@ void r3d_begin(float x, float y, float w, float h, const tex1_image *environment
     {
         static unsigned date_stats_frame;
         if (++date_stats_frame % 60 == 0 && getenv("MOON_DATE_STATS")) {
-            fprintf(stderr, "date: copies=%lu per_frame=%.1f rows=%.0f of %d\n", date_copies,
-                    date_copies / 60.0, date_copies ? (double)date_rows / date_copies : 0.0,
-                    vp[3]);
-            date_copies = date_rows = 0;
+            fprintf(stderr, "date: copies=%lu per_frame=%.1f rows=%.0f of %d barriers=%lu\n",
+                    date_copies, date_copies / 60.0,
+                    date_copies ? (double)date_rows / date_copies : 0.0, vp[3], date_barriers);
+            date_copies = date_rows = date_barriers = 0;
         }
     }
 #if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST) && !defined(__ANDROID__)
@@ -2131,6 +2137,20 @@ static void date_rect(const r3d_view *view, const r3d_group *g, int skinned, int
     if (py1 < rect[3])
         rect[3] = py1 > rect[1] ? (int)ceilf(py1) : rect[1];
 }
+/* DATE texture barrier: point the DATE sampler at the live colour target
+   before a draw, then release it. Inert unless MOON_DATE_BARRIER=1. */
+static void date_target_binding(int bind)
+{
+#ifdef MOON_PC_VULKAN
+    if (date_barrier) {
+        if (bind)
+            date_barriers++;
+        moon_vk_bind_target_sampler(bind ? 1 : -1);
+    }
+#else
+    (void)bind;
+#endif
+}
 /* 004522D8 +A8..+C0: exp(-20 * screen displacement). The PC camera
    projection supplies screen XY here; its equivalence to the original
    vf24..27 projection is still A, not an EE proof. `commit` advances the
@@ -2632,7 +2652,7 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 glUniform1i(U.date, s->destination_test);
                 glUniform1i(U.date_bit, s->destination_bit);
             }
-            if (s->destination_test && !date_fetch) {
+            if (s->destination_test && !date_fetch && !date_barrier) {
                 /* 00455708, commands 29/31: DATE reads the preceding draws'
                framebuffer alpha. The PC MSAA target must be resolved first:
                glCopyTexSubImage2D rejects a multisampled read framebuffer,
@@ -2694,7 +2714,11 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 glDepthFunc(GL_DEPTH_FUNC_LEQUAL);
                 glDepthMask(GL_FALSE);
             }
+            if (s->destination_test)
+                date_target_binding(1);
             glDrawArrays(GL_TRIANGLES, g->first, vertices);
+            if (s->destination_test)
+                date_target_binding(0);
             frame_stats.draws++;
             frame_stats.triangles += vertices / 3;
             if (view->ghost)
@@ -2706,7 +2730,11 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
                 glUniform1i(U.pass, 2);
                 set_depth(s, depth);
                 set_masks(s->color_mask, color, alpha);
+                if (s->destination_test)
+                    date_target_binding(1);
                 glDrawArrays(GL_TRIANGLES, g->first, vertices);
+                if (s->destination_test)
+                    date_target_binding(0);
                 frame_stats.draws++;
                 frame_stats.triangles += vertices / 3;
                 /* Fail actions changed pass, depth and channel masks. */

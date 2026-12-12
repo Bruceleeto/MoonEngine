@@ -507,25 +507,35 @@ VkDescriptorSet Context::draw_descriptors(const Program &p, Image *input_attachm
     for (unsigned index = 0; index < sampler_count; index++) {
         const auto &u = p.uniforms[p.sampler_uniforms[index]];
         int unit = u.unit >= 0 && u.unit < 16 ? u.unit : -1;
-        unsigned texture = unit >= 0 ? state.textures[unit] : 0;
-        if (unit_version != texture_version) {
-            unit_texture.fill(0);
-            unit_image.fill(nullptr);
-            unit_version = texture_version;
-        }
-        Image *im = unit >= 0 && unit_texture[unit] == texture ? unit_image[unit] : nullptr;
-        if (!im) {
-            auto found = textures.find(texture);
-            im = found != textures.end() && found->second ? found->second.get() : white.get();
-            if (unit >= 0) {
-                unit_texture[unit] = texture;
-                unit_image[unit] = im;
+        Image *im = nullptr;
+        if (unit >= 0 && unit == target_sampler_unit && input_attachment) {
+            /* DATE texture barrier: read the live colour attachment through
+               its existing sampled view instead of a copy texture. */
+            im = input_attachment;
+        } else {
+            unsigned texture = unit >= 0 ? state.textures[unit] : 0;
+            if (unit_version != texture_version) {
+                unit_texture.fill(0);
+                unit_image.fill(nullptr);
+                unit_version = texture_version;
+            }
+            im = unit >= 0 && unit_texture[unit] == texture ? unit_image[unit] : nullptr;
+            if (!im) {
+                auto found = textures.find(texture);
+                im = found != textures.end() && found->second ? found->second.get() : white.get();
+                if (unit >= 0) {
+                    unit_texture[unit] = texture;
+                    unit_image[unit] = im;
+                }
             }
         }
         if (im->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
             if (pass_color || pass_depth)
                 barrier();
-            transition(*im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            if (im == input_attachment && target_sampler_unit >= 0)
+                date_barrier(*im, true);
+            else
+                transition(*im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
         images[u.sampler] = {sampler(*im), im->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     }
@@ -774,8 +784,11 @@ void Context::draw(GLenum topology, int first, int count)
            needs to be drained before the new target is entered. */
         if (pass_color || pass_depth)
             barrier("target switch");
-        transition(*target, raster_order ? VK_IMAGE_LAYOUT_GENERAL
-                                         : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        if (target_sampler_unit >= 0 && target->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+            date_barrier(*target, false);
+        else
+            transition(*target, raster_order ? VK_IMAGE_LAYOUT_GENERAL
+                                             : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         if (z)
             transition(*z, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
         VkFramebuffer fb = target_framebuffer(*target, z, pass);

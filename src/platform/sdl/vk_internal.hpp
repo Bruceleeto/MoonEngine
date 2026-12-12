@@ -167,6 +167,9 @@ struct Context {
     /* DATE framebuffer fetch: the device exposes rasterization-order colour
        attachment access, so the colour attachment can be read in-shader. */
     bool raster_order = false, dynamic_local_read = false;
+    /* DATE texture barrier: the sampler unit that resolves to the draw
+       target's sampled view instead of a texture object, or -1. */
+    int target_sampler_unit = -1;
     /* MOON_VK_NO_BINDCACHE: re-issue every descriptor bind for A/B. */
     bool no_bind_cache = false;
     std::map<std::array<uint64_t, 19>, VkDescriptorSet> draw_sets;
@@ -266,6 +269,9 @@ struct Context {
     void close_submission();
     void barrier(const char *reason = "other");
     void transition(Image &image, VkImageLayout layout);
+    /* DATE texture barrier: exact COLOR_ATTACHMENT <-> SHADER_READ_ONLY
+       transition for the live colour target. */
+    void date_barrier(Image &image, bool to_shader);
     size_t reserve(size_t bytes, size_t alignment = 16);
     Image *color(unsigned framebuffer);
     Image *depth(unsigned framebuffer);
