@@ -209,3 +209,32 @@ this experiment compared a display toggle to itself. Result: **void, not negativ
 Consequence: the standing claim that "ruthless is slower than hard because defending costs it time" has no
 measurement behind it. Defence cost needs a probe that removes the defend write only (`MOON_AI_NO_DEFEND=1`)
 and compares ruthless with and without it, on the same field.
+
+## Experiment 2c: calibrating the prize (ran after 2b)
+
+Two facts had to be nailed before the 12-16 s figure could be believed: what units the watch trace prints, and
+how much grip the AI actually uses.
+
+`tools/ai_grip_fit.py` takes the dumped line plus a lab log's `watch:` lines, converts `v=` from km/h (the
+trace prints km/h - reading it as m/s gives a 450 km/h AI, which is how I caught it), and computes
+`mu_implied = v^2 / (g * R)` at every local speed minimum.
+
+At genuine apexes: **median mu 1.00, p90 1.32, against the 1.29 the game's grip call reports.** So the AI is
+using roughly **78 % of the grip it is given** at a corner - it is not at the limit, it is under it, and that
+is where the time is. (Two of the nine minima were traffic, not corners - a 17 m/s crawl at R=120 m - so the
+low tail of the fit is drivers stuck behind someone, not a grip number.)
+
+Re-running the profile on the same line with mu fitted to what the car really achieves:
+
+| mu used | predicted lap |
+|---|---|
+| 1.29 (the game's number) | 53.35 s |
+| 1.10 | 57.21 s |
+| 1.00 (what the AI actually uses) | 59.71 s |
+
+The AI's median lap in the same session was 64.3 s. So the honest prize on the SAME line, with no new physics
+and no resolution change, is about **4.5 s a lap** - and the 12-16 s earlier figure was the model being
+generous with mu, exactly as suspected.
+
+That is the number the difficulty ladder should be built on: Easy does not need to fake anything, it has 4.5 s
+of headroom to give away through mistakes; Ruthless is the version that spends all of it.
