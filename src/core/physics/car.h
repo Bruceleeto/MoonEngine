@@ -428,6 +428,11 @@ float gt4_line_heading(uint32_t lines, int index, int from, float d); /* func_00
    acceleration (m/s^2, tyre grip x surface) the model would use there.
    0 when the section carries no usable corner. Read only. */
 int gt4_ai_lab_corner(uint32_t obj, float *radius, float *grip);
+int gt4_ai_pace_section(uint32_t obj, int sec, float *d, float *x, float *y, float *radius,
+                        int *kind);
+int gt4_ai_pace_info(uint32_t obj, uint32_t *lines, int *index, int *count, uint32_t *params,
+                     float *top, float *length);
+int gt4_ai_pace_grip(uint32_t obj, int sec, float *radius, float *grip);
 void gt4_ai_pedals(uint32_t obj, float v, float k);                   /* func_00464770 */
 /* Lab-only commit distance: manual override (0 = stock 5.0), per-car
    speed*k windows, and the 2 s contact block. A normal race leaves k at 0. */

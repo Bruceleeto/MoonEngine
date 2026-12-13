@@ -9,6 +9,7 @@
    speed, +0x2c blend toward the second line (0x21), +0x30 steering, +0x54
    the aim's lateral offset, +0xe4 session, +0xe8 car, +0xec the lines. */
 #include "car.h"
+#include "ai_pace.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include "fields_conductor.h"
@@ -643,6 +644,107 @@ int gt4_ai_lab_corner(uint32_t obj, float *radius, float *grip)
     g[0] = (bal * GT4_F32(front + 8 + (uint32_t)surf * 4)) * GT4_F32(front);
     g[1] = ((K(0x3f800000u) - bal) * GT4_F32(rear + 8 + (uint32_t)surf * 4)) *
            GT4_F32(rear);
+    {
+        int8_t mode = (int8_t)GT4_U8(b + CAR_BLOCK_DRIVING_CONTROL_MODE);
+        f = K(0x3f800000u);
+        if (mode == 1 || mode == 2 || GT4_U8(b + CAR_BLOCK_PIT_LANE_STATE))
+            f = GT4_F32(profile(obj) + 0xa8 + GT4_U8(params + (uint32_t)surf + 0xf98) * 4u);
+    }
+    g[0] = g[0] * f;
+    g[1] = g[1] * f;
+    {
+        uint32_t flags = GT4_U32(obj + 0xe4) + 4;
+        if ((GT4_U8(flags + 0x68) || GT4_U8(flags + 0x69)) &&
+            !(GT4_U8(b + CAR_BLOCK_FLAGS_4B1) & 0x10)) {
+            for (int t = 0; t < GT4_U8(layout + 1); t++) {
+                int ax = GT4_U8(layout + 0x14 + (uint32_t)t);
+                v = v + (GT4_F32(car + 0x1b4 + (uint32_t)t * 0xec) * g[ax]) /
+                            (float)(int32_t)GT4_U8(layout + 4 + (uint32_t)ax);
+            }
+        } else {
+            v = g[0] + g[1];
+        }
+    }
+    if ((int8_t)GT4_U8(b + 0x5c2))
+        v = v * K(0x3f666666u);
+    r = GT4_F32(p + 0x18);
+    if (radius)
+        *radius = fabsf(r);
+    if (grip)
+        *grip = v;
+    return r != 0 && v > 0;
+}
+
+/* Section `sec` of the AI line: distance, world x/y, arc radius and kind. */
+int gt4_ai_pace_section(uint32_t obj, int sec, float *d, float *x, float *y, float *radius,
+                        int *kind)
+{
+    uint32_t lines = GT4_U32(obj + 0xec);
+    line_t l = line_get(lines, OU8(0x1c));
+    uint32_t p;
+    if (sec < 0 || sec >= (int)l.count)
+        return 0;
+    p = line_point(&l, sec);
+    if (d)
+        *d = GT4_F32(p + 0x14);
+    if (x)
+        *x = GT4_F32(p + 4);
+    if (y)
+        *y = GT4_F32(p + 8);
+    if (radius)
+        *radius = GT4_F32(p + 0x18);
+    if (kind)
+        *kind = GT4_U8(p);
+    return 1;
+}
+
+/* The line object, its active index/count, the car params and top speed. */
+int gt4_ai_pace_info(uint32_t obj, uint32_t *lines, int *index, int *count, uint32_t *params,
+                     float *top, float *length)
+{
+    uint32_t car = GT4_U32(obj + 0xe8), ln = GT4_U32(obj + 0xec),
+             par = GT4_U32(car + CAR_PARAMS);
+    line_t l = line_get(ln, OU8(0x1c));
+    if (lines)
+        *lines = ln;
+    if (index)
+        *index = (int)OU8(0x1c);
+    if (count)
+        *count = (int)l.count;
+    if (params)
+        *params = par;
+    if (top)
+        *top = GT4_F32(par + 0xfd8);
+    if (length)
+        *length = course_length(ln);
+    return (int)l.count;
+}
+
+/* The same grip acceleration section_speed() starts from, for section sec. */
+int gt4_ai_pace_grip(uint32_t obj, int sec, float *radius, float *grip)
+{
+    uint32_t car = GT4_U32(obj + 0xe8), params = GT4_U32(car + CAR_PARAMS), b = car + CAR_POSITION;
+    uint32_t layout = gt4_car_layout(car), p, front, rear;
+    line_t l = line_get(GT4_U32(obj + 0xec), OU8(0x1c));
+    float bal, g[2], f, v = 0, r;
+    int surf, count = (int)l.count;
+    if (radius)
+        *radius = 0;
+    if (grip)
+        *grip = 0;
+    if (count <= 0)
+        return 0;
+    if (sec < 0 || sec >= count)
+        sec = 0;
+    p = line_point(&l, sec);
+    surf = (int8_t)GT4_U8(p + 0x12);
+    bal = GT4_F32(profile(obj) + 0x58);
+    front = gt4_tyre_params(params, GT4_U8(layout + 0xc), (uint8_t)surf);
+    rear = gt4_tyre_params(params, GT4_U8(layout + 0xd), (uint8_t)surf);
+    if ((int8_t)GT4_U8(params + 0x104a) || (int8_t)GT4_U8(b + 0x5c2))
+        bal = (bal + K(0x3f000000u)) * K(0x3f000000u);
+    g[0] = (bal * GT4_F32(front + 8 + (uint32_t)surf * 4)) * GT4_F32(front);
+    g[1] = ((K(0x3f800000u) - bal) * GT4_F32(rear + 8 + (uint32_t)surf * 4)) * GT4_F32(rear);
     {
         int8_t mode = (int8_t)GT4_U8(b + CAR_BLOCK_DRIVING_CONTROL_MODE);
         f = K(0x3f800000u);
@@ -2137,7 +2239,7 @@ void gt4_ai_start(uint32_t obj, uint32_t line)
         GT4_U8(obj + 0x78 + k) = 0xff;
     OU8(0x1b) = 0;
     OU8(0x6b) = 0;
-    OF(0x28) = GT4_F32(GT4_U32(car + CAR_PARAMS) + 0xfd8);
+    OF(0x28) = gt4_ai_pace_target(obj, 0, GT4_F32(GT4_U32(car + CAR_PARAMS) + 0xfd8));
     OF(0x24) = OF(0x28);
     if (line == 0xffffffffu)
         l = gt4_line_nearest(lines, GT4_F32(b), GT4_F32(b + CAR_BLOCK_UNK_4),
@@ -2747,9 +2849,9 @@ static void line_advance(uint32_t obj)
     kind = GT4_U8(line_point(&l, s));
     OU8(0x1f) = kind;
     if (!kind)
-        OF(0x28) = GT4_F32(params + 0xfd8);
+        OF(0x28) = gt4_ai_pace_target(obj, s, GT4_F32(params + 0xfd8));
     else if (kind < 3)
-        OF(0x28) = section_speed(obj, s);
+        OF(0x28) = gt4_ai_pace_target(obj, s, section_speed(obj, s));
 }
 
 /* func_00467AA8: the section of the new line the car is in. */
@@ -2776,7 +2878,8 @@ static void line_enter(uint32_t obj)
     }
     kind = GT4_U8(line_point(&l, s));
     OU8(0x1f) = kind;
-    OF(0x28) = kind ? section_speed(obj, s) : GT4_F32(params + 0xfd8);
+    OF(0x28) = gt4_ai_pace_target(obj, s,
+                                  kind ? section_speed(obj, s) : GT4_F32(params + 0xfd8));
     line_advance(obj);
 }
 

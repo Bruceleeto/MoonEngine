@@ -220,7 +220,8 @@ add_library(moon_physics STATIC src/core/physics/fpu_env.c src/core/physics/curv
   src/core/physics/wear.c src/core/physics/race.c
   src/core/physics/misc.c src/core/physics/step.c
   src/core/physics/steer.c src/core/physics/aids.c src/core/physics/race_run.c
-  src/core/physics/ai_decision.c src/core/physics/ai_race_craft.c)
+  src/core/physics/ai_decision.c src/core/physics/ai_race_craft.c
+  src/core/physics/ai_pace.c)
 target_include_directories(moon_physics PUBLIC src/core/physics)
 # the native race (race_run.c) reads the disc through the core's volume
 target_link_libraries(moon_physics PUBLIC ${MOON_CORE_STACK})
