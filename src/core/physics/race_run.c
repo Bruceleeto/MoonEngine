@@ -3880,6 +3880,55 @@ int gt4_race_run_frame(gt4_race_run *r)
             }
         }
         build_classification(r);
+        /* R5b measurement probe (off by default): per-frame trace of the
+           phantom's SOURCE official and the phantom side by side, so both
+           read at the SAME course distance. The gate compared the phantom to
+           this official (same car id), not to slot 0. */
+        if (getenv("MOON_PHANTOM_CMP_TRACE") && r->phantom_count && r->phantom_car[0]) {
+            int src = r->phantom_src[0];
+            if (src < 0 || src >= r->cars)
+                src = 0;
+            uint32_t ocar = r->cond + CONDUCTOR_FIELD_CARS_U + (uint32_t)src * CAR_SIZE;
+            uint32_t pcar = r->phantom_car[0];
+            uint32_t oobj = ocar + CAR_FIELD_DRIVER_MODEL, pobj = pcar + CAR_FIELD_DRIVER_MODEL;
+            if (r->frames == 0) {
+                uint32_t oop = GT4_U32(ocar + CAR_PARAMS) + PARAMS_DRIVE,
+                         ooe = GT4_U32(ocar + CAR_PARAMS) + PARAMS_ENGINE,
+                         pop = GT4_U32(pcar + CAR_PARAMS) + PARAMS_DRIVE,
+                         poe = GT4_U32(pcar + CAR_PARAMS) + PARAMS_ENGINE;
+                fprintf(stderr,
+                        "cmp id: OFF src=%d kind=%u red=%.0f r1=%.2f r2=%.2f r3=%.2f r4=%.2f | "
+                        "PH kind=%u red=%.0f r1=%.2f r2=%.2f r3=%.2f r4=%.2f\n",
+                        src, (unsigned)GT4_U8(oop + DRIVE_KIND),
+                        (double)GT4_U16(ooe + ENGINE_REDLINE), (double)GT4_F32(oop + 0x68),
+                        (double)GT4_F32(oop + 0x6c), (double)GT4_F32(oop + 0x70),
+                        (double)GT4_F32(oop + 0x74), (unsigned)GT4_U8(pop + DRIVE_KIND),
+                        (double)GT4_U16(poe + ENGINE_REDLINE), (double)GT4_F32(pop + 0x68),
+                        (double)GT4_F32(pop + 0x6c), (double)GT4_F32(pop + 0x70),
+                        (double)GT4_F32(pop + 0x74));
+            }
+            fprintf(stderr,
+                    "cmp: f=%u | OFF d=%.2f lap=%d spd=%.3f tgt=%.2f thr=%.3f brk=%.3f "
+                    "req=%.3f line=%u sec=%u st=%u s18=%u s1b=%u steer=%.3f | "
+                    "PH d=%.2f lap=%d spd=%.3f tgt=%.2f thr=%.3f brk=%.3f req=%.3f "
+                    "line=%u sec=%u st=%u s18=%u s1b=%u steer=%.3f\n",
+                    r->frames, (double)GT4_F32(ocar + CAR_FIELD_COURSE_DISTANCE),
+                    (int)(int16_t)GT4_U16(ocar + CAR_POSITION + CAR_BLOCK_LAP_COUNT),
+                    (double)GT4_F32(ocar + CAR_ABS_SPEED), (double)GT4_F32(oobj + 0x28),
+                    (double)GT4_F32(oobj + 0x34), (double)GT4_F32(oobj + 0x38),
+                    (double)GT4_F32(ocar + CAR_THROTTLE_REQ), (unsigned)GT4_U8(oobj + 0x1c),
+                    (unsigned)GT4_U8(oobj + 0x1d), (unsigned)GT4_U8(oobj + 0x1e),
+                    (unsigned)GT4_U16(oobj + 0x18), (unsigned)GT4_U8(oobj + 0x1b),
+                    (double)GT4_F32(oobj + 0x30),
+                    (double)GT4_F32(pcar + CAR_FIELD_COURSE_DISTANCE),
+                    (int)(int16_t)GT4_U16(pcar + CAR_POSITION + CAR_BLOCK_LAP_COUNT),
+                    (double)GT4_F32(pcar + CAR_ABS_SPEED), (double)GT4_F32(pobj + 0x28),
+                    (double)GT4_F32(pobj + 0x34), (double)GT4_F32(pobj + 0x38),
+                    (double)GT4_F32(pcar + CAR_THROTTLE_REQ), (unsigned)GT4_U8(pobj + 0x1c),
+                    (unsigned)GT4_U8(pobj + 0x1d), (unsigned)GT4_U8(pobj + 0x1e),
+                    (unsigned)GT4_U16(pobj + 0x18), (unsigned)GT4_U8(pobj + 0x1b),
+                    (double)GT4_F32(pobj + 0x30));
+        }
         if (getenv("MOON_PHANTOM_POS_TRACE") && r->frames % 30 == 0) {
             float course_len = native_course_length(r->cond);
             for (int i = 0; i < r->class_n; i++) {
