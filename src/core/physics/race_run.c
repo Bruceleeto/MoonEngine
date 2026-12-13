@@ -203,6 +203,10 @@ struct gt4_race_run {
     int ai_lab_no_finish;
     int ai_diff_base_set[MOON_MAX_CARS];
     float ai_diff_base[MOON_MAX_CARS][5];
+    /* R11: the last craft decision per merged id, so the phantom conductor's
+       own step can honour it (an overtake must not be capped to the car
+       ahead). Filled by gt4_race_run_ai_craft, read by phantom_bridge_update. */
+    int8_t ai_last_decision[MOON_MAX_CARS];
     int ai_hero_profile_logged;
     unsigned frames;                /* display time since the start event, at 60 Hz */
     int aspec_points;               /* func_003C0FF8, computed after the entries start */
@@ -1795,12 +1799,30 @@ void gt4_race_run_set_ai_all_difficulty(gt4_race_run *r, int mode)
 }
 
 
+/* Resolve a merged classification id to the live car object that conductor
+   steps: officials are 0..cars-1, the phantom conductor's cars follow as
+   cars..cars+phantom_count-1 (the same order gt4_race_run_ai_aware builds and
+   gt4_race_run_phantom_car returns). 0 = no such car (native phantoms have no
+   exposed objects). One decision layer addresses both conductors by this id. */
+static uint32_t race_car_for_id(const gt4_race_run *r, int id)
+{
+    if (!r || id < 0)
+        return 0;
+    if (id < r->cars)
+        return r->cond + CONDUCTOR_FIELD_CARS_U + (uint32_t)id * CAR_SIZE;
+    if (!r->native_phantoms) {
+        int j = id - r->cars;
+        if (j >= 0 && j < r->phantom_count)
+            return r->phantom_car[j];
+    }
+    return 0;
+}
+
 void gt4_race_run_ai_defend(gt4_race_run *r, int id, int lane)
 {
-    uint32_t car, obj;
-    if (!r || id < 0 || id >= r->cars)
+    uint32_t car = race_car_for_id(r, id), obj;
+    if (!car)
         return;
-    car = r->cond + CONDUCTOR_FIELD_CARS_U + (uint32_t)id * CAR_SIZE;
     obj = car + CAR_FIELD_DRIVER_MODEL;
     if (lane >= 1 && lane <= 6)
         gt4_ai_line_switch(obj, lane, 0);
@@ -1809,10 +1831,9 @@ void gt4_race_run_ai_defend(gt4_race_run *r, int id, int lane)
 
 void gt4_race_run_ai_defend_release(gt4_race_run *r, int id, int lane)
 {
-    uint32_t car, obj;
-    if (!r || id < 0 || id >= r->cars)
+    uint32_t car = race_car_for_id(r, id), obj;
+    if (!car)
         return;
-    car = r->cond + CONDUCTOR_FIELD_CARS_U + (uint32_t)id * CAR_SIZE;
     obj = car + CAR_FIELD_DRIVER_MODEL;
     if (lane >= 1 && lane <= 6)
         gt4_ai_line_switch(obj, lane, 0);
@@ -1821,10 +1842,9 @@ void gt4_race_run_ai_defend_release(gt4_race_run *r, int id, int lane)
 
 void gt4_race_run_ai_intent(gt4_race_run *r, int id, int rival_player)
 {
-    uint32_t car, obj;
-    if (!r || id < 0 || id >= r->cars)
+    uint32_t car = race_car_for_id(r, id), obj;
+    if (!car)
         return;
-    car = r->cond + CONDUCTOR_FIELD_CARS_U + (uint32_t)id * CAR_SIZE;
     obj = car + CAR_FIELD_DRIVER_MODEL;
     GT4_U8(obj + 0x51) = (uint8_t)rival_player;
     GT4_F32(obj + 0x44) = 1.0f;
@@ -1832,13 +1852,21 @@ void gt4_race_run_ai_intent(gt4_race_run *r, int id, int rival_player)
 
 void gt4_race_run_ai_intent_clear(gt4_race_run *r, int id)
 {
-    uint32_t car, obj;
-    if (!r || id < 0 || id >= r->cars)
+    uint32_t car = race_car_for_id(r, id), obj;
+    if (!car)
         return;
-    car = r->cond + CONDUCTOR_FIELD_CARS_U + (uint32_t)id * CAR_SIZE;
     obj = car + CAR_FIELD_DRIVER_MODEL;
     GT4_U8(obj + 0x51) = 0;
     GT4_F32(obj + 0x44) = 0.0f;
+}
+
+/* R11: record the craft decision for a merged id so the phantom conductor's
+   bridge (which owns the phantom's speed target) can honour it next step. */
+void gt4_race_run_ai_note_decision(gt4_race_run *r, int id, int decision)
+{
+    if (!r || id < 0 || id >= MOON_MAX_CARS)
+        return;
+    r->ai_last_decision[id] = (int8_t)decision;
 }
 
 void gt4_race_run_set_ai_lab_drive(gt4_race_run *r, int on)
@@ -3320,12 +3348,16 @@ static void phantom_bridge_update(gt4_race_run *r)
                 near = gap > 0.f && gap < headway;
             } else
                 near = gap > 0.f && gap <= 5.f && my_speed > ahead_speed;
-            if (near) {
+            if (near && r->ai_last_decision[id] != GT4_AI_OVERTAKE) {
                 r->phantom_rival_valid[j] = 1;
                 r->phantom_rival_gap_i[j] = (int)(gap + 0.5f);
                 r->phantom_rival_speed[j] = ahead_speed;
                 GT4_U8(pobj + 0x51) = 0;
             } else {
+                /* R11: when the craft layer has decided this phantom should
+                   overtake (room found), it is not capped to the car ahead —
+                   the same escape an official gets from the sight bridge.
+                   Without a decision (layer off) this is the old cap. */
                 GT4_U8(pobj + 0x51) = 0xff;
             }
         }

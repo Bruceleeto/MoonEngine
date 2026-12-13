@@ -262,6 +262,9 @@ void gt4_race_run_set_ai_lab_drive(gt4_race_run *r, int on);
 /* Lab intent: write GT4's own rival/want-to-pass fields for car id. */
 void gt4_race_run_ai_intent(gt4_race_run *r, int id, int rival_player);
 void gt4_race_run_ai_intent_clear(gt4_race_run *r, int id);
+/* R11: the craft decision per merged id, read by the phantom bridge so an
+   overtake is not capped to the car ahead (same rule for both conductors). */
+void gt4_race_run_ai_note_decision(gt4_race_run *r, int id, int decision);
 /* Lab defence: move to `lane` using GT4's own line switch and hold it. */
 void gt4_race_run_ai_defend(gt4_race_run *r, int id, int lane);
 void gt4_race_run_ai_defend_release(gt4_race_run *r, int id, int lane);

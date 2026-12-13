@@ -541,5 +541,8 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
             s->block_dir = 0;
         }
         s->last_pos = pos;
+        /* R11: hand this car's decision to the run, so the phantom bridge
+           (which owns the phantom's speed target) can honour an overtake. */
+        gt4_race_run_ai_note_decision(r, id, c->decision);
     }
 }
