@@ -253,3 +253,36 @@ flat changes nothing, and an aim offset at a kink it is already cutting costs no
 
 That is a valid negative with a clear next step: price the mistakes at the hairpin (s≈200 m, R≈32 m, and
 s≈586 m, R≈21 m), where the car is genuinely on the brakes. Re-run in progress as Experiment 3b.
+
+## Experiment 3b: priced at a real braking corner (hairpin, s≈234 m, R=32 m)
+
+Target selection fixed to the first corner under 40 m radius and printed once (`313ab8c`). Every kind fired
+**exactly 5 times in 5 laps, once per lap, all on the same corner** - the probe is honest now.
+
+| kind | injections | hero mean lap | delta vs none | left the road | contact |
+|---|---|---|---|---|---|
+| none | 0 | 79.678 | - | no | 0 |
+| no-env | 0 | 79.684 | +0.006 | no | 0 |
+| overbrake (trim 0.90) | 5 | 79.682 | +0.004 | 4/5 | 0 |
+| lift (ceiling 0.85) | 5 | 79.448 | -0.230 | 4/5 | 0 |
+| wide (aim +1.5 m) | 5 | 79.774 | +0.096 | 5/5 | 0 |
+| oversteer (gain 1.15) | 5 | 79.452 | -0.226 | 4/5 | 0 |
+
+Full-lap means with the short start lap dropped: none 95.31, overbrake 95.38 (+0.07), lift 95.01 (-0.30),
+wide 95.42 (+0.11), oversteer 94.86 (-0.45).
+
+### What this means, and it is not what I expected
+
+1. **A 10 % field nudge is not a mistake, it is a wobble.** Costs sit inside the run's own ±0.4 s noise, so the
+   honest statement is "no measurable cost", not "cheap mistake".
+2. **Every kind puts the car off the road 4-5 times out of 5.** That is the real signal: the nudge is big enough
+   to leave the racing line at the hairpin and too small to cost time. It reads as a track-cut, which is the
+   one thing the captain said must not happen ("just dont make it too obvious").
+3. **Therefore mistakes must not be built from profile nudges at these magnitudes.** Two consequences for the
+   ladder:
+   - magnitudes go DOWN (brake trim 0.97, ceiling 0.95) and the cost is measured over many laps, not five;
+   - a controllable, honest mistake is a **deliberate slow-down on a straight** (a lift to 90 % for ~1 s, or
+     short-shifting), because its cost is deterministic and it cannot put the car off the road. Field nudges
+     stay as flavour for oversteer only, at magnitudes that keep four wheels on the tarmac.
+4. The hero car in this bench (autopilot, ~95 s laps) is not the AI drivers (64-65 s), so these deltas describe
+   the autopilot's response - the ladder's mistakes must be measured on an AI car, not the hero slot.
