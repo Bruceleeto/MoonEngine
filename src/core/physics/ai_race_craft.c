@@ -14,6 +14,13 @@ typedef struct {
     int last_pos, last_dec, last_see, hold_until, abort_last;
     int ttc_warn;         /* A2 edge: 0 -> 1 logs once */
     int alongside_refused; /* A4 edge: one refusal per event */
+    /* R2 B2: the continuous offset held between the current and next line */
+    int lat_active, lat_base, lat_target;
+    float lat_metres;
+    /* R2 C1: one legal block per corner */
+    int block_done, block_section, block_dir, block_refused;
+    /* R2 B3: one log per braking-zone refusal */
+    int b3_last;
 } craft_car;
 static craft_car craft[MOON_MAX_CARS];
 static const gt4_race_run *craft_run;
@@ -89,7 +96,128 @@ static int why_code(const char *w)
     if (!strcmp(w, "contact")) return 4;
     if (!strcmp(w, "pace")) return 5;
     if (!strcmp(w, "window")) return 6;
+    if (!strcmp(w, "braking")) return 8;
     return 7;
+}
+
+static int clean_ext(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *v = getenv("MOON_AI_CLEAN");
+        on = v && *v && *v != '0';
+    }
+    return on;
+}
+
+static float clamp_off(float v, float lo, float hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+#define CLEAN_LANE 2.5f
+
+/* The adjacent line on one side: 1 left, 6 middle, 2 right. */
+static int side_line(int cur, int dir)
+{
+    if (cur == 6)
+        return dir < 0 ? 1 : 2;
+    if (cur == 1)
+        return dir > 0 ? 6 : 0;
+    if (cur == 2)
+        return dir < 0 ? 6 : 0;
+    return 0;
+}
+
+/* B2: hold a continuous offset in metres, blending toward the adjacent
+   line, instead of snapping to it. 1 = the current (base) line, 0 = the
+   adjacent one. */
+static void lateral_apply(craft_car *s, uint32_t car)
+{
+    uint32_t obj = car + CAR_FIELD_DRIVER_MODEL;
+    float frac;
+    if (!s->lat_active)
+        return;
+    frac = 1.f - clamp_off(s->lat_metres / CLEAN_LANE, 0.f, .9f);
+    GT4_F32(obj + 0x2c) = frac;
+}
+
+static void lateral_begin(craft_car *s, uint32_t car, int dir, float metres)
+{
+    uint32_t obj = car + CAR_FIELD_DRIVER_MODEL;
+    int cur = (int)GT4_U8(obj + 0x1c), target;
+    if (s->lat_active) {
+        s->lat_metres = clamp_off(metres, 0.f, .9f * CLEAN_LANE);
+        lateral_apply(s, car);
+        return;
+    }
+    target = side_line(cur, dir);
+    if (!target)
+        return;
+    if (!gt4_ai_line_switch(obj, target, 0))
+        return;
+    s->lat_active = 1;
+    s->lat_base = cur;
+    s->lat_target = target;
+    s->lat_metres = clamp_off(metres, 0.f, .9f * CLEAN_LANE);
+    lateral_apply(s, car);
+}
+
+static void lateral_end(craft_car *s, uint32_t car)
+{
+    uint32_t obj = car + CAR_FIELD_DRIVER_MODEL;
+    if (!s->lat_active)
+        return;
+    gt4_ai_line_switch(obj, s->lat_base, 1);
+    s->lat_active = 0;
+    s->lat_metres = 0.f;
+}
+
+/* B3: can this pass be finished before the braking zone? The numbers it
+   used are gap, closing, distance to the commitment point and time needed.
+   A pass is refused once at or past the commitment point. */
+static int pass_before_braking(const gt4_ai_car *c, float course, float *out_gap,
+                               float *out_closing, float *out_to_brake, float *out_need)
+{
+    uint32_t obj;
+    int sec, kind, found = 0;
+    float d, x, y, rad, to_corner, brake_d, commitment, v, a, need;
+    if (!c || !c->present || !c->car || !c->official)
+        return 1; /* phantom distance is its own scale; B3 is officials only */
+    obj = c->car + CAR_FIELD_DRIVER_MODEL;
+    sec = (int)GT4_U8(obj + 0x1d);
+    to_corner = course > 1.f ? course : 1.f;
+    for (int k = 0; k <= 8; k++) {
+        if (!gt4_ai_pace_section(obj, sec + k, &d, &x, &y, &rad, &kind))
+            break;
+        if (kind != 0 && fabsf(rad) > 2.f && fabsf(rad) < 250.f) {
+            to_corner = d - c->dist;
+            if (to_corner < 0.f && course > 1.f)
+                to_corner += course;
+            if (to_corner < 0.f)
+                to_corner = 0.f;
+            found = 1;
+            break;
+        }
+    }
+    v = c->speed;
+    a = c->grip > 1.f ? c->grip * .8f : 8.f;
+    brake_d = v > 0.f ? v * v / (2.f * a) : 0.f;
+    commitment = to_corner - brake_d;
+    if (commitment < 0.f)
+        commitment = 0.f;
+    need = c->gap / (c->closing > .1f ? c->closing : .1f) + .8f;
+    if (out_gap)
+        *out_gap = c->gap;
+    if (out_closing)
+        *out_closing = c->closing;
+    if (out_to_brake)
+        *out_to_brake = commitment / (v > 1.f ? v : 1.f);
+    if (out_need)
+        *out_need = need;
+    if (!found)
+        return 1;
+    return commitment > .5f && need < (commitment / (v > 1.f ? v : 1.f));
 }
 
 static void ev(unsigned frame, int car, const char *event, const char *why, float gap,
@@ -211,6 +339,10 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
         if (id == 0 && !gt4_race_run_ai_lab_drive(r))
             continue;
         s = &craft[id];
+        if (clean_ext() && s->lat_active && !s->intent && !s->defend)
+            lateral_end(s, car);
+        if (clean_ext() && s->lat_active)
+            lateral_apply(s, car);
         pos = (int)GT4_U8(car + CAR_FIELD_POSITION);
         sec = (int)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1d);
         side = fmaxf(c->clear_l, c->clear_r);
@@ -290,7 +422,23 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
             c->ahead_id < n) {
             float catch_t = c->closing > .1f ? c->gap / c->closing : 99.f;
             float floor_clear = mode >= 4 ? 1.5f : 1.2f;
+            float bg = 0.f, bc = 0.f, bt = 0.f, bn = 0.f;
+            int b3ok = !clean_ext() ||
+                       pass_before_braking(c, gt4_race_run_course_length(r), &bg, &bc, &bt, &bn);
             const char *why = NULL;
+            if (clean_ext() && !b3ok) {
+                if (s->b3_last != 8) {
+                    ev(frame, id, "PASS_NO", "braking", bg, side, mode);
+                    if (getenv("MOON_AI_LAB_TRACE"))
+                        fprintf(stderr,
+                                "ai pass: car=%d gap=%.1f closing=%.2f to_brake=%.1f need=%.1f "
+                                "ok=0\n",
+                                id, (double)bg, (double)bc, (double)bt, (double)bn);
+                    s->b3_last = 8;
+                }
+            } else {
+                s->b3_last = 0;
+            }
             if (frame < (unsigned)s->hold_until)
                 why = "cooldown";
             else if (catch_t >= 2.5f)
@@ -299,6 +447,8 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
                 why = "window";
             else if (side < floor_clear + (mode >= 3 ? 1.5f : 0.f))
                 why = "room";
+            else if (!b3ok)
+                why = "braking";
             if (why) {
                 int code = why_code(why);
                 if (code != s->abort_last) {
@@ -309,6 +459,24 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
                 s->abort_last = 0;
                 uint32_t tc = a.car[c->ahead_id].car;
                 int rival = tc ? (int)GT4_U8(tc + CAR_PLAYER) : 0;
+                if (clean_ext()) {
+                    int cur = (int)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1c);
+                    int dir = c->clear_l > c->clear_r ? -1 : 1;
+                    float cs = fmaxf(c->clear_l, c->clear_r);
+                    if (!side_line(cur, dir))
+                        dir = -dir;
+                    if (!side_line(cur, dir))
+                        dir = 0;
+                    float off = clamp_off(cs - 1.2f, 0.f, .9f * CLEAN_LANE);
+                    lateral_begin(s, car, dir, off);
+                    if (s->lat_active) {
+                        ev(frame, id, "LATERAL", "offset", off, cs, mode);
+                        if (getenv("MOON_AI_LAB_TRACE"))
+                            fprintf(stderr,
+                                    "ai lateral: car=%d off=%.2f cap=%.2f dir=%d\n", id,
+                                    (double)off, (double)cs, dir);
+                    }
+                }
                 gt4_race_run_ai_intent(r, id, rival);
                 ev(frame, id, "COMMIT", "intent", c->gap, side, mode);
                 s->abort_last = 0;
@@ -329,20 +497,48 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
             int cur = (int)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1c);
             int inside = kind == 1 ? 1 : kind == 2 ? 2 : (cur == 1 ? 1 : 2);
             if (!s->defend) {
-                ev(frame, id, "DEFEND_ON", "cover", c->behind_gap, side, mode);
-                s->defend = 1;
-                s->threat = c->behind_id;
-                s->defend_lane = inside;
-                s->defend_base = cur;
-                s->defend_section = sec;
-                gt4_race_run_ai_defend(r, id, inside);
+                if (clean_ext() && s->block_done && s->block_section == sec &&
+                    s->block_dir != inside) {
+                    int key = sec * 4 + inside;
+                    if (s->block_refused != key) {
+                        ev(frame, id, "BLOCK_REFUSED", "second", c->behind_gap, side, mode);
+                        s->block_refused = key;
+                    }
+                } else {
+                    ev(frame, id, "DEFEND_ON", "cover", c->behind_gap, side, mode);
+                    s->defend = 1;
+                    s->threat = c->behind_id;
+                    s->defend_lane = inside;
+                    s->defend_base = cur;
+                    s->defend_section = sec;
+                    s->block_done = 1;
+                    s->block_section = sec;
+                    s->block_dir = inside;
+                    s->block_refused = 0;
+                    if (clean_ext())
+                        lateral_begin(s, car, inside == 1 ? -1 : 1, 2.0f);
+                    else
+                        gt4_race_run_ai_defend(r, id, inside);
+                }
+            } else if (clean_ext() && inside != s->defend_lane && s->block_section == sec) {
+                int key = sec * 4 + inside + 2;
+                if (s->block_refused != key) {
+                    ev(frame, id, "BLOCK_REFUSED", "second", c->behind_gap, side, mode);
+                    s->block_refused = key;
+                }
             }
         }
         if (s->defend && (a.contact || c->behind_id != s->threat || c->behind_gap > 40.f ||
                           sec != s->defend_section)) {
             ev(frame, id, "DEFEND_OFF", "release", c->behind_gap, side, mode);
-            gt4_race_run_ai_defend_release(r, id, s->defend_base);
+            if (s->lat_active)
+                lateral_end(s, car);
+            else
+                gt4_race_run_ai_defend_release(r, id, s->defend_base);
             s->defend = 0;
+            s->block_done = 0;
+            s->block_section = -1;
+            s->block_dir = 0;
         }
         s->last_pos = pos;
     }
