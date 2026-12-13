@@ -561,6 +561,7 @@ enum {
     VS_PHANTOM_OPPONENTS,
     VS_LAP_CHIME,
     VS_FIELD_SIZE,
+    VS_AI_DIFFICULTY,
     VS_PREVIEW_MODE,
     VS_COUNT
 };
@@ -696,6 +697,7 @@ static const video_setting_info vs_info_values[VS_COUNT] = {
     {"Tweaks","Phantom Opponents","Off is the original six-car race. On adds extra cars in a second conductor; they can win.",2,vs_off_on},
     {"Sound","Lap Chime","A two-tone chime when your lap time appears. Off by default; stops any playing chime immediately.",2,vs_off_on},
     {"Tweaks","Field Size","Total cars when Phantom Opponents is on, including the player's six-car conductor.",0,NULL},
+    {"Tweaks","AI Difficulty","How hard the officials and phantoms drive: throttle/brake timing, corner speed and mistakes. Never a faster or slower car.",5,vs_ai_difficulty},
     {"Interface","Preview Mode","Before & After compares two clips. Benchmark shows the live scene and current FPS.",2,vs_preview_mode},
 };
 /* The mutable table starts as the compiled one; the field-size row's names and
@@ -758,7 +760,7 @@ int video_setting_is_field_size(int id)
 int video_settings_tweak_count(void)
 {
     vs_info_init();
-    return VS_FIELD_SIZE - VS_SPEED_GROUP + 1;
+    return VS_AI_DIFFICULTY - VS_SPEED_GROUP + 1;
 }
 const video_setting_info *video_settings_tweak(int i)
 {
@@ -880,6 +882,8 @@ int video_setting_get(const video_settings *s, int i)
             n = VS_FIELD_CHOICES - 1;
         return n;
     }
+    case VS_AI_DIFFICULTY:
+        return v->ai_difficulty >= 0 && v->ai_difficulty < 5 ? v->ai_difficulty : 0;
     case VS_DISCORD: return v->discord_presence;
     case VS_SAVE_TOOLS: return v->save_tools;
     case VS_AMBIENT_OCCLUSION:return v->ambient_occlusion;
@@ -931,6 +935,7 @@ void video_setting_set(video_settings *s, int i, int value)
     case VS_PHANTOM_OPPONENTS: v->phantom_opponents=value!=0; break;
     case VS_LAP_CHIME: moon_options_set(&s->store, "audio.lap_chime", value ? "1" : "0"); break;
     case VS_FIELD_SIZE: v->field_size=MOON_CONDUCTOR_CARS + value; break;
+    case VS_AI_DIFFICULTY: v->ai_difficulty = value; break;
     case VS_DISCORD: v->discord_presence=value!=0; break;
     case VS_SAVE_TOOLS: v->save_tools=value; break;
     case VS_CUSTOM_MUSIC: moon_options_set(&s->store, "audio.custom_music", value ? "1" : "0"); break;
@@ -1139,7 +1144,7 @@ static void read_draft(video_settings *s)
     v->save_tools=s->choices[32]->focus_index;
     v->graphics_swap = s->choices[37]->focus_index;
     v->night_sky = s->choices[40]->focus_index;
-    v->shadow_filter = s->choices[57]->focus_index;
+    v->shadow_filter = s->choices[58]->focus_index;
     v->car_lamps = s->choices[39]->focus_index;
     v->controller_tiles = s->choices[38]->focus_index;
 #endif
@@ -1205,6 +1210,7 @@ static void read_draft(video_settings *s)
     v->phantom_opponents = s->choices[tweak_row_index(VS_PHANTOM_OPPONENTS)]->focus_index;
 
     v->field_size = MOON_CONDUCTOR_CARS + s->choices[tweak_row_index(VS_FIELD_SIZE)]->focus_index;
+    v->ai_difficulty = s->choices[tweak_row_index(VS_AI_DIFFICULTY)]->focus_index;
 #endif
     v->compact_cars = s->choices[16]->focus_index;
     v->spatial_visibility = s->choices[11]->focus_index;
@@ -1312,10 +1318,11 @@ static void choices_from_options(video_settings *s, const pc_video_options *v)
     s->choices[51]->focus_index = v->discord_presence;
     s->choices[52]->focus_index = v->skip_intro;
     s->choices[53]->focus_index = v->assist_line;
-    s->choices[57]->focus_index = v->shadow_filter;
+    s->choices[58]->focus_index = v->shadow_filter;
     s->choices[tweak_row_index(VS_PHANTOM_OPPONENTS)]->focus_index = v->phantom_opponents;
     s->choices[tweak_row_index(VS_FIELD_SIZE)]->focus_index =
         video_setting_get(s, VS_FIELD_SIZE);
+    s->choices[tweak_row_index(VS_AI_DIFFICULTY)]->focus_index = v->ai_difficulty;
 #endif
 #endif
 }
@@ -1565,7 +1572,7 @@ static int focus(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_val *ar
     video_settings *s = data;
     ui_widget *w = ah_host_data(self);
 #ifndef __SWITCH__
-    if (w == s->rows[59]) {
+    if (w == s->rows[60]) {
         ui_set_tooltips(s->page, "Download songs or playlists from the internet into your Music folder.");
         *ret = ah_int(2);
         return 0;
@@ -2050,6 +2057,7 @@ static int enter(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_val *ar
     s->choices[tweak_row_index(VS_PHANTOM_OPPONENTS)]->focus_index = s->current.phantom_opponents;
 
     s->choices[tweak_row_index(VS_FIELD_SIZE)]->focus_index = video_setting_get(s, VS_FIELD_SIZE);
+    s->choices[tweak_row_index(VS_AI_DIFFICULTY)]->focus_index = s->current.ai_difficulty;
 #endif
     s->choices[7]->focus_index = s->current.desktop;
     s->choices[9]->focus_index = s->current.edge_pan;
@@ -2066,7 +2074,7 @@ static int enter(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_val *ar
     s->choices[36]->focus_index = video_setting_get(s, VS_JUKEBOX_GROUPS);
     s->choices[37]->focus_index = s->current.graphics_swap;
     s->choices[40]->focus_index=s->current.night_sky;
-    s->choices[57]->focus_index=s->current.shadow_filter;
+    s->choices[58]->focus_index=s->current.shadow_filter;
     s->choices[39]->focus_index = s->current.car_lamps;
     s->choices[38]->focus_index = s->current.controller_tiles;
 #endif
@@ -2465,8 +2473,8 @@ void video_settings_attach(video_settings *s, menu *m)
     }
 #endif
     for (int i = 0; i < rows; i++) {
-        /* row 41 of the list is Shadow Filter, kept after the Tweaks rows 41..55 */
-        const int at = i < 41 ? i : i == 41 ? 57 : i == 42 ? 58 : 59;
+        /* row 41 of the list is Shadow Filter, kept after the Tweaks rows 41..57 */
+        const int at = i < 41 ? i : i == 41 ? 58 : i == 42 ? 59 : 60;
         if (!names[i]) {
 #ifndef __SWITCH__
             s->rows[at] = NULL;
@@ -2502,7 +2510,7 @@ void video_settings_attach(video_settings *s, menu *m)
         }
 #endif
         values(ui, choice, lists[i], counts[i]);
-        if (at == 59) {
+        if (at == 60) {
             choice->insensitive = 1;
             w->has_focus_override = 1;
             w->focus_override = 1;
@@ -2721,7 +2729,10 @@ int video_settings_assist_line(void)
 }
 int video_settings_ai_difficulty(void)
 {
-    return 0; /* retired picker: one internal mode; sight is always on */
+    return settings_active && settings_active->current.ai_difficulty >= 0 &&
+                   settings_active->current.ai_difficulty < 5
+               ? settings_active->current.ai_difficulty
+               : 0;
 }
 
 int video_settings_lap_chime(void)

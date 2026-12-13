@@ -837,8 +837,6 @@ static int studio_tab_rows(int tab, int rows[24])
         int group = video_setting_tweak_group();
         for (int i = 0; i < video_settings_tweak_count() && n < 24; i++) {
             int id = group + i;
-            if (!strcmp(video_setting(id)->label, "AI Difficulty"))
-                continue; /* retired picker: one internal mode, no player choice */
             if (!open && video_setting_tweak_is_child(id))
                 continue;
             rows[n++] = id;
