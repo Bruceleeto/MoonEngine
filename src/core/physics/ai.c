@@ -942,6 +942,161 @@ void gt4_ai_apply(uint32_t obj)
    and the car's slip (gains at AI_SETTINGS), and picks its target speed
    and pedals (a slower car ahead, the line's own speeds, the start).
    Always 1. */
+enum {
+    MISTAKE_NONE,
+    MISTAKE_OVERBRAKE,
+    MISTAKE_LIFT,
+    MISTAKE_WIDE,
+    MISTAKE_OVERSTEER
+};
+
+static struct {
+    int parsed, kind, car;
+    int win, field, phase, lap, off, first, init;
+    float orig, mult, prev, entry_d, mid_d;
+} mistake;
+static unsigned model_frame;
+
+static const char *mistake_name(int kind)
+{
+    switch (kind) {
+    case MISTAKE_OVERBRAKE: return "overbrake";
+    case MISTAKE_LIFT: return "lift";
+    case MISTAKE_WIDE: return "wide";
+    case MISTAKE_OVERSTEER: return "oversteer";
+    default: return "none";
+    }
+}
+
+static void mistake_parse(void)
+{
+    const char *s;
+    char name[32];
+    int n = 0;
+    const char *colon;
+    if (mistake.parsed)
+        return;
+    mistake.parsed = 1;
+    s = getenv("MOON_AI_MISTAKE");
+    if (!s || !*s)
+        return;
+    while (s[n] && s[n] != ':' && n < (int)sizeof name - 1) {
+        name[n] = s[n];
+        n++;
+    }
+    name[n] = 0;
+    colon = strchr(s, ':');
+    if (!strcmp(name, "overbrake"))
+        mistake.kind = MISTAKE_OVERBRAKE;
+    else if (!strcmp(name, "lift"))
+        mistake.kind = MISTAKE_LIFT;
+    else if (!strcmp(name, "wide"))
+        mistake.kind = MISTAKE_WIDE;
+    else if (!strcmp(name, "oversteer"))
+        mistake.kind = MISTAKE_OVERSTEER;
+    else
+        mistake.kind = MISTAKE_NONE;
+    mistake.car = colon ? atoi(colon + 1) : 0;
+    if (mistake.car < 0 || mistake.car > 15)
+        mistake.car = 0;
+}
+
+static int mistake_wheels_off(uint32_t car)
+{
+    uint32_t layout = gt4_car_layout(car);
+    int n = GT4_U8(layout + LAYOUT_WHEELS);
+    for (int i = 0; i < n; i++)
+        if (GT4_U8(car + CAR_GROUND + (uint32_t)i * GROUND_SIZE + GROUND_SURFACE) != 0)
+            return 1;
+    return 0;
+}
+
+static void mistake_inject(int id, uint32_t prof, int kind, int corner, int frames, int field,
+                           float mult)
+{
+    mistake.win = frames;
+    mistake.field = field;
+    mistake.mult = mult;
+    mistake.orig = field >= 0 ? GT4_F32(prof + field) : 0.f;
+    mistake.off = 0;
+    if (field >= 0)
+        GT4_F32(prof + field) = mistake.orig * mult;
+    fprintf(stderr, "ai mistake: car=%d kind=%s frame=%u corner=%d for=%d\n", id,
+            mistake_name(kind), model_frame, corner, frames);
+}
+
+static void mistake_tick(uint32_t obj, uint32_t car, uint32_t prof)
+{
+    int id;
+    float dist;
+    int lap;
+    mistake_parse();
+    id = (int)GT4_U8(car + CAR_PLAYER);
+    if (mistake.kind == MISTAKE_NONE || id != mistake.car)
+        return;
+    if (!mistake.init) {
+        uint32_t lines = GT4_U32(obj + 0xec);
+        line_t l = line_get(lines, OU8(0x1c));
+        int n = (int)l.count;
+        mistake.first = -1;
+        for (int i = 0; i < n; i++) {
+            uint32_t pt = line_point(&l, i);
+            float r = GT4_F32(pt + 0x18);
+            if (GT4_U8(pt) != 0 && fabsf(r) > 1.f) {
+                float d0 = GT4_F32(pt + 0x14);
+                float d1 = GT4_F32(line_point(&l, (i + 1) % n) + 0x14);
+                if (d1 <= d0)
+                    d1 += course_length(lines);
+                mistake.first = i;
+                mistake.entry_d = d0;
+                mistake.mid_d = (d0 + d1) * .5f;
+                break;
+            }
+        }
+        mistake.init = 1;
+        mistake.lap = -1;
+        mistake.phase = 0;
+        mistake.prev = 0.f;
+    }
+    if (mistake.first < 0)
+        return;
+    dist = GT4_F32(car + CAR_FIELD_COURSE_DISTANCE);
+    lap = (int)(int16_t)GT4_U16(car + CAR_POSITION + CAR_BLOCK_LAP_COUNT);
+    if (lap != mistake.lap) {
+        mistake.lap = lap;
+        mistake.phase = 0;
+        mistake.prev = dist;
+    }
+    if (mistake.win > 0) {
+        mistake.win--;
+        if (mistake.win == 0) {
+            if (mistake.field >= 0)
+                GT4_F32(prof + mistake.field) = mistake.orig;
+            fprintf(stderr, "ai mistake end: car=%d kind=%s frame=%u off=%d\n", id,
+                    mistake_name(mistake.kind), model_frame, mistake.off);
+        } else if (mistake.field >= 0) {
+            GT4_F32(prof + mistake.field) = mistake.orig * mistake.mult;
+        }
+        if (mistake.win > 0 && mistake_wheels_off(car))
+            mistake.off = 1;
+    }
+    if (mistake.phase == 0 && mistake.prev < mistake.entry_d && mistake.entry_d <= dist) {
+        mistake.phase = 1;
+        if (mistake.kind == MISTAKE_OVERBRAKE)
+            mistake_inject(id, prof, MISTAKE_OVERBRAKE, mistake.first, 40, 0x00, .90f);
+        else if (mistake.kind == MISTAKE_LIFT)
+            mistake_inject(id, prof, MISTAKE_LIFT, mistake.first, 60, 0x6c, .85f);
+        else if (mistake.kind == MISTAKE_WIDE)
+            mistake_inject(id, prof, MISTAKE_WIDE, mistake.first, 40, -1, 0.f);
+    }
+    if (mistake.kind == MISTAKE_OVERSTEER && mistake.phase == 1 &&
+        mistake.prev < mistake.mid_d && mistake.mid_d <= dist) {
+        mistake.phase = 2;
+        mistake_inject(id, prof, MISTAKE_OVERSTEER, mistake.first, 20, 0x0c, 1.15f);
+    }
+    mistake.prev = dist;
+}
+
 int gt4_ai_model(uint32_t obj)
 {
     uint32_t car = GT4_U32(obj + 0xe8), b = car + CAR_POSITION, session = GT4_U32(obj + 0xe4),
@@ -950,6 +1105,8 @@ int gt4_ai_model(uint32_t obj)
     float turn, angle, steer = 0, slip_avg = 0, over = 0; /* f30, f20, f26, sp60, sp48 */
     int held = 0, dir = 0, reverse = 0, moving = 0, fine; /* sp4C, sp3C, sp40, sp5C, fp */
     uint32_t h_front, h_rear;
+
+    model_frame++;
 
     if (getenv("MOON_AI_SETTINGS_TRACE")) {
         static int once;
@@ -1001,6 +1158,7 @@ int gt4_ai_model(uint32_t obj)
         }
     }
     prof = profile(obj);
+    mistake_tick(obj, car, prof);
     ratio = corner_speed(obj);
     /* Measurement only: per-player corner ratio for the side-by-side trace. */
     GT4_F32(0x01eeffa0u + (uint32_t)GT4_U8(car + CAR_PLAYER) * 4u) = ratio;
@@ -1098,6 +1256,9 @@ int gt4_ai_model(uint32_t obj)
                         cap = (hi - g) / (hi - lo);
                 }
             }
+            if (mistake.kind == MISTAKE_WIDE && mistake.win > 0 &&
+                mistake.car == (int)GT4_U8(car + CAR_PLAYER))
+                offset = offset + 1.5f;
             if (offset < -cap)
                 offset = -cap;
             else if (cap < offset)
