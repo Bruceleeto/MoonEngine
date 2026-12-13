@@ -79,6 +79,24 @@ _Static_assert(PHANTOM_WORLD + PHANTOM_WORLD_SIZE <= PHANTOM_SCRATCH,
 _Static_assert(PHANTOM_SCRATCH + 0x10000u <= RAM_SIZE,
                "phantom scratch block must fit in guest RAM");
 
+/* The guest's conductor layout is six cars deep: the car blocks at 0x6698
+   end at 0xCA58, and a seventh block lands on the conductor's own course
+   pointer, lines and per-car tables. So a field richer than six phantoms is
+   spread over several unchanged six-car conductors ("shards") instead of
+   widening the guest layout. Shard 0 keeps the historic addresses above;
+   shards 1..3 sit in the free guest RAM between the phantom scratch block
+   and PHYS_SCRATCH. Each shard block is cond + race + entries + world. */
+#define PHANTOM_SHARD_CARS MOON_CONDUCTOR_CARS
+#define PHANTOM_SHARDS 4
+#define PHANTOM_CAPACITY (PHANTOM_SHARDS * PHANTOM_SHARD_CARS)
+#define PHANTOM_EXTRA_BASE 0x01e80000u
+#define PHANTOM_SHARD_STRIDE 0x20000u
+#define PHANTOM_SHARD_RACE_OFF 0x10200u
+#define PHANTOM_SHARD_ENTRIES_OFF 0x10400u
+#define PHANTOM_SHARD_WORLD_OFF 0x11000u
+_Static_assert(PHANTOM_SHARD_WORLD_OFF + PHANTOM_WORLD_SIZE <= PHANTOM_SHARD_STRIDE,
+               "phantom shard block must fit its stride");
+
 #define RACE_VT 0x00679ce8u
 #define TT_VT 0x00685890u        /* the Time Trial's session: DynamicsConductorFreeRun (003F54E0) */
 #define TT_WORLD 0x00680140u     /* the Time Trial's world: RaceFreeRun (003B9A18) */
@@ -93,6 +111,8 @@ _Static_assert(PHANTOM_SCRATCH + 0x10000u <= RAM_SIZE,
 #define PHYS_SCRATCH 0x01ee0000u
 #define INIT_SCRATCH 0x01eef900u
 #define STEP_BUF 0x01eeffc0u
+_Static_assert(PHANTOM_EXTRA_BASE + (PHANTOM_SHARDS - 1) * PHANTOM_SHARD_STRIDE <= PHYS_SCRATCH,
+               "phantom shard blocks must stay below the physics scratch block");
 
 struct gt4_race_run {
     gt4_course_gadgets *objects;
@@ -233,6 +253,38 @@ struct gt4_race_run {
 
 static gt4_race_run *phantom_bridge_run;
 
+/* The shards: one unchanged six-car conductor each. Shard 0 uses the fixed
+   addresses; the rest are contiguous blocks in the free window above the
+   phantom scratch block. */
+static int phantom_shards_needed(int p)
+{
+    return p > 0 ? (p + PHANTOM_SHARD_CARS - 1) / PHANTOM_SHARD_CARS : 0;
+}
+static uint32_t phantom_shard_cond(int s)
+{
+    return s == 0 ? PHANTOM_COND
+                  : PHANTOM_EXTRA_BASE + (uint32_t)(s - 1) * PHANTOM_SHARD_STRIDE;
+}
+static uint32_t phantom_shard_race(int s)
+{
+    return s == 0 ? PHANTOM_RACE : phantom_shard_cond(s) + PHANTOM_SHARD_RACE_OFF;
+}
+static uint32_t phantom_shard_entries(int s)
+{
+    return s == 0 ? PHANTOM_ENTRIES : phantom_shard_cond(s) + PHANTOM_SHARD_ENTRIES_OFF;
+}
+static uint32_t phantom_shard_world(int s)
+{
+    return s == 0 ? PHANTOM_WORLD : phantom_shard_cond(s) + PHANTOM_SHARD_WORLD_OFF;
+}
+static int is_phantom_cond(uint32_t c)
+{
+    for (int s = 0; s < PHANTOM_SHARDS; s++)
+        if (c == phantom_shard_cond(s))
+            return 1;
+    return 0;
+}
+
 /* The rival bridge read from ai.c: the phantom conductor has no real car in
    its six slots, so the car-ahead speed comes from the merged order instead.
    The official conductor keeps the original per-slot read. */
@@ -280,11 +332,14 @@ void gt4_phantom_sight(uint32_t c)
 {
     int pc, nc, trace;
     float len;
+    gt4_race_run *r = phantom_bridge_run;
     if (getenv("MOON_PHANTOM_SIGHT_OFF"))
         return;
-    if (c == PHANTOM_COND)
+    if (is_phantom_cond(c))
         return;
-    pc = (int)GT4_U32(PHANTOM_COND + CONDUCTOR_FIELD_CAR_COUNT);
+    if (!r)
+        return;
+    pc = r->phantom_count;
     if (pc <= 0 || pc > MOON_MAX_PHANTOMS)
         return;
     nc = (int)GT4_U32(c + CONDUCTOR_FIELD_CAR_COUNT);
@@ -293,9 +348,9 @@ void gt4_phantom_sight(uint32_t c)
     len = native_course_length(c);
     phantom_sight_frame++;
     for (int j = 0; j < pc; j++) {
-        uint32_t p = PHANTOM_COND + CONDUCTOR_FIELD_CARS_U + (uint32_t)j * CAR_SIZE;
-        phantom_sight_speed[j] = GT4_F32(p + CAR_SPEED);
-        phantom_sight_valid[j] = 1;
+        uint32_t p = r->phantom_car[j];
+        phantom_sight_speed[j] = p ? GT4_F32(p + CAR_SPEED) : 0.f;
+        phantom_sight_valid[j] = p != 0;
     }
     trace = getenv("MOON_PHANTOM_SEE") != NULL && phantom_sight_frame % 60u == 0u;
     for (int i = 0; i < nc; i++) {
@@ -311,8 +366,10 @@ void gt4_phantom_sight(uint32_t c)
         int best = -1;
         float best_sev = 0.f, best_gap = 0.f, best_lat = 0.f;
         for (int j = 0; j < pc; j++) {
-            uint32_t p = PHANTOM_COND + CONDUCTOR_FIELD_CARS_U + (uint32_t)j * CAR_SIZE;
+            uint32_t p = r->phantom_car[j];
             float pv = phantom_sight_speed[j];
+            if (!p)
+                continue;
             float pd = GT4_F32(p + CAR_FIELD_COURSE_DISTANCE);
             float px = GT4_F32(p + CAR_POSITION);
             float pz = -GT4_F32(p + CAR_POSITION + 4);
@@ -362,7 +419,7 @@ void gt4_phantom_sight(uint32_t c)
 
 float gt4_phantom_rival_speed(uint32_t session, int rival, uint32_t car)
 {
-    if (session != PHANTOM_COND && rival >= 8 && rival < 8 + MOON_MAX_PHANTOMS &&
+    if (!is_phantom_cond(session) && rival >= 8 && rival < 8 + MOON_MAX_PHANTOMS &&
         phantom_sight_valid[rival - 8]) {
         float pv = phantom_sight_speed[rival - 8];
         float ov = GT4_F32(car + CAR_SPEED);
@@ -379,7 +436,7 @@ float gt4_phantom_rival_speed(uint32_t session, int rival, uint32_t car)
         GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x43) = 2;
         return blend;
     }
-    if (session == PHANTOM_COND && phantom_bridge_run) {
+    if (is_phantom_cond(session) && phantom_bridge_run) {
         gt4_race_run *r = phantom_bridge_run;
         for (int j = 0; j < r->phantom_count; j++) {
             if (r->phantom_car[j] != car)
@@ -613,58 +670,23 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
                 max_lat);
         return;
     }
-    r->phantom_cond = PHANTOM_COND;
-    r->phantom_race = PHANTOM_RACE;
-    r->phantom_entries = PHANTOM_ENTRIES;
-    r->phantom_world = PHANTOM_WORLD;
+    if (p > PHANTOM_CAPACITY) {
+        fprintf(stderr,
+                "race: %d phantoms requested, this build runs %d (%d six-car conductors); "
+                "field refused\n",
+                p, PHANTOM_CAPACITY, PHANTOM_SHARDS);
+        r->phantom_bad = 1;
+        return;
+    }
+    int shards = phantom_shards_needed(p);
+    r->phantom_cond = phantom_shard_cond(0);
+    r->phantom_race = phantom_shard_race(0);
+    r->phantom_entries = phantom_shard_entries(0);
+    r->phantom_world = phantom_shard_world(0);
 
-    memset(gt4_ptr(PHANTOM_COND), 0, PHANTOM_COND_SIZE);
-    memset(gt4_ptr(PHANTOM_RACE), 0, PHANTOM_RACE_SIZE);
-    memset(gt4_ptr(PHANTOM_ENTRIES), 0, 0x100);
     memset(gt4_ptr(PHANTOM_ENTRY_BASE), 0, (size_t)p * PHANTOM_ENTRY_SIZE);
-    memset(gt4_ptr(PHANTOM_WORLD), 0, PHANTOM_WORLD_SIZE);
     memset(gt4_ptr(PHANTOM_SCRATCH), 0, 0x1000);
 
-    memcpy(gt4_ptr(PHANTOM_COND), gt4_ptr(COND), PHANTOM_COND_SIZE);
-    w32(PHANTOM_COND, PHANTOM_RACE);
-    w32(PHANTOM_COND + CONDUCTOR_FIELD_CAR_COUNT, (uint32_t)p);
-    for (int i = 0; i < MOON_CONDUCTOR_CARS; i++)
-        w32(PHANTOM_COND + CONDUCTOR_FIELD_POSITION_ORDER + (uint32_t)i * 4, (uint32_t)i);
-    /* the phantom cars are the only live ones in this conductor */
-    memset(gt4_ptr(PHANTOM_COND + 0x98), 0, 0x6698 - 0x98);
-    memset(gt4_ptr(PHANTOM_COND + CONDUCTOR_FIELD_CARS_U), 0, 0xCA58 - 0x6698);
-    memset(gt4_ptr(PHANTOM_COND + 0xCA58), 0, 0xCBD8 - 0xCA58);
-    memset(gt4_ptr(PHANTOM_COND + 0xCC14), 0, 0xDA50 - 0xCC14);
-    memset(gt4_ptr(PHANTOM_COND + 0xF8F8), 0, 0x30);
-    memset(gt4_ptr(PHANTOM_COND + 0xCBFC), 0, 6 * 4);
-    memset(gt4_ptr(PHANTOM_COND + 0x10024), 0, 6 * 4);
-
-    memcpy(gt4_ptr(PHANTOM_RACE), gt4_ptr(RACE), PHANTOM_RACE_SIZE);
-    w32(PHANTOM_RACE + 0x60, PHANTOM_ENTRIES);
-    w32(PHANTOM_RACE + 0x84, PHANTOM_WORLD);
-    memcpy(gt4_ptr(PHANTOM_WORLD), gt4_ptr(WORLD), PHANTOM_WORLD_SIZE);
-    w32(PHANTOM_WORLD + 0x70, PHANTOM_COND);
-
-    w32(PHANTOM_ENTRIES, (uint32_t)p);
-    w32(PHANTOM_ENTRIES + 8, PHANTOM_ENTRIES + 0x24);
-    for (int i = 0; i < p; i++)
-        w32(PHANTOM_ENTRIES + 0x24 + (uint32_t)i * 4,
-            PHANTOM_ENTRY_BASE + (uint32_t)i * PHANTOM_ENTRY_SIZE);
-
-    uint8_t phantom_course_row[22];
-    int phantom_tire_type = r->db.row(r->db.ctx, 0x22, GT4_U32(SETTINGS + 0xa0), 0,
-                                      phantom_course_row, sizeof phantom_course_row) ==
-                                    sizeof phantom_course_row
-                                ? phantom_course_row[0x10]
-                                : -1;
-    if (rolling) {
-        /* The conductor was copied from COND, so its per-car start tables
-           hold the officials' starts. session methods 0x118/0x120 return
-           those and race_start_at stops before the grid formula. Clear them
-           so 0xF0 lays the phantoms out from CAR_COUNT and their slots. */
-        memset(gt4_ptr(PHANTOM_COND + CONDUCTOR_FIELD_UNK_F866_U), 0, 6);
-        memset(gt4_ptr(PHANTOM_COND + CONDUCTOR_FIELD_UNK_F86C_U), 0, 12);
-    }
     /* R10 measurement knob (default: the disc's own grid gap). Spacing the
        phantom field further apart was measured and did not help; keep the
        disc's placement unless MOON_R10_GAP asks for an A/B. */
@@ -676,11 +698,68 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
                 gap = 5u;
             if (gap > 200u)
                 gap = 200u;
-            GT4_U8(PHANTOM_COND + CONDUCTOR_FIELD_START_GAP_U) = (uint8_t)gap;
             phantom_gap = (int)gap;
             fprintf(stderr, "phantom grid: gap=%u m (MOON_R10_GAP)\n", gap);
         }
     }
+
+    for (int s = 0; s < shards; s++) {
+        int first = s * PHANTOM_SHARD_CARS;
+        int n = p - first;
+        uint32_t cond = phantom_shard_cond(s), race = phantom_shard_race(s),
+                 entries = phantom_shard_entries(s), world = phantom_shard_world(s);
+        if (n > PHANTOM_SHARD_CARS)
+            n = PHANTOM_SHARD_CARS;
+        memset(gt4_ptr(cond), 0, PHANTOM_COND_SIZE);
+        memset(gt4_ptr(race), 0, PHANTOM_RACE_SIZE);
+        memset(gt4_ptr(entries), 0, 0x100);
+        memset(gt4_ptr(world), 0, PHANTOM_WORLD_SIZE);
+
+        memcpy(gt4_ptr(cond), gt4_ptr(COND), PHANTOM_COND_SIZE);
+        w32(cond, race);
+        w32(cond + CONDUCTOR_FIELD_CAR_COUNT, (uint32_t)n);
+        for (int i = 0; i < MOON_CONDUCTOR_CARS; i++)
+            w32(cond + CONDUCTOR_FIELD_POSITION_ORDER + (uint32_t)i * 4, (uint32_t)i);
+        /* the phantom cars are the only live ones in this conductor */
+        memset(gt4_ptr(cond + 0x98), 0, 0x6698 - 0x98);
+        memset(gt4_ptr(cond + CONDUCTOR_FIELD_CARS_U), 0, 0xCA58 - 0x6698);
+        memset(gt4_ptr(cond + 0xCA58), 0, 0xCBD8 - 0xCA58);
+        memset(gt4_ptr(cond + 0xCC14), 0, 0xDA50 - 0xCC14);
+        memset(gt4_ptr(cond + 0xF8F8), 0, 0x30);
+        memset(gt4_ptr(cond + 0xCBFC), 0, 6 * 4);
+        memset(gt4_ptr(cond + 0x10024), 0, 6 * 4);
+
+        memcpy(gt4_ptr(race), gt4_ptr(RACE), PHANTOM_RACE_SIZE);
+        w32(race + 0x60, entries);
+        w32(race + 0x84, world);
+        memcpy(gt4_ptr(world), gt4_ptr(WORLD), PHANTOM_WORLD_SIZE);
+        w32(world + 0x70, cond);
+
+        w32(entries, (uint32_t)n);
+        w32(entries + 8, entries + 0x24);
+        for (int i = 0; i < n; i++)
+            w32(entries + 0x24 + (uint32_t)i * 4,
+                PHANTOM_ENTRY_BASE + (uint32_t)(first + i) * PHANTOM_ENTRY_SIZE);
+
+        if (rolling) {
+            /* The conductor was copied from COND, so its per-car start tables
+               hold the officials' starts. session methods 0x118/0x120 return
+               those and race_start_at stops before the grid formula. Clear
+               them so 0xF0 lays the phantoms out from CAR_COUNT and slots. */
+            memset(gt4_ptr(cond + CONDUCTOR_FIELD_UNK_F866_U), 0, 6);
+            memset(gt4_ptr(cond + CONDUCTOR_FIELD_UNK_F86C_U), 0, 12);
+        }
+        if (phantom_gap > 0)
+            GT4_U8(cond + CONDUCTOR_FIELD_START_GAP_U) = (uint8_t)phantom_gap;
+    }
+
+    uint8_t phantom_course_row[22];
+    int phantom_tire_type = r->db.row(r->db.ctx, 0x22, GT4_U32(SETTINGS + 0xa0), 0,
+                                      phantom_course_row, sizeof phantom_course_row) ==
+                                    sizeof phantom_course_row
+                                ? phantom_course_row[0x10]
+                                : -1;
+
     /* The course publishes only its own grid slots (6 here). Continue the
        last two slots to author slots 6..11 and point the course's grid
        pointer at the extended table, so the guest's own grid placement
@@ -802,6 +881,8 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
         }
     }
     for (int i = 0; i < p; i++) {
+        int shard = i / PHANTOM_SHARD_CARS, local = i % PHANTOM_SHARD_CARS;
+        uint32_t pcond = phantom_shard_cond(shard), prace = phantom_shard_race(shard);
         int src = official > 1 ? 1 + i % (official - 1) : 0;
         /* If this phantom shares an official's car, clone that official:
            its entry, its params and the line it actually drives. */
@@ -813,7 +894,7 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
                 }
         }
         uint32_t entry = PHANTOM_ENTRY_BASE + (uint32_t)i * PHANTOM_ENTRY_SIZE,
-                 car = PHANTOM_COND + CONDUCTOR_FIELD_CARS_U + (uint32_t)i * CAR_SIZE;
+                 car = pcond + CONDUCTOR_FIELD_CARS_U + (uint32_t)local * CAR_SIZE;
         memcpy(gt4_ptr(entry), gt4_ptr(entry_at[src]), PHANTOM_ENTRY_SIZE);
         w32(entry + 0x3444, (uint32_t)(official + i)); /* the game's own slot */
         w32(entry + 0x343c, AI_PROFILE);
@@ -829,14 +910,14 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
             if (d->tire > 0)
                 arcade_tyres(entry + 0x20, d->phantom_car[i], d->tire - 1, &r->db);
         }
-        gt4_race_init_extra_car(PHANTOM_COND, PHANTOM_RACE, (uint32_t)i, entry, car, &r->db,
+        gt4_race_init_extra_car(pcond, prace, (uint32_t)local, entry, car, &r->db,
                                 PHANTOM_SCRATCH);
         if (rolling) {
             /* Read-only second 0xF0: the start this init actually used. */
             uint32_t k = PHANTOM_SCRATCH + 0x800, d = PHANTOM_SCRATCH + 0x804,
                      v = PHANTOM_SCRATCH + 0x808;
             GT4_U32(k) = GT4_U32(d) = GT4_U32(v) = 0;
-            gt4_session(PHANTOM_COND, 0xf0, (uint32_t)i, k, d, v, 0, NULL);
+            gt4_session(pcond, 0xf0, (uint32_t)local, k, d, v, 0, NULL);
             fprintf(stderr, "phantom start: i=%d slot=%d kind=%u dist=%d speed=%u\n", i,
                     (int)GT4_U32(entry + 0x3444), GT4_U32(k), (int32_t)GT4_U32(d), GT4_U32(v));
         }
@@ -855,9 +936,9 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
                is the grid placement line, not the racing line. */
             uint32_t ocar = COND + CONDUCTOR_FIELD_CARS_U + (uint32_t)src * CAR_SIZE;
             uint32_t oobj = ocar + CAR_FIELD_DRIVER_MODEL;
-            GT4_U32(obj + 0xe4) = PHANTOM_COND;
+            GT4_U32(obj + 0xe4) = pcond;
             GT4_U32(obj + 0xe8) = car;
-            GT4_U32(obj + 0xec) = PHANTOM_COND + CONDUCTOR_FIELD_LINES_U;
+            GT4_U32(obj + 0xec) = pcond + CONDUCTOR_FIELD_LINES_U;
             GT4_U8(obj + 0x1c) = GT4_U8(oobj + 0x1c);
             GT4_U8(obj + 0x1d) = GT4_U8(oobj + 0x1d);
             GT4_U8(obj + 0x1e) = GT4_U8(oobj + 0x1e);
@@ -904,6 +985,9 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
             (void)ground;
         }
     }
+    /* Sight and the rival bridge read the phantom cars through this run
+       before the first frame's bridge update. */
+    phantom_bridge_run = r;
 }
 
 /* The Arcade's tyres: the car's parts of that compound level (its parts
@@ -1457,6 +1541,8 @@ void gt4_race_run_close(gt4_race_run *r)
 {
     if (!r)
         return;
+    if (phantom_bridge_run == r)
+        phantom_bridge_run = NULL;
     native_phantom_pace_report(r);
     native_phantom_ground_report(r);
     if (gt4_phys_specdb == &r->db)
@@ -2326,7 +2412,8 @@ void gt4_race_run_set_elimination(gt4_race_run *r, int on)
         /* no lap limit: the lap line is only the elimination checkpoint */
         w32(RACE, 0);
         if (r->phantom_count)
-            w32(r->phantom_race, 0);
+            for (int s = 0; s < phantom_shards_needed(r->phantom_count); s++)
+                w32(phantom_shard_race(s), 0);
         {
             build_classification(r);
             for (int k = 0; k < r->class_n; k++) {
@@ -3281,10 +3368,13 @@ static void phantom_hold_start(gt4_race_run *r)
         GT4_F32(car + CAR_ABS_SPEED) = 0;
         GT4_F32(car + CAR_FIELD_COURSE_DISTANCE) = r->phantom_dist0[i];
     }
-    w32(PHANTOM_COND + CONDUCTOR_FIELD_RACE_CLOCK_U,
-        GT4_U32(COND + CONDUCTOR_FIELD_RACE_CLOCK_U));
-    w32(PHANTOM_COND + CONDUCTOR_FIELD_RUNNING_CLOCK_U,
-        GT4_U32(COND + CONDUCTOR_FIELD_RUNNING_CLOCK_U));
+    for (int s = 0; s < phantom_shards_needed(r->phantom_count); s++) {
+        uint32_t cond = phantom_shard_cond(s);
+        w32(cond + CONDUCTOR_FIELD_RACE_CLOCK_U,
+            GT4_U32(COND + CONDUCTOR_FIELD_RACE_CLOCK_U));
+        w32(cond + CONDUCTOR_FIELD_RUNNING_CLOCK_U,
+            GT4_U32(COND + CONDUCTOR_FIELD_RUNNING_CLOCK_U));
+    }
 }
 
 /* Feed each phantom the real car directly ahead in the last merged order:
@@ -3898,17 +3988,27 @@ int gt4_race_run_frame(gt4_race_run *r)
             gt4_race_before_step(PHANTOM_RACE);
             gt4_step(r->phantom_cond, 0, STEP_BUF);
             gt4_race_after_step(PHANTOM_RACE);
+            /* Each shard is its own six-car conductor; step them all. */
+            for (int s = 1; s < phantom_shards_needed(r->phantom_count); s++) {
+                uint32_t cond = phantom_shard_cond(s), race = phantom_shard_race(s);
+                gt4_race_before_step(race);
+                gt4_step(cond, 0, STEP_BUF);
+                gt4_race_after_step(race);
+            }
             /* No hand placement: the guest's own init put every phantom on
                the extended grid, so hold/step stay on the same pose. */
-            /* The phantom conductor needs the same race clocks as the real
+            /* The phantom conductors need the same race clocks as the real
                one every frame, not only while a standing start is held:
-               with a stopped clock its AI drives as if the race has not
+               with a stopped clock their AI drives as if the race has not
                started and the cars crawl. */
-            w32(PHANTOM_COND + CONDUCTOR_FIELD_RACE_CLOCK_U,
-                GT4_U32(COND + CONDUCTOR_FIELD_RACE_CLOCK_U));
-            if (!getenv("MOON_PHANTOM_NO_CLOCK_COPY"))
-                w32(PHANTOM_COND + CONDUCTOR_FIELD_RUNNING_CLOCK_U,
-                    GT4_U32(COND + CONDUCTOR_FIELD_RUNNING_CLOCK_U));
+            for (int s = 0; s < phantom_shards_needed(r->phantom_count); s++) {
+                uint32_t cond = phantom_shard_cond(s);
+                w32(cond + CONDUCTOR_FIELD_RACE_CLOCK_U,
+                    GT4_U32(COND + CONDUCTOR_FIELD_RACE_CLOCK_U));
+                if (!getenv("MOON_PHANTOM_NO_CLOCK_COPY"))
+                    w32(cond + CONDUCTOR_FIELD_RUNNING_CLOCK_U,
+                        GT4_U32(COND + CONDUCTOR_FIELD_RUNNING_CLOCK_U));
+            }
             if (!r->phantom_laps_set) {
                 uint16_t lap = GT4_U16(r->cond + CONDUCTOR_FIELD_CARS_U + CAR_POSITION +
                                        CAR_BLOCK_LAP_COUNT);

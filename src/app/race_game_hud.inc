@@ -1687,8 +1687,24 @@ void race_game_draw_hud(race_game *g, double dt)
     memset(&s, 0, sizeof s);
     s.display_hidden = ~menu_race_display_flags(NULL);
     s.rank = r.rank;
+    /* With phantoms the guest's six-car order stops at P6; the live place
+       comes from the merged classification, the same one results and the
+       pre-race panel read. */
+    if (gt4_race_run_phantom_count(g->run)) {
+        gt4_race_entrant ents[MOON_MAX_CARS];
+        int n = gt4_race_run_classification(g->run, ents, MOON_MAX_CARS);
+        int watched = watched_car(g);
+        for (int k = 0; k < n; k++)
+            if (ents[k].id == watched) {
+                s.rank = (int8_t)(k + 1);
+                break;
+            }
+    }
     s.cars = gt4_race_run_cars(g->run);
     s.map_cars = gt4_race_run_field_size(g->run);
+    if (getenv("MOON_HUD_RANK_TRACE"))
+        fprintf(stderr, "hud rank: frame=%u watched=%d rank=%d cars=%d field=%d\n",
+                race_game_frames(g), watched_car(g), (int)s.rank, s.cars, s.map_cars);
     s.lap = r.lap;
     s.laps = r.laps;
     s.lap_time = r.lap_time;
