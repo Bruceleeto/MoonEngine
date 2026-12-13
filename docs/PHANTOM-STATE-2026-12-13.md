@@ -29,3 +29,20 @@ player pushes the player down a place for prize and points.
 Phantoms are the biggest requested feature and they stay. The scale is the differentiator: the count is limited by our own
 arrays and the player's CPU, not by the game's structures - 50-100 phantoms is the target, against a bounded 12-32 for the
 conductor-extension approach. The difficulty system then makes those phantoms drive like opponents instead of scenery.
+
+---
+
+## The fallback rule (captain, same day)
+
+> "If we reach a hard ass wall again. We leave it as is and we just make sure the phantom opponents are 1:1 with
+> officials. Thats our fallback. We cant keep bashing our heads while the other engines thrive ... if we dont step up
+> our game one of them will gain traction and Moon Engine will never be played."
+
+Read as policy:
+
+- **A hard wall = leave it, do not siege it.** Report the wall with the measurement, mark it parked, move on.
+- **The fallback product is phantoms at 1:1 with officials**, and it is enough to ship: same physics path, same AI
+  model, same pace, same rules, same classification. Not a research project - a parity guarantee.
+- **Never trade the fallback for a moonshot.** If a dish's only path is bashing a wall, the fallback wins.
+- Track B already serves this: our own pedal controller was slower than the game's (median +3.2 s at 0.5, +5.7 s at
+  1.0), so phantoms running GT4's own AI are, by construction, 1:1 with officials.
