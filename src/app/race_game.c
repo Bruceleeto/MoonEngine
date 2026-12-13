@@ -1968,6 +1968,21 @@ static int race_game_start_impl(race_game *g, const char *course, const char *ca
                     } else
                         fprintf(stderr, "phantom car override: %s not found\n", force);
                 }
+                /* Test-only: force EVERY phantom into one model, so the jam
+                   can be measured against the solo pace of an identical car. */
+                const char *force_all = getenv("MOON_PHANTOM_CAR_ALL");
+                uint32_t faid = 0;
+                if (force_all && *force_all &&
+                    gt4_specdb_label(labels, n, force_all, &faid)) {
+                    for (int j = 0; j < phantom_n; j++) {
+                        d.phantom_car[j] = faid;
+                        snprintf(d.phantom_label[j], sizeof d.phantom_label[j], "%s",
+                                 force_all);
+                    }
+                    fprintf(stderr, "phantom car override all: %s -> %08x (x%d)\n",
+                            force_all, faid, phantom_n);
+                } else if (force_all && *force_all)
+                    fprintf(stderr, "phantom car override all: %s not found\n", force_all);
             }
         }
     }

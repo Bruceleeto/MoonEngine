@@ -468,6 +468,7 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
     int p = r->phantom_count, official = d->cars;
     if (p < 1 || p > MOON_MAX_PHANTOMS)
         return;
+    int phantom_gap = 0;
     int rolling = GT4_U8(COND + CONDUCTOR_FIELD_CLOCK_STOPPED_U) != 0;
     r->phantom_rolling_start = rolling;
     fprintf(stderr, "race: field_size=%d official=%d phantoms=%d\n", r->field_size, official, p);
@@ -575,6 +576,22 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
            so 0xF0 lays the phantoms out from CAR_COUNT and their slots. */
         memset(gt4_ptr(PHANTOM_COND + CONDUCTOR_FIELD_UNK_F866_U), 0, 6);
         memset(gt4_ptr(PHANTOM_COND + CONDUCTOR_FIELD_UNK_F86C_U), 0, 12);
+    }
+    /* R10 measurement knob (default: the disc's own grid gap). Spacing the
+       phantom field further apart was measured and did not help; keep the
+       disc's placement unless MOON_R10_GAP asks for an A/B. */
+    {
+        const char *g = getenv("MOON_R10_GAP");
+        if (g && *g) {
+            unsigned gap = (unsigned)atoi(g);
+            if (gap < 5u)
+                gap = 5u;
+            if (gap > 200u)
+                gap = 200u;
+            GT4_U8(PHANTOM_COND + CONDUCTOR_FIELD_START_GAP_U) = (uint8_t)gap;
+            phantom_gap = (int)gap;
+            fprintf(stderr, "phantom grid: gap=%u m (MOON_R10_GAP)\n", gap);
+        }
     }
     /* The course publishes only its own grid slots (6 here). Continue the
        last two slots to author slots 6..11 and point the course's grid
@@ -766,7 +783,7 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
            gap per phantom. */
         {
             float pd = GT4_F32(COND + CONDUCTOR_FIELD_CARS_U + CAR_FIELD_COURSE_DISTANCE);
-            int gap = GT4_U8(COND + CONDUCTOR_FIELD_START_GAP_U);
+            int gap = phantom_gap > 0 ? phantom_gap : GT4_U8(COND + CONDUCTOR_FIELD_START_GAP_U);
             if (gap <= 0)
                 gap = 20;
             r->phantom_prog0[i] = pd - (float)gap * (float)(i + 1);
@@ -3199,8 +3216,26 @@ static void phantom_bridge_update(gt4_race_run *r)
             float my_speed = GT4_F32(car + CAR_SPEED);
             float ahead_speed = GT4_F32(ahead->car + CAR_SPEED);
             uint32_t pobj = car + CAR_FIELD_DRIVER_MODEL;
-            /* Pre-traffic: rival-speed cap only, the game's 5 m follow range. */
-            int near = gap > 0.f && gap <= 5.f && my_speed > ahead_speed;
+            /* R10: the phantom conductor follows a slower car at a
+               speed-scaled headway (0.5 s, min 8 m) instead of the disc's
+               fixed 5 m, so a same-pace train opens out a little instead of
+               drafting nose-to-tail. It only ever *caps* the phantom's
+               target; it never raises it. MOON_R10_HEADWAY sets the time in
+               seconds (0 restores the disc's fixed 5 m for an A/B). */
+            int near;
+            float sec = 0.5f;
+            const char *hw = getenv("MOON_R10_HEADWAY");
+            if (hw && *hw)
+                sec = (float)atof(hw);
+            if (sec > 0.f) {
+                float headway = my_speed * sec;
+                if (headway < 8.f)
+                    headway = 8.f;
+                else if (headway > 45.f)
+                    headway = 45.f;
+                near = gap > 0.f && gap < headway;
+            } else
+                near = gap > 0.f && gap <= 5.f && my_speed > ahead_speed;
             if (near) {
                 r->phantom_rival_valid[j] = 1;
                 r->phantom_rival_gap_i[j] = (int)(gap + 0.5f);
@@ -3364,6 +3399,42 @@ static void phantom_traffic_dump(gt4_race_run *r)
                     GT4_U8(obj + 0x1c), GT4_U8(obj + 0x1d), GT4_U8(obj + 0x1e), rival,
                     traffic_rival_speed(r, car, k, i), t18, GT4_F32(car + CAR_SPEED),
                     GT4_F32(car + CAR_FIELD_COURSE_DISTANCE), cap, lane, cap && lane);
+        }
+    }
+}
+
+/* Measurement only (MOON_R10_TRACE): per-frame per-car state for the jam
+   study, officials and phantoms each in their own conductor. No field is
+   written, so the race is unchanged. */
+static void r10_gap_trace(gt4_race_run *r)
+{
+    if (!r || !getenv("MOON_R10_TRACE"))
+        return;
+    {
+        const char *cap = getenv("MOON_R10_FRAMES");
+        if (cap && *cap && (int)r->frames > atoi(cap))
+            return;
+    }
+    if (r->frames == 0)
+        fprintf(stderr, "r10 len=%.3f cars=%d phantoms=%d\n",
+                (double)native_course_length(r->cond), r->cars, r->phantom_count);
+    for (int k = 0; k < 2; k++) {
+        int n = k ? r->phantom_count : r->cars;
+        for (int i = 0; i < n; i++) {
+            uint32_t car = k ? r->phantom_car[i]
+                             : r->cond + CONDUCTOR_FIELD_CARS_U + (uint32_t)i * CAR_SIZE;
+            if (!car)
+                continue;
+            uint32_t obj = car + CAR_FIELD_DRIVER_MODEL;
+            fprintf(stderr,
+                    "r10 f=%u k=%d i=%d lap=%d d=%.2f spd=%.2f thr=%.3f "
+                    "g43=%d r51=%d t18=%u w44=%.3f\n",
+                    r->frames, k, i,
+                    (int)(int16_t)GT4_U16(car + CAR_POSITION + CAR_BLOCK_LAP_COUNT),
+                    (double)GT4_F32(car + CAR_FIELD_COURSE_DISTANCE),
+                    (double)GT4_F32(car + CAR_SPEED), (double)GT4_F32(car + CAR_THROTTLE_REQ),
+                    (int)(int8_t)GT4_U8(obj + 0x43), (int)(int8_t)GT4_U8(obj + 0x51),
+                    (unsigned)GT4_U16(obj + 0x18), (double)GT4_F32(obj + 0x44));
         }
     }
 }
@@ -3965,6 +4036,7 @@ int gt4_race_run_frame(gt4_race_run *r)
     if (getenv("MOON_PHANTOM_SIDE_TRACE") && r->frames >= 120 && r->frames <= 1200)
         phantom_side_trace(r);
     phantom_traffic_dump(r);
+    r10_gap_trace(r);
     /* 0033C538: prop manager runs after 00389990 world simulation. */
     gt4_course_objects_step(r->objects, r->cond, dt);
     ai_diff_apply(r); /* re-apply after a pit exit, respawn or race restart */
