@@ -440,6 +440,12 @@ struct race_game {
     int last_color, last_colors[MOON_MAX_CARS - 1], last_nothers, last_has_colors;
     int last_prepared;
     gt4_race_desc last_desc;
+    /* The phantom field the last race started. Kept even when the official
+       lineup is not "prepared", so the pre-race overlay and the quick
+       results can name and colour each extra car. */
+    char field_label[MOON_MAX_PHANTOMS][96];
+    int field_color[MOON_MAX_PHANTOMS];
+    int field_phantoms;
     uint8_t disc_entries[MOON_CONDUCTOR_CARS][0x228];
     uint8_t disc_race_options[0x60];
     uint8_t last_owned[MOON_CONDUCTOR_CARS][0x4b8], last_event_row[151];
@@ -2129,6 +2135,11 @@ static int race_game_start_impl(race_game *g, const char *course, const char *ca
     for (int j = 0; j < phantom_n; j++)
         gt4_race_run_set_entrant_identity(g->run, d.cars + j, phantom_names[j],
                                           (uint32_t)d.phantom_color[j]);
+    g->field_phantoms = phantom_n;
+    for (int j = 0; j < phantom_n && j < MOON_MAX_PHANTOMS; j++) {
+        snprintf(g->field_label[j], sizeof g->field_label[j], "%s", d.phantom_label[j]);
+        g->field_color[j] = d.phantom_color[j];
+    }
     player = gt4_race_run_car(g->run, 0);
     player_2p = g->split ? gt4_race_run_car(g->run, 1) : 0;
     memset(&command, 0, sizeof command);

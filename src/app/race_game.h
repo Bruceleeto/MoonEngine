@@ -161,7 +161,7 @@ int race_game_draw(race_game *g);
 void race_game_pregrid_update(race_game *g, double dt);
 int race_game_draw_pregrid(race_game *g);
 /* MenuRaceBase's end/restart fade, after drawing all menu pages. */
-void race_game_draw_pregrid_overlay(race_game *g);
+void race_game_draw_pregrid_overlay(race_game *g, menu *mn);
 /* Retain the course behind the returned menu; starting again resets physics. */
 void race_game_return_pregrid(race_game *g);
 /* the race display over the drawn view (after the 3D scene) */

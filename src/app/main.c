@@ -8644,7 +8644,7 @@ int main(int argc, char **argv)
             }
         }
         if (presentation_pregrid && p && !race_active && driving != 2 && !notice_active)
-            race_game_draw_pregrid_overlay(presentation_race);
+            race_game_draw_pregrid_overlay(presentation_race, mn);
         /* A: cached PC decoder outlives its page. Original project teardown
            stops sound (0023E078 -> 0023F890); never leak the movie bus into
            race/replay. Resume is handled by draw_movie above. */
