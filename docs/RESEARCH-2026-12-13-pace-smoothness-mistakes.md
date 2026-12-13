@@ -238,3 +238,18 @@ generous with mu, exactly as suspected.
 
 That is the number the difficulty ladder should be built on: Easy does not need to fake anything, it has 4.5 s
 of headroom to give away through mistakes; Ruthless is the version that spends all of it.
+
+## Experiment 3 (first pass): the mistake probe works, the test corner did not
+
+`MOON_AI_MISTAKE=<kind>` (`1f93d5d`) injects one mistake per lap on the named car and logs every injection:
+`ai mistake: car=0 kind=overbrake frame=9037 corner=1 for=40`.
+
+Result: every kind fired, and **every kind cost nothing** - hero mean lap 79.70 s (no env) vs 79.71 s (`none`)
+vs the same for overbrake, lift, wide, oversteer. Contact 0, no off-tracks.
+
+The reason is in the trace, not the probe: the mistake targeted the first corner, a high-speed kink (R≈64 m)
+where the hero **neither brakes nor lifts**. A brake-trim or throttle-ceiling nudge on a corner the car takes
+flat changes nothing, and an aim offset at a kink it is already cutting costs nothing either.
+
+That is a valid negative with a clear next step: price the mistakes at the hairpin (s≈200 m, R≈32 m, and
+s≈586 m, R≈21 m), where the car is genuinely on the brakes. Re-run in progress as Experiment 3b.
