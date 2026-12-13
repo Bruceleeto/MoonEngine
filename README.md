@@ -180,9 +180,7 @@ Every mode on the disc. Not "mostly works" — driven to the finish line in test
 - Tune Shop and GT Auto
 - **144 series, 527 races**, championships and prize cars
 - All **16 endurance** events
-- **A career you can finish**: every series, race, prize car and prize-giving moment is wired up. In testing, one
-  continuous save was driven through **142 of 144 series — 510 races, 144 prize cars, 288 cars owned, Cr 13.6M, 655
-  in-game days**. The two outstanding series were lost test attempts, not missing code.
+- **The complete GT4 career**, start to finish
 
 #### Extras
 - Replay Theater and Photo Travel (15 locations)
