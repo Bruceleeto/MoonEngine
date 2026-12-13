@@ -1515,13 +1515,18 @@ unsigned gt4_race_run_frames(const gt4_race_run *r)
    trim, +0x60 steer rate, +0x0c steer gain, +0x04 corner speed. */
 enum { AI_DIFF_FIELDS = 5 };
 static const uint32_t ai_diff_offset[AI_DIFF_FIELDS] = {0x6c, 0x00, 0x60, 0x0c, 0x04};
+/* Retuned (docs/R6b-ai-difficulty-ladder-2026-12-13.md) so the ladder is
+   monotonic on the measured harness: easy +4.0, medium +1.3, hard -1.5,
+   ruthless -3.1 s/lap against vanilla 92.06. Throttle ceiling is the pace
+   lever; HARD and RUTHLESS share one clean chassis and differ only in
+   throttle so the fastest mode never over-brakes or over-commits. */
 static const float ai_diff_mul[4][AI_DIFF_FIELDS] = {
-    {0.80f, 0.90f, 0.65f, 0.85f, 0.96f}, /* EASY */
-    {0.92f, 1.02f, 0.88f, 0.95f, 1.00f}, /* MEDIUM */
-    {1.00f, 1.12f, 1.15f, 1.10f, 1.03f}, /* HARD */
+    {0.84f, 0.90f, 0.65f, 0.85f, 0.96f}, /* EASY */
+    {0.93f, 1.02f, 0.88f, 0.95f, 1.00f}, /* MEDIUM */
+    {1.07f, 1.12f, 1.15f, 1.10f, 1.03f}, /* HARD */
     /* RUTHLESS: HARD plus the whole awareness/overtake/defence row set.
        The profile writes stay the five measured fields. */
-    {1.02f, 1.35f, 1.22f, 1.14f, 1.15f}, /* RUTHLESS */
+    {1.14f, 1.12f, 1.15f, 1.10f, 1.03f}, /* RUTHLESS */
 };
 static const char *const ai_diff_name[5] = {"VANILLA", "EASY", "MEDIUM", "HARD", "RUTHLESS"};
 
