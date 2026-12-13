@@ -95,6 +95,25 @@ static void quick_race_set(race_game *g, const char *course, const char *car, in
         q.grid[k].power = power;
         q.grid[k].weight = weight;
     }
+    /* R13: with phantoms the pre-race sheet is a viewport onto the merged
+       classification, so rows 1..6 carry places 1..6 of the whole field
+       (officials and phantoms interleaved), not just the official six. */
+    if (getenv("MOON_R13_TRACE"))
+        fprintf(stderr, "r13 quick_race_set: g=%p free=%d split=%d field=%d\n", (void *)g,
+                free_mode, g ? race_game_split(g) : -1, g ? race_game_field_count(g) : -1);
+    if (g && !free_mode && !race_game_split(g) &&
+        race_game_field_count(g) > MOON_CONDUCTOR_CARS) {
+        menu_quick_race view;
+        if (race_game_quick_results(g, &view) && view.entries > 6) {
+            view.tire = tire;
+            view.gear = q.gear;
+            view.gear_min = q.gear_min;
+            view.gear_max = q.gear_max;
+            snprintf(view.race, sizeof view.race, "%s", q.race);
+            menu_quick_set_viewport(&view);
+            return;
+        }
+    }
     menu_set_quick_race(&q);
 }
 

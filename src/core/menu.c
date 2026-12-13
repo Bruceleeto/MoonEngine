@@ -985,6 +985,9 @@ void menu_advance(menu *m, double seconds)
     if (seconds > 0.25)
         seconds = 0.25;
     menu_animate(m, (float)seconds);
+    /* R13: the pre-race sheet's ping-pong scroll runs on real seconds, so a
+       heavy scene cannot stretch its 1.6 s row step. Inactive: no work. */
+    quick_view_tick(m);
     m->tick_remainder += seconds;
     while (m->tick_remainder + 1e-10 >= 1.0 / 60) {
         m->tick_remainder -= 1.0 / 60;
@@ -1397,6 +1400,10 @@ static int pointer_hit(menu *m, ui_widget *w, float x, float y)
 }
 static void pointer_wheel(menu *m, ui_widget *hit, float x, float y, int wheel)
 {
+    /* R13: over the pre-race sheet the wheel is the viewport, 1:1 with the
+       detent, and it cancels the auto-scroll immediately. */
+    if (wheel && quick_view_manual(m, -wheel))
+        return;
     int root=menu_active_root(m);
     ui_widget *w=m->focus[root];
     int popup=w && !strcmp(w->type,"OptionMenu") && w->option_open;
@@ -2300,6 +2307,12 @@ void menu_send_input(menu *m, menu_input input)
             return;
         }
     }
+    /* R13: on the pre-race sheet the d-pad / stick moves the viewport one
+       row, clamped to the same ends, and gives the auto-scroll back after
+       ~3 s. The authored page does not take these keys on this screen. */
+    if ((input == MENU_UP || input == MENU_DOWN) &&
+        quick_view_manual(m, input == MENU_UP ? -1 : 1))
+        return;
     if (bar_input(m, w, input)) {
     } else if (!strcmp(w->type, "ListBox") && (int)mp_number(w->src, "direction", 0) == 1 &&
                (input == MENU_UP || input == MENU_DOWN) && w->nkids > 1) {

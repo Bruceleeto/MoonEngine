@@ -2,6 +2,32 @@
 /* ---- the quick menus' race (MQuickWork, func_001255F8's class) ---- */
 static menu_quick_race quick_race;
 static uint64_t quick_result_generation = 1;
+/* R13: the pre-race sheet is a viewport once the merged field holds more
+   than the six rows the disc's quick-arcade page declares. The authored
+   widgets do not move; their text is rebound to places offset+1..offset+6.
+   Quick state only: the six-car sheet never enters this path. */
+static int quick_view_active;
+static float quick_view_pos;    /* float rows from the top, for the eased step */
+static float quick_view_from;   /* current step's start row */
+static float quick_view_to;     /* current step's end row */
+static int quick_view_moving;    /* 1 during the 0.45 s ease, 0 while dwelling */
+static double quick_view_phase;  /* real time the current move/dwell began */
+static float quick_view_dwell;   /* seconds this dwell holds (2 at an end, 1.15 between rows) */
+static float quick_view_idle;    /* seconds since the last manual input */
+static int quick_view_dir = 1;  /* +1 down, -1 up */
+static int quick_view_row;      /* integer row currently bound to widgets */
+static double quick_view_time; /* real seconds on the sheet, for the ~1.6 s step */
+static double quick_view_clock; /* last real-time sample */
+static double quick_view_epoch; /* first real-time sample, the sheet's t=0 */
+/* C11 clock: core stays free of the platform layer, and the headless menu
+   tests still link. Four-figure menu runs only care about the delta. */
+static double quick_view_now(void)
+{
+    struct timespec ts;
+    if (timespec_get(&ts, TIME_UTC) != TIME_UTC)
+        return 0;
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
 void menu_update_quick_player(int32_t power, int32_t weight)
 {
     if (quick_race.player < 0 || quick_race.player >= quick_race.entries)
@@ -17,8 +43,33 @@ void menu_set_quick_race(const menu_quick_race *q)
         quick_race = *q;
     else
         memset(&quick_race, 0, sizeof quick_race);
+    /* Any ordinary quick-work install (results, another mode) ends the
+       pre-race viewport; only menu_quick_set_viewport re-arms it. */
+    quick_view_active = 0;
     quick_result_generation++;
     quick_tune_generation++;
+}
+void menu_quick_set_viewport(const menu_quick_race *q)
+{
+    menu_set_quick_race(q);
+    if (getenv("MOON_R13_TRACE"))
+        fprintf(stderr, "r13 viewport: entries=%d active=%d\n", q ? q->entries : -1,
+                q && q->entries > 6);
+    if (!q || q->entries <= 6)
+        return;
+    quick_view_active = 1;
+    quick_view_pos = 0;
+    quick_view_from = 0;
+    quick_view_to = 0;
+    quick_view_moving = 0;
+    quick_view_phase = 0;
+    quick_view_dwell = 2; /* BRICK 2: hold the top before the first step */
+    quick_view_idle = 1e9f;
+    quick_view_dir = 1;
+    quick_view_row = 0;
+    quick_view_time = 0;
+    quick_view_clock = 0;
+    quick_view_epoch = 0;
 }
 /* quick-arcade.ad L73..80: replay icons belong to the completed session. */
 static uint32_t quick_best = 0x157529ffu;
@@ -622,6 +673,8 @@ int menu_take_quick_command(menu *m, char *out, size_t size)
 static int quick_index(int argc, const ah_val *argv)
 {
     int i = argc && ah_is_num(argv[0]) ? (int)ah_num(argv[0]) : -1;
+    if (quick_view_active && i >= 0)
+        i += quick_view_row; /* row i of the sheet is classification row offset+i */
     return i >= 0 && i < quick_race.entries && i < MOON_MAX_CARS ? i : -1;
 }
 /* 001109D4 calls 00445880 after garage construction (paint starts at
@@ -711,6 +764,224 @@ static int nat_quick_car(ah_vm *vm, ah_obj *self, void *d, int argc, const ah_va
 }
 /* MUtility.GetTimeString: 001B0D78 -> 0042E478; strings 006A4F70/80/98.
    0x7f is the original dash glyph. Arithmetic is unsigned milliseconds. */
+/* R13: the pre-race sheet is the disc's six-row quick-arcade page. When the
+   merged field is longer, the six rows are a viewport: the authored widgets
+   stay where they are and their text is rebound, never re-created, hidden or
+   restyled. The scroll is integer rows; the 0.45 s ease only decides when a
+   row's text changes, because moving authored geometry is not allowed. */
+static int quick_view_page(menu *m)
+{
+    if (!m || !quick_view_active)
+        return 0;
+    int root = menu_active_root(m);
+    if (root < 0 || !m->project || strcmp(ah_module_name(m->project), "QuickArcadeProject"))
+        return 0;
+    return !strcmp(ui_root_name(m->ui, root), "ArcadeRoot");
+}
+static void quick_view_text(menu *m, ui_widget *w, ah_val text)
+{
+    if (w)
+        ah_set_member(m->vm, widget_module(m, w), "text", text);
+}
+/* The authored row's own text colour (quick pages default to 0xD4), or the
+   project's MyGridColor when the row is the player's. */
+static ah_val quick_view_color(menu *m, ui_widget *w, int highlight, ah_val hot)
+{
+    if (highlight && hot.t == AV_OBJ)
+        return hot;
+    double rgba[4] = {212, 212, 212, 255};
+    if (w)
+        mp_numbers(w->src, "text_color", rgba, 4);
+    double unit[4] = {rgba[0] / 255.0, rgba[1] / 255.0, rgba[2] / 255.0, rgba[3] / 255.0};
+    return color_value(m->vm, unit);
+}
+static void quick_view_bind(menu *m)
+{
+    int root = menu_active_root(m);
+    if (root < 0)
+        return;
+    ui_widget *page = ui_root_widget(m->ui, root);
+    ui_widget *hidden = ui_widget_child(page, "Hidden");
+    ui_widget *mygrid = hidden ? ui_widget_child(hidden, "MyGridColor") : NULL;
+    ah_val hot = ah_nil();
+    if (mygrid)
+        ah_get_member(m->vm, widget_module(m, mygrid), "color", &hot);
+    int player_row = quick_race.player - quick_view_row;
+    for (int i = 0; i < 6; i++) {
+        char grid_name[16];
+        snprintf(grid_name, sizeof grid_name, "Grid%d", i + 1);
+        ui_widget *grid = ui_widget_child(page, grid_name);
+        if (!grid)
+            break;
+        ui_widget *number = ui_widget_child(grid, "GridNumber");
+        ui_widget *name = ui_widget_child(grid, "CarName");
+        ui_widget *power = ui_widget_child(grid, "PS");
+        ui_widget *weight = ui_widget_child(grid, "KG");
+        int row = quick_view_row + i;
+        int valid = row >= 0 && row < quick_race.entries;
+        const char *label = valid ? quick_race.grid[row].car : NULL;
+        const char *shown = label ? car_name(m, label) : NULL;
+        if (getenv("MOON_R13_TRACE"))
+            fprintf(stderr, "r13 t=%.3f bind row=%d label='%s' shown='%s' ps=%d kg=%d\n",
+                    quick_view_time, row, label ? label : "-", shown ? shown : "-",
+                    valid ? quick_race.grid[row].power : 0,
+                    valid ? quick_race.grid[row].weight : 0);
+        char place[8];
+        snprintf(place, sizeof place, "%d", row + 1);
+        quick_view_text(m, number, valid ? ah_str(m->vm, place) : ah_str(m->vm, ""));
+        quick_view_text(m, name, ah_str(m->vm, shown ? shown : ""));
+        if (name) {
+            ah_val ret;
+            ah_call_member(m->vm, widget_module(m, name), "abbreviate", 0, NULL, &ret);
+        }
+        int ps = valid ? quick_race.grid[row].power : 0;
+        int kg = valid ? quick_race.grid[row].weight : 0;
+        quick_view_text(m, power, valid && ps ? ah_int(ps) : ah_str(m->vm, ""));
+        quick_view_text(m, weight, valid && kg ? ah_int(kg) : ah_str(m->vm, ""));
+        ui_widget *chip = ui_widget_child(grid, "ColorChip");
+        if (chip) {
+            uint8_t bands[4][4];
+            int ok = valid && quick_paint_chip(m, label, quick_race.grid[row].color, bands);
+            ah_obj *a = ah_array_new(m->vm);
+            for (int k = 0; k < 4; k++) {
+                double rgba[4] = {0, 0, 0, 0};
+                if (ok)
+                    for (int j = 0; j < 4; j++)
+                        rgba[j] = bands[k][j] / 255.0;
+                ah_array_push(m->vm, a, color_value(m->vm, rgba));
+            }
+            ah_val list = ah_objv(a), ret;
+            ah_call_member(m->vm, widget_module(m, chip), "setColor", 1, &list, &ret);
+        }
+        int highlight = valid && i == player_row;
+        ui_widget *tinted[] = {name, number, power, weight};
+        for (int k = 0; k < 4; k++)
+            if (tinted[k])
+                ah_set_member(m->vm, widget_module(m, tinted[k]), "color",
+                              quick_view_color(m, tinted[k], highlight, hot));
+    }
+}
+static void quick_view_tick(menu *m)
+{
+    if (getenv("MOON_R13_TRACE")) {
+        static int n;
+        if (n++ % 60 == 0)
+            fprintf(stderr,
+                    "r13 t=%.3f tick: active=%d page=%d proj=%s root=%s pos=%.2f row=%d "
+                    "idle=%.1f\n",
+                    quick_view_time, quick_view_active, quick_view_page(m),
+                    m && m->project ? ah_module_name(m->project) : "-",
+                    m && menu_active_root(m) >= 0 ? ui_root_name(m->ui, menu_active_root(m)) : "-",
+                    quick_view_pos, quick_view_row, quick_view_idle);
+    }
+    if (!quick_view_page(m))
+        return;
+    int max = quick_race.entries - 6;
+    if (max <= 0)
+        return;
+    /* One row per ~1.6 s of real time, as the recipe asks. The host's frame
+       cap must not slow the list on a heavy scene. */
+    double now = quick_view_now();
+    float dt = quick_view_clock > 0 && now > quick_view_clock
+                   ? (float)(now - quick_view_clock)
+                   : 1.0f / 60.0f;
+    quick_view_clock = now;
+    if (dt > 0.5f)
+        dt = 0.5f;
+    if (!quick_view_epoch)
+        quick_view_epoch = now;
+    quick_view_time = now - quick_view_epoch;
+    float was_idle = quick_view_idle;
+    quick_view_idle += dt;
+    if (getenv("MOON_R13_TRACE") && was_idle < 3.0f && quick_view_idle >= 3.0f)
+        fprintf(stderr, "r13 t=%.3f auto resume: pos=%.2f dir=%d\n", quick_view_time,
+                quick_view_pos, quick_view_dir);
+    if (quick_view_idle >= 3.0f) { /* manual input owns it for ~3 s */
+        if (quick_view_moving) {
+            /* Absolute ease: the 0.45 s is real time, not a tick count. */
+            float u = (float)((quick_view_time - quick_view_phase) / 0.45);
+            if (u < 0)
+                u = 0;
+            if (u > 1)
+                u = 1;
+            float e = u * u * (3 - 2 * u);
+            quick_view_pos = quick_view_from + (quick_view_to - quick_view_from) * e;
+            if (u >= 1) {
+                quick_view_pos = quick_view_to;
+                quick_view_moving = 0;
+                quick_view_phase += 0.45; /* scheduled end, not this tick */
+                if (quick_view_to >= max) {
+                    quick_view_dir = -1;
+                    quick_view_dwell = 2;
+                } else if (quick_view_to <= 0) {
+                    quick_view_dir = 1;
+                    quick_view_dwell = 2;
+                } else
+                    quick_view_dwell = 1.6f - 0.45f;
+            }
+        } else if (quick_view_time - quick_view_phase < quick_view_dwell) {
+            /* holding at a row or at one of the two ends */
+        } else {
+            /* The scheduled start can be well in the past after a manual
+               pause; start the ease now instead of jumping it. */
+            if (quick_view_time - (quick_view_phase + quick_view_dwell) > 0.5f)
+                quick_view_phase = quick_view_time - quick_view_dwell;
+            float next = quick_view_pos + quick_view_dir;
+            if (next > max)
+                next = max;
+            if (next < 0)
+                next = 0;
+            if (next == quick_view_pos) {
+                quick_view_dir = -quick_view_dir;
+                quick_view_dwell = 2;
+                quick_view_phase += quick_view_dwell;
+            } else {
+                quick_view_from = quick_view_pos;
+                quick_view_to = next;
+                quick_view_moving = 1;
+                quick_view_phase += quick_view_dwell;
+            }
+        }
+    }
+    int row = (int)floorf(quick_view_pos + 0.5f);
+    if (row != quick_view_row) {
+        quick_view_row = row;
+        quick_view_bind(m);
+    }
+}
+/* Manual wheel / stick / d-pad: one row per detent, clamped to the same ends,
+   cancelling auto-scroll at once. Returns 1 when the page consumed it. */
+static int quick_view_manual(menu *m, int delta)
+{
+    if (!quick_view_page(m))
+        return 0;
+    int max = quick_race.entries - 6;
+    if (max <= 0)
+        return 0;
+    int base = (int)floorf(quick_view_pos + 0.5f), next = base + delta;
+    if (next > max)
+        next = max;
+    if (next < 0)
+        next = 0;
+    quick_view_pos = quick_view_from = quick_view_to = (float)next;
+    quick_view_moving = 0;
+    quick_view_dwell = 0;
+    quick_view_phase = quick_view_time;
+    quick_view_idle = 0;
+    if (next >= max)
+        quick_view_dir = -1;
+    else if (next <= 0)
+        quick_view_dir = 1;
+    if (getenv("MOON_R13_TRACE"))
+        fprintf(stderr, "r13 t=%.3f manual: delta=%d pos=%d->%d idle=0\n", quick_view_time,
+                delta, base, next);
+    if (next != quick_view_row) {
+        quick_view_row = next;
+        quick_view_bind(m);
+    }
+    return 1;
+}
+
 static int nat_time_string(ah_vm *vm, ah_obj *self, void *d, int argc, const ah_val *argv,
                            ah_val *ret)
 {
@@ -1033,8 +1304,14 @@ static int nat_quick_work(ah_vm *vm, ah_obj *self, void *d, int argc, const ah_v
         ah_set_member(vm, q, "getCatPs", ah_native(vm, "getCatPs", nat_quick_catalog, NULL));
         ah_set_member(vm, q, "getCatTq", ah_native(vm, "getCatTq", nat_quick_catalog, (void *)1));
     }
-    ah_set_member(vm, q, "numberOfEntries", ah_int(quick_race.entries));
-    ah_set_member(vm, q, "playerGridNumber", ah_int(quick_race.player));
+    /* The disc's quick-arcade page declares exactly six Grid rows. With the
+       viewport active the field is larger than that, so the authored loop
+       still sees six; the getters add the viewport offset. */
+    ah_set_member(vm, q, "numberOfEntries",
+                  ah_int(quick_view_active ? 6 : quick_race.entries));
+    ah_set_member(vm, q, "playerGridNumber",
+                  ah_int(quick_view_active ? quick_race.player - quick_view_row
+                                           : quick_race.player));
     ah_set_member(vm, q, "courseLabel", ah_str(vm, quick_race.course));
     /* 00119AA0..00119AB4 populate MQuickWork +0x4f4/+0x4f0. */
     ah_set_member(vm, q, "Laps", ah_int(quick_race.laps));

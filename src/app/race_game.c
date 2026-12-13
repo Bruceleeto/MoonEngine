@@ -2842,9 +2842,17 @@ int race_game_quick_results(const race_game *g, menu_quick_race *grid)
                 int j = ents[i].id - official;
                 if (j < 0 || j >= phantoms)
                     return 0;
-                snprintf(grid->grid[i].car, sizeof grid->grid[i].car, "%s",
-                         g->last_desc.phantom_label[j]);
-                grid->grid[i].color = g->last_desc.phantom_color[j];
+                /* g->last_desc carries the prepared event's copy; the live
+                   phantom identities are field_label/field_color (set from
+                   the same start descriptor) and survive an ordinary Arcade
+                   start, where last_prepared stays false. */
+                const char *label = g->field_label[j][0] ? g->field_label[j]
+                                    : g->last_desc.phantom_label[j][0]
+                                        ? g->last_desc.phantom_label[j]
+                                        : "";
+                snprintf(grid->grid[i].car, sizeof grid->grid[i].car, "%s", label);
+                grid->grid[i].color = g->field_label[j][0] ? g->field_color[j]
+                                                           : g->last_desc.phantom_color[j];
                 uint32_t car = ents[i].car;
                 if (car) {
                     uint32_t params = GT4_U32(car + CAR_PARAMS);

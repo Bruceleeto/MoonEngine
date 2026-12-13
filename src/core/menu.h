@@ -248,6 +248,10 @@ typedef struct {
     uint32_t gold_time, silver_time, bronze_time;
 } menu_quick_race;
 void menu_set_quick_race(const menu_quick_race *q);
+/* R13: pre-race sheet as a viewport when the merged field exceeds the six
+   rows the disc's quick-arcade page declares. The rows are rebound to
+   places offset+1..offset+6; the widget geometry is untouched. */
+void menu_quick_set_viewport(const menu_quick_race *q);
 /* The Logger's two tracks (logger.ad, MLoggerControl): the last race's
    samples of its entries 0 and 1 (00122FA8), track B NULL when there is
    none; the samples stay the caller's while the Logger shows them. NULL
