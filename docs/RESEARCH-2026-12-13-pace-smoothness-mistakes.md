@@ -286,3 +286,24 @@ wide 95.42 (+0.11), oversteer 94.86 (-0.45).
      stay as flavour for oversteer only, at magnitudes that keep four wheels on the tarmac.
 4. The hero car in this bench (autopilot, ~95 s laps) is not the AI drivers (64-65 s), so these deltas describe
    the autopilot's response - the ladder's mistakes must be measured on an AI car, not the hero slot.
+
+## Experiment 5: officials in a NORMAL race - the gate is two gates
+
+Ran the real race path (`--drive`, no `--ai-lab`), 5 laps, one-make, `race.ai_difficulty=hard`, three cells:
+
+| cell | what was opened | lap medians (cars 1-5) | trace |
+|---|---|---|---|
+| off | nothing | 91.59 / 100.13 / 91.71 / 92.34 / 89.63 | `ai craft: normal race gate returns (lab-only, probe off)` printed once |
+| on | craft gate only (`794c8ea`) | 91.68 / 99.71 / 91.91 / 92.38 / 89.59 | **24,876 decision lines** - it is deciding every frame |
+| on2 | craft gate **and** the commit | 91.75 / 99.56 / 91.76 / **93.31** / **90.40** | same decisions, now written to the cars |
+
+**The important discovery: opening the craft gate alone changes nothing, because the write has a second gate.**
+`race_run.c:1607` commits AI intent to the cars only `if (r->ai_lab_drive)`. So the layer computed 24,876
+decisions in a normal race and never delivered one of them - the lap times are identical to vanilla within
+0.1 s. With both gates open (probe `MOON_AI_DRIVE_NORMAL=1`, `MOON_AI_DRIVE_NORMAL` also honoured at the
+commit site) the officials change: cars 4 and 5 lose 0.8-1.0 s a lap, cars 1-3 unchanged, **zero CONTACT
+events**, no crashes.
+
+So the answer to "do officials get difficulty in a normal race" is: yes, and it takes two one-line gates, not
+a redesign - but at `hard` the effect is small (about 1 s on two cars). The ladder needs stronger levers than
+the behaviour masks currently provide before Ruthless means anything in a real race.

@@ -1604,7 +1604,14 @@ static void ai_diff_apply(gt4_race_run *r)
     }
     if (!r)
         return;
-    if (r->ai_lab_drive) {
+    /* MOON_AI_DRIVE_NORMAL probe: the commit was gated on the lab flag alone, so
+       opening the craft gate changed decisions but never reached the cars. */
+    int commit_probe = 0;
+    {
+        const char *p = getenv("MOON_AI_DRIVE_NORMAL");
+        commit_probe = p && *p;
+    }
+    if (r->ai_lab_drive || commit_probe) {
         for (int i = 0; i < r->cars; i++) {
             uint32_t car = r->cond + CONDUCTOR_FIELD_CARS_U + (uint32_t)i * CAR_SIZE;
             int mode = r->ai_all_difficulty > 0
