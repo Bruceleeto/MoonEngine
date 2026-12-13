@@ -233,16 +233,49 @@ static gt4_race_run *phantom_bridge_run;
    its six slots, so the car-ahead speed comes from the merged order instead.
    The official conductor keeps the original per-slot read. */
 static float phantom_sight_speed[MOON_MAX_PHANTOMS];
+static float phantom_sight_sev[MOON_MAX_PHANTOMS]; /* 1 = right ahead on the line, 0 = far */
 static int phantom_sight_valid[MOON_MAX_PHANTOMS];
 static unsigned phantom_sight_frame;
 
+/* R10b: "a car I have to deal with", not "any car inside a radius". The cap
+   only applies to a slower phantom that is genuinely ahead in the official's
+   path: a real headway at the official's own speed, split same/adjacent line
+   from another line, and scaled down as the car gets farther or more lateral.
+   A faster phantom, or one alongside with longitudinal overlap, is left
+   alone (it may still feed the alongside/cover decision elsewhere). */
+#define SIGHT_CAR_LEN 4.6f    /* bumper-to-bumper overlap: not "ahead" */
+#define SIGHT_LANE 5.0f       /* two 2.5 m lanes: same or adjacent line */
+#define SIGHT_HEADWAY_T 1.2f  /* seconds the official needs, at its speed */
+#define SIGHT_CLOSE_BIAS 5.5555553f /* ai.c's close<3 subtraction (0x40b1c71b) */
+#define SIGHT_MIN_SEV 0.08f    /* below this the cap is ~zero: do not inject */
+
+static float native_course_length(uint32_t cond);
+
+/* Signed lateral offset of a car from the line at the phantom's distance, in
+   the same world frame ai_decision.c uses: x at car+0x104, z = -(+0x108),
+   line points (world x, height, world z) at q[0]/q[2]. 1e9 = no geometry. */
+static float sight_lateral(uint32_t lines, int line, float dist, float car_x, float car_z)
+{
+    float q0[3], q1[3], tx, tz, n;
+    if (line < 0 || !gt4_line_course_point(lines, line, dist, q0) ||
+        !gt4_line_course_point(lines, line, dist + 3.f, q1))
+        return 1e9f;
+    tx = q1[0] - q0[0];
+    tz = q1[2] - q0[2];
+    n = sqrtf(tx * tx + tz * tz);
+    if (n < 1e-4f)
+        return 1e9f;
+    return (car_x - q0[0]) * (-tz / n) + (car_z - q0[2]) * (tx / n);
+}
+
 /* Officials' eyes: the phantom conductor is separate, so inject the nearest
-   phantom ahead into the official's own follow/target field (obj+0x51/0x44),
-   the field gt4_ai_model reads. NCARS and the six-deep pair tables are not
-   touched. */
+   phantom that is genuinely in the official's path into the official's own
+   follow/target field (obj+0x51/0x44), the field gt4_ai_model reads. NCARS
+   and the six-deep pair tables are not touched. */
 void gt4_phantom_sight(uint32_t c)
 {
     int pc, nc, trace;
+    float len;
     if (getenv("MOON_PHANTOM_SIGHT_OFF"))
         return;
     if (c == PHANTOM_COND)
@@ -253,6 +286,7 @@ void gt4_phantom_sight(uint32_t c)
     nc = (int)GT4_U32(c + CONDUCTOR_FIELD_CAR_COUNT);
     if (nc <= 0 || nc > MOON_CONDUCTOR_CARS)
         return;
+    len = native_course_length(c);
     phantom_sight_frame++;
     for (int j = 0; j < pc; j++) {
         uint32_t p = PHANTOM_COND + CONDUCTOR_FIELD_CARS_U + (uint32_t)j * CAR_SIZE;
@@ -263,23 +297,61 @@ void gt4_phantom_sight(uint32_t c)
     for (int i = 0; i < nc; i++) {
         uint32_t car = c + CONDUCTOR_FIELD_CARS_U + (uint32_t)i * CAR_SIZE;
         uint32_t obj = car + CAR_FIELD_DRIVER_MODEL;
+        int prev = (int8_t)GT4_U8(obj + 0x51);
         float prog = GT4_F32(car + CAR_FIELD_COURSE_DISTANCE);
+        float ov = GT4_F32(car + CAR_SPEED);
+        float ox = GT4_F32(car + CAR_POSITION);
+        float oz = -GT4_F32(car + CAR_POSITION + 4);
+        int oline = (int8_t)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1c);
+        float max_gap = ov * SIGHT_HEADWAY_T + SIGHT_CAR_LEN;
         int best = -1;
-        float best_gap = 80.f;
+        float best_sev = 0.f, best_gap = 0.f, best_lat = 0.f;
         for (int j = 0; j < pc; j++) {
             uint32_t p = PHANTOM_COND + CONDUCTOR_FIELD_CARS_U + (uint32_t)j * CAR_SIZE;
-            float gap = GT4_F32(p + CAR_FIELD_COURSE_DISTANCE) - prog;
-            if (gap > 0.f && gap < best_gap) {
-                best_gap = gap;
+            float pv = phantom_sight_speed[j];
+            float pd = GT4_F32(p + CAR_FIELD_COURSE_DISTANCE);
+            float px = GT4_F32(p + CAR_POSITION);
+            float pz = -GT4_F32(p + CAR_POSITION + 4);
+            int pline = (int8_t)GT4_U8(p + CAR_FIELD_DRIVER_MODEL + 0x1c);
+            float gap = pd - prog, lo, lp, lat, sg, sl, sev;
+            if (gap <= 0.f && len > 1.f && -gap < len * 0.5f)
+                gap += len; /* just across the start/finish line */
+            if (gap <= SIGHT_CAR_LEN || gap > max_gap)
+                continue; /* alongside (overlap) or beyond the headway */
+            if (pv >= ov - 0.2f)
+                continue; /* a faster (or equal) phantom never caps */
+            lo = sight_lateral(c + CONDUCTOR_FIELD_LINES_U, oline >= 0 ? oline : pline, pd, ox, oz);
+            lp = sight_lateral(c + CONDUCTOR_FIELD_LINES_U, oline >= 0 ? oline : pline, pd, px, pz);
+            if (lo > 1e8f || lp > 1e8f)
+                continue; /* no line geometry: never guess a cap */
+            lat = fabsf(lp - lo);
+            if (lat > SIGHT_LANE)
+                continue; /* another line: not in this official's path */
+            sg = (max_gap - gap) / (max_gap - SIGHT_CAR_LEN);
+            sl = 1.f - lat / SIGHT_LANE;
+            sg = sg < 0.f ? 0.f : (sg > 1.f ? 1.f : sg);
+            sl = sl < 0.f ? 0.f : (sl > 1.f ? 1.f : sl);
+            sev = sg * sl;
+            if (sev > best_sev && sev >= SIGHT_MIN_SEV) {
+                best_sev = sev;
                 best = j;
+                best_gap = gap;
+                best_lat = lat;
             }
         }
         if (best >= 0) {
             GT4_U8(obj + 0x51) = (uint8_t)(8 + best);
             GT4_F32(obj + 0x44) = 1.0f;
+            phantom_sight_sev[best] = best_sev;
             if (trace)
-                fprintf(stderr, "see: car=%d kind=phantom id=%d gap=%.1f\n", i, best,
-                        (double)best_gap);
+                fprintf(stderr, "see: car=%d kind=phantom id=%d gap=%.1f lat=%.2f sev=%.2f\n",
+                        i, best, (double)best_gap, (double)best_lat, (double)best_sev);
+        } else if (prev >= 8 && prev < 8 + MOON_MAX_PHANTOMS) {
+            /* The last frame's phantom is no longer in the path (faster now,
+               another line, or beside): drop the cap so a stale rival cannot
+               keep dragging the official. */
+            GT4_U8(obj + 0x51) = 0xff;
+            GT4_F32(obj + 0x44) = 0.f;
         }
     }
 }
@@ -288,8 +360,20 @@ float gt4_phantom_rival_speed(uint32_t session, int rival, uint32_t car)
 {
     if (session != PHANTOM_COND && rival >= 8 && rival < 8 + MOON_MAX_PHANTOMS &&
         phantom_sight_valid[rival - 8]) {
+        float pv = phantom_sight_speed[rival - 8];
+        float ov = GT4_F32(car + CAR_SPEED);
+        float sev = phantom_sight_sev[rival - 8];
+        float blend;
+        if (sev < 0.f)
+            sev = 0.f;
+        else if (sev > 1.f)
+            sev = 1.f;
+        /* ai.c subtracts SIGHT_CLOSE_BIAS for the close<3 branch below, so
+           add it back: the returned speed yields exactly the scaled cap
+           (phantom speed when dead ahead, the official's own when far). */
+        blend = pv + (1.f - sev) * (ov - pv) + SIGHT_CLOSE_BIAS;
         GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x43) = 2;
-        return phantom_sight_speed[rival - 8];
+        return blend;
     }
     if (session == PHANTOM_COND && phantom_bridge_run) {
         gt4_race_run *r = phantom_bridge_run;
