@@ -19,14 +19,13 @@ static int quick_view_row;      /* integer row currently bound to widgets */
 static double quick_view_time; /* real seconds on the sheet, for the ~1.6 s step */
 static double quick_view_clock; /* last real-time sample */
 static double quick_view_epoch; /* first real-time sample, the sheet's t=0 */
-/* C11 clock: core stays free of the platform layer, and the headless menu
-   tests still link. Four-figure menu runs only care about the delta. */
+/* Portable clock: core stays free of the platform layer, and the headless
+   menu tests still link. clock() is CPU time, which is what a menu that
+   renders every frame measures anyway, and every target has it - mingw has
+   no timespec_get(). Four-figure menu runs only care about the delta. */
 static double quick_view_now(void)
 {
-    struct timespec ts;
-    if (timespec_get(&ts, TIME_UTC) != TIME_UTC)
-        return 0;
-    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+    return (double)clock() / (double)CLOCKS_PER_SEC;
 }
 void menu_update_quick_player(int32_t power, int32_t weight)
 {
