@@ -12,11 +12,14 @@ typedef struct {
     int intent, target, plan_section, corners;
     int defend, threat, defend_lane, defend_base, defend_section;
     int last_pos, last_dec, last_see, hold_until, abort_last;
+    int ttc_warn;         /* A2 edge: 0 -> 1 logs once */
+    int alongside_refused; /* A4 edge: one refusal per event */
 } craft_car;
 static craft_car craft[MOON_MAX_CARS];
 static const gt4_race_run *craft_run;
 static FILE *craft_log;
 static int craft_contact_seen;
+static int craft_aware_logged;
 /* Lab watch: live model values, fixed ring for crash dumps. */
 static int lab_watch_car = -1, lab_watch_hz = 10, lab_watch_last = -1;
 static FILE *lab_watch_csv;
@@ -167,6 +170,7 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
         craft_log = NULL;
         craft_run = r;
         craft_contact_seen = 0;
+        craft_aware_logged = 0;
         memset(craft, 0, sizeof craft);
         if (log_path && *log_path)
             craft_log = fopen(log_path, "w");
@@ -179,6 +183,13 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
     lab_watch(r, &a, frame);
     if (!n)
         return;
+    if (gt4_race_run_ai_awareness_ext() && getenv("MOON_AI_LAB_TRACE") &&
+        !craft_aware_logged) {
+        craft_aware_logged = 1;
+        fprintf(stderr,
+                "ai aware: officials=%d/%d phantoms=%d/%d pairs=%d\n",
+                a.official_aware, a.official_n, a.phantom_aware, a.phantom_n, a.pairs);
+    }
     if (a.contact && !craft_contact_seen)
         ev(frame, -1, "CONTACT", "contact", 0.f, 0.f, field_mode);
     craft_contact_seen = a.contact;
@@ -203,6 +214,43 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
         pos = (int)GT4_U8(car + CAR_FIELD_POSITION);
         sec = (int)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1d);
         side = fmaxf(c->clear_l, c->clear_r);
+        /* A2: log the one flag and the TTC number on the rising edge. */
+        if (gt4_race_run_ai_awareness_ext() && c->ttc_warn && !s->ttc_warn) {
+            ev(frame, id, "TTC", "warn", c->gap, side, mode);
+            if (getenv("MOON_AI_LAB_TRACE"))
+                fprintf(stderr,
+                        "ai ttc: car=%d ttc=%.2f need=%.2f gap=%.1f closing=%.2f\n", id,
+                        (double)c->ttc, (double)c->lane_change_t, (double)c->gap,
+                        (double)c->closing);
+        }
+        s->ttc_warn = c->ttc_warn;
+        /* A4: refuse the line at turn-in while a car is alongside and keep
+           the outside; releasing an inward defence is the hold. */
+        int alongside = gt4_race_run_ai_awareness_ext() && c->alongside_id >= 0 && c->turn_in;
+        if (alongside &&
+            (c->decision == GT4_AI_OVERTAKE || c->decision == GT4_AI_DEFEND)) {
+            if (!s->alongside_refused) {
+                ev(frame, id, "ALONGSIDE", "refuse", c->gap, side, mode);
+                if (getenv("MOON_AI_LAB_TRACE"))
+                    fprintf(stderr,
+                            "ai alongside: car=%d other=%d side=%.2f refuse line\n", id,
+                            c->alongside_id, (double)c->alongside_side);
+                s->alongside_refused = 1;
+            }
+            if (s->intent) {
+                gt4_race_run_ai_intent_clear(r, id);
+                gt4_ai_abort_pass(car);
+                s->intent = 0;
+            }
+            if (s->defend) {
+                gt4_race_run_ai_defend_release(r, id, s->defend_base);
+                s->defend = 0;
+            }
+            c->decision = GT4_AI_FOLLOW;
+            c->reason = 3;
+        } else if (!alongside) {
+            s->alongside_refused = 0;
+        }
         if (c->decision != s->last_dec) {
             s->last_dec = c->decision;
             ev(frame, id, "DECISION", dec_name(c->decision), c->gap, side, mode);
@@ -275,7 +323,7 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
             gt4_ai_abort_pass(car);
             s->hold_until = (int)frame + (mode >= 4 ? 360 : 240);
         }
-        if (mode >= 4 && !s->intent && c->behind_id >= 0 && c->behind_gap < 80.f &&
+        if (mode >= 4 && !alongside && !s->intent && c->behind_id >= 0 && c->behind_gap < 80.f &&
             c->behind_closing > .1f && c->behind_gap / c->behind_closing < 1.2f) {
             int kind = (int)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1f);
             int cur = (int)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1c);

@@ -108,6 +108,13 @@ typedef struct {
     /* projection 1.5..3 s from speed + line curvature, and the pair maths
        derived from it */
     float pred_x, pred_z, pred_progress, pred_speed, pred_horizon, pred_gap;
+    /* R1 A2: time a line change needs, and the TTC warning edge. */
+    float lane_change_t;
+    int ttc_warn;
+    /* R1 A4: a car alongside (longitudinal overlap, lateral within the
+       track) and whether a turn-in is ahead. */
+    int alongside_id, turn_in;
+    float alongside_side;
     /* lateral clearance each side (metres), the continuous command, and the
        value actually applied to the driven car this frame */
     float clear_l, clear_r;
@@ -119,6 +126,9 @@ typedef struct {
    the pair pass run once (n*(n-1)/2). No allocation per pair. */
 typedef struct {
     int n, pairs, contact;
+    /* A3: officials and phantoms are built by the same loop; these count how
+       many of each type actually entered the pair pass. */
+    int official_n, phantom_n, official_aware, phantom_aware;
     gt4_ai_car car[MOON_MAX_CARS];
 } gt4_ai_awareness;
 
@@ -168,6 +178,8 @@ float gt4_race_run_ai_look_ahead(const struct gt4_race_run *r, const gt4_ai_car 
 void gt4_race_run_ai_predict(gt4_ai_awareness *a);
 /* The decision for car i: one of the GT4_AI_* values. Fills reason/margin. */
 int gt4_race_run_ai_decide(gt4_ai_awareness *a, int i, int aggression);
+/* R1 extension switch: MOON_AI_AWARENESS, default off (old behaviour). */
+int gt4_race_run_ai_awareness_ext(void);
 /* 1 when the last open refused phantoms because the mode was vanilla. */
 int gt4_race_run_phantoms_refused(const struct gt4_race_run *r);
 const gt4_course_gadgets *gt4_race_run_objects(const gt4_race_run *run);

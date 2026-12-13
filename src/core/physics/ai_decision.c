@@ -11,15 +11,58 @@
 #include "fields_conductor.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define PI_F 3.14159265f
 #define CLEAR_MAX 6.0f
 #define CAR_HALF_WIDTH 0.9f
+#define LANE_WIDTH 2.5f
+#define ALONGSIDE_LONG 1.5f
+#define ALONGSIDE_LAT 2.0f
 
 static float clampf(float v, float lo, float hi)
 {
     return v < lo ? lo : v > hi ? hi : v;
+}
+
+/* R1 switch: the A1/A2/A4 extension is opt-in so an unset tree is the old
+   attempt-1 behaviour. */
+int gt4_race_run_ai_awareness_ext(void)
+{
+    const char *v = getenv("MOON_AI_AWARENESS");
+    return v && *v && *v != '0';
+}
+
+/* A2: time a lane change needs, from the car's own grip. An out-and-back
+   shift of one lane at lateral acceleration a takes 2*sqrt(L/a). */
+static float line_change_time(const gt4_ai_car *c)
+{
+    float a = c->grip > 1.f ? c->grip : 9.81f;
+    return 2.f * sqrtf(LANE_WIDTH / a);
+}
+
+/* A4: a corner's turn-in is ahead when the current or next sections are
+   arcs (kind != 0) with a real radius. */
+static int turn_in_ahead(const gt4_ai_car *c)
+{
+    uint32_t obj;
+    int sec;
+    float d, x, y, rad;
+    int kind;
+    if (!c || !c->present)
+        return 0;
+    obj = c->car + CAR_FIELD_DRIVER_MODEL;
+    sec = (int)GT4_U8(obj + 0x1d);
+    for (int k = 0; k <= 2; k++) {
+        if (!gt4_ai_pace_section(obj, sec + k, &d, &x, &y, &rad, &kind))
+            break;
+        if (kind != 0 && fabsf(rad) > 2.f && fabsf(rad) < 200.f)
+            return 1;
+        if (k == 0 && kind == 0 && c->radius > 2.f && c->radius < 200.f)
+            return 1;
+    }
+    return 0;
 }
 
 /* The car's lateral offset from the centre of the line it is running. */
@@ -34,13 +77,20 @@ static float line_lateral(uint32_t lines, int line, float dist, float x, int *ok
     return x - q[0];
 }
 
-/* A1: sample the line ahead, the distance growing with speed. */
+/* A1: one function for the scan distance. The unset tree keeps attempt 1's
+   number; the extension scales the horizon 1.5 s at 40 km/h to 3 s at
+   250 km/h and returns speed * horizon. */
 float gt4_race_run_ai_look_ahead(const gt4_race_run *r, const gt4_ai_car *c)
 {
+    float v40 = 40.f / 3.6f, v250 = 250.f / 3.6f, horizon;
     if (!c || !c->present)
         return 0.f;
     (void)r;
-    return clampf(c->speed * 2.2f, 18.f, 90.f);
+    if (!gt4_race_run_ai_awareness_ext())
+        return clampf(c->speed * 2.2f, 18.f, 90.f);
+    horizon = 1.5f + (c->speed - v40) * (3.0f - 1.5f) / (v250 - v40);
+    horizon = clampf(horizon, 1.5f, 3.0f);
+    return c->speed * horizon;
 }
 
 /* A2: project each car 1.5..3 s forward from its speed and the line's
@@ -102,6 +152,16 @@ int gt4_race_run_ai_decide(gt4_ai_awareness *a, int i, int aggression)
         t = &a->car[c->ahead_id];
     c->look_ahead = gt4_race_run_ai_look_ahead(NULL, c);
     c->ttc = c->closing > .1f ? c->gap / c->closing : 99.f;
+    if (gt4_race_run_ai_awareness_ext()) {
+        c->lane_change_t = line_change_time(c);
+        c->ttc_warn = c->closing > .1f && c->gap < c->look_ahead &&
+                      c->ttc < c->lane_change_t;
+        c->turn_in = turn_in_ahead(c);
+    } else {
+        c->lane_change_t = 0.f;
+        c->ttc_warn = 0;
+        c->turn_in = 0;
+    }
     side_clear = c->clear_l > c->clear_r ? c->clear_l : c->clear_r;
     margin = side_clear;
     if (t && c->gap < 60.f) {
@@ -172,10 +232,14 @@ int gt4_race_run_ai_aware(gt4_race_run *r, gt4_ai_awareness *out, int aggression
         c->car = car;
         c->lines = lines;
         c->present = car != 0;
-        c->ahead_id = c->behind_id = -1;
+        c->ahead_id = c->behind_id = c->alongside_id = -1;
         c->clear_l = c->clear_r = CLEAR_MAX;
         if (!car)
             continue;
+        if (c->official)
+            out->official_n++;
+        else
+            out->phantom_n++;
         c->x = GT4_F32(car + CAR_POSITION);
         c->y = GT4_F32(car + CAR_POSITION + 8);
         c->z = -GT4_F32(car + CAR_POSITION + 4);
@@ -215,6 +279,22 @@ int gt4_race_run_ai_aware(gt4_race_run *r, gt4_ai_awareness *out, int aggression
             d2 = dx * dx + dz * dz;
             if (d2 < .25f)
                 out->contact = 1;
+            /* A4: alongside means the bodies overlap longitudinally (~1.5 m)
+               and the lateral gap is inside the track (~2 m). */
+            if (gt4_race_run_ai_awareness_ext()) {
+                float along_a = dx * sinf(a->heading) + dz * cosf(a->heading);
+                float side_a = dx * cosf(a->heading) - dz * sinf(a->heading);
+                if (fabsf(along_a) <= ALONGSIDE_LONG && fabsf(side_a) <= ALONGSIDE_LAT) {
+                    if (a->alongside_id < 0) {
+                        a->alongside_id = j;
+                        a->alongside_side = side_a;
+                    }
+                    if (b->alongside_id < 0) {
+                        b->alongside_id = i;
+                        b->alongside_side = -side_a;
+                    }
+                }
+            }
             /* nearest ahead by course progress; the pair maths is symmetric */
             if (b->progress >= a->progress) {
                 ahead = j;
@@ -278,6 +358,13 @@ int gt4_race_run_ai_aware(gt4_race_run *r, gt4_ai_awareness *out, int aggression
             c->behind_closing = hz > .01f ? (gap - pred_gap) / hz : 0.f;
         }
         gt4_race_run_ai_decide(out, i, aggression);
+        /* A3: the same pair pass feeds both types; count what it reached. */
+        if (c->ahead_id >= 0 || c->behind_id >= 0) {
+            if (c->official)
+                out->official_aware++;
+            else
+                out->phantom_aware++;
+        }
     }
     return n;
 }
