@@ -307,3 +307,30 @@ events**, no crashes.
 So the answer to "do officials get difficulty in a normal race" is: yes, and it takes two one-line gates, not
 a redesign - but at `hard` the effect is small (about 1 s on two cars). The ladder needs stronger levers than
 the behaviour masks currently provide before Ruthless means anything in a real race.
+
+## Track A, first attempt: the ladder FAILED, and the failure is the trace
+
+`MOON_AI_PACE_FRAC`, 6-car one-make R34 at Tsukuba, three runs per fraction, medians of the six car medians:
+
+| frac | median lap | delta |
+|---|---|---|
+| 0.00 | 70.21 | - |
+| 0.20 | 69.85 | **-0.36** |
+| 0.45 | 72.20 | +1.99 |
+| 0.75 | 75.59 | +5.38 |
+| 1.00 | 78.38 | +8.17 |
+
+**Not monotonic. It breaks at 0.45** - 0.20 is the only faster cell (and faster for five of six cars).
+
+The cause is in the dish's own self-check, not in the hypothesis: **the planned straight is 45.93 m/s against a
+77.77 m/s top speed**. So `v_plan` is not a minimum-time trace - it is too slow on the straights (where the
+`max(0, ...)` rule gives nothing away) and too high in the corners (where it hands the AI a target its own brake
+model cannot hold, so it overdrives and loses time). A bad plan can only cost time in both directions.
+
+What this does NOT say: nothing about whether guiding the target works, because the target was never right.
+The 0.20 cell is the tell - when the fraction is small enough to stay near the game's own numbers, five of six
+cars get faster.
+
+Next: `dish_paceA2.txt` - dense 1 m sampling instead of 30 sections, curvature smoothed, straights at top speed
+by construction, mu = 1.00 (the measured value), and the self-check is a hard gate: the dish refuses to run any
+cell until the trace passes it.
