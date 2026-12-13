@@ -1441,7 +1441,7 @@ static void lab_lap_trace(race_game *g)
     static unsigned lap0[MOON_MAX_CARS];
     unsigned f;
     int n;
-    if (!g || !g->run || !g->ai_lab)
+    if (!g || !g->run)
         return;
     f = gt4_race_run_frames(g->run);
     n = gt4_race_run_cars(g->run);
@@ -1818,7 +1818,10 @@ void race_game_draw_hud(race_game *g, double dt)
             race_hud_draw_position(g->hud, &s); /* the lab keeps position only */
         else
             race_hud_draw(g->hud, &s, g->pause ? 0.f : (float)dt); /* held with the race */
-        draw_ai_lab(g, dt);
+        if (g->ai_lab)
+            draw_ai_lab(g, dt);
+        else if (getenv("MOON_AI_LAB_TRACE"))
+            lab_lap_trace(g);
         {
             gt4_elimination_hud eh;
             if (gt4_race_run_elimination_hud(g->run, &eh)) {

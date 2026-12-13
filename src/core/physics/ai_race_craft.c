@@ -149,8 +149,17 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
     const char *log_path;
     if (!r)
         return;
-    if (!gt4_race_run_ai_lab_drive(r))
-        return; /* decisions are lab-only; normal races get sight only */
+    if (!gt4_race_run_ai_lab_drive(r)) {
+        const char *probe = getenv("MOON_AI_DRIVE_NORMAL");
+        if (!probe || !*probe) {
+            static int gate_logged;
+            if (!gate_logged) {
+                gate_logged = 1;
+                fprintf(stderr, "ai craft: normal race gate returns (lab-only, probe off)\n");
+            }
+            return; /* decisions are lab-only; normal races get sight only */
+        }
+    }
     log_path = getenv("MOON_CRAFT_LOG");
     if (craft_run != r) {
         if (craft_log)
