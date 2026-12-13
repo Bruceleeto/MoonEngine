@@ -385,3 +385,33 @@ the game's 1.29-grip corner target, and its straight target is above what the ca
 turn the measured 4.5 s of headroom into pace, the target has to be raised *above* what `section_speed`
 already gives in the corners (or the AI has to be made to use the grip it is given), not replaced by a lower
 mu limit.
+
+## Track A, second attempt: the probe is a NO-OP, and that is the real finding
+
+Fixed trace (dense sampling, mu = 1.00, self-check gating). Ladder, medians of the six car medians:
+
+| frac | median lap | delta |
+|---|---|---|
+| 0.00 | 70.06 | - |
+| 0.20 | 70.75 | +0.69 |
+| 0.45 | 70.52 | +0.46 |
+| 0.75 | 70.21 | +0.15 |
+| 1.00 | 70.65 | +0.59 |
+
+Still not monotonic - but for a reason that changes the whole design, and Sanji measured it: **the handed target
+moves by at most ~1.0 m/s across the lap.** Because `section_speed()` already computes its corner target with
+mu = 1.29, while our plan uses mu = 1.00 (the value the AI actually achieves). So in every corner `v_plan <
+v_game` and `max(0, ...)` hands the AI nothing; on the straight both are already at the car's 77.77 cap
+(unreachable - the field tops out around 48.8 m/s on this track). The 0.45 cliff is car 5 losing 7 s to traffic,
+not to guidance.
+
+### What this actually means
+
+The "4.5 s of headroom" was never headroom in the *target*. The AI's target is already optimistic - it asks for
+1.29-grip corner speeds - and the car **does not reach it**, delivering about 1.00 grip. So the time is lost in
+**execution** (how it brakes, how much it lifts, how the throttle ratio is applied), not in what it aims for.
+
+Consequence: **Track A cannot buy pace by construction.** Raising a target the car already cannot reach changes
+nothing, and no ladder built on it can be monotonic. Track B - our own pedals and brakes, GT4's own physics -
+is now the only route with headroom. The 4.5 s number stands as a description of the execution gap; it must not
+be quoted as "available by tuning the target".
