@@ -14,7 +14,6 @@ One list, so nothing gets lost. Status is honest: running / queued / parked / bl
 | 8 | Vulkan capability probe (what each device really supports) | RECIPE WRITTEN | `~/.hermes/recipes/moon-vk-version-probe.txt` |
 | 9 | Per-car profile-field re-test (the only thing that could revive D3) | OPTIONAL, captain's call | one dish, one car from the pool |
 | 10 | Wall media pack rename (`badapple.bpack` -> `wall.bpack`) on Shiro and Baki | BLOCKED: both machines offline | - |
-| 11 | Phantoms rendered with real bodies (P4 - today they are invisible drivers) | QUEUED after #3 | `/tmp/dish_phantom_body.txt` |
 | 12 | Difficulty as a product setting: vanilla/easy/medium/hard/ruthless in OPTIONS, officials + phantoms, one deliberate mistake kind | QUEUED after #11 | `/tmp/dish_difficulty_ladder.txt` |
 | 13 | Fix `launcher_tests` (pre-existing undefined `moon_http_get`, `launcher_update_newer`) | QUEUED after #6 | `/tmp/dish_tests_fix.txt` |
 | 14 | Phantom championship rows (save format: six 16-byte rows at `context+0x30..0x8F`) | PARKED - needs the captain's call on the save change | design in `docs/PHANTOM-STATE-2026-12-13.md` |

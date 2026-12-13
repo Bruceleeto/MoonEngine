@@ -8,7 +8,7 @@ owns each gap. Status is from reading the code today, not from memory.
 | P1 | one field-wide difficulty | built | - |
 | P2 | officials never converted | built | - |
 | P3 | phantom physics 1:1 | built (0.2%/0.8% measured) | - |
-| P4 | phantom body rendered | partial | phantom visual dish |
+| P4 | phantom body rendered | **built** (`race_view_set_opponents(..., n + phantoms)`, phantom labels/colours, `phantom draw:` counter at `race_game.c:4842`) | - |
 | P5 | phantom identity | NOT built (spares exist: 24/30/24 unused) | `dish_phantom_build` |
 | P6 | phantoms on first lab launch | partial | phantom polish |
 | P7 | phantom engine audio | built | - |
