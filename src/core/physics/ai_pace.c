@@ -1,11 +1,23 @@
 /* Planned minimum-time target for GT4's own AI line.  This only changes the
    speed the AI is handed (OF(0x28)); physics, throttle and brake stay GT4's. */
 #include "ai_pace.h"
+#include "assist_line.h"
 #include "car.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* One grip for the whole trace, measured from the AI's own apex speeds:
+   at genuine apexes it uses mu 1.00 of the 1.29 the game reports. */
+static const float PACE_MU = 1.00f;
+static const float PACE_G = 9.81f;
+/* Three-point circumradius arm and the acceleration budget, as the reference
+   tool (tools/ai_speed_profile.py) uses them. */
+static const int PACE_SPAN = 6;
+static const float PACE_ACCEL = 0.55f;
+/* A straight is curvature below this (radius > 10 km). */
+static const float PACE_STRAIGHT_K = 1e-4f;
 
 static float pace_frac;
 static int pace_parsed, pace_set;
@@ -13,9 +25,13 @@ static int pace_logged[16];
 
 typedef struct {
     uint32_t lines, params;
-    int index, count;
+    int index;      /* sparse AI-line index */
+    int count;      /* dense samples */
+    int sections;   /* sparse AI-line points */
+    int *section_idx;
     float *v;
-    float top, length;
+    float top, length, lap_time;
+    int done, ok;
 } pace_plan;
 
 static pace_plan plan;
@@ -37,167 +53,254 @@ static void pace_parse(void)
         pace_frac = 1.f;
 }
 
-static float pace_curvature(const float *x, const float *y, int n, int i)
+/* 3-point circumradius on the dense trace: p[i-span], p[i], p[i+span] in the
+   horizontal plane (the export's x and z). 0 on collinear points. */
+static float pace_curvature(const gt4_ai_line_point *p, int n, int i, int span)
 {
-    int a = (i - 1 + n) % n, b = i, c = (i + 1) % n;
-    float abx = x[b] - x[a], aby = y[b] - y[a];
-    float bcx = x[c] - x[b], bcy = y[c] - y[b];
-    float cax = x[a] - x[c], cay = y[a] - y[c];
-    float ab = sqrtf(abx * abx + aby * aby);
-    float bc = sqrtf(bcx * bcx + bcy * bcy);
-    float ca = sqrtf(cax * cax + cay * cay);
+    int a = (i - span + n) % n, b = i, c = (i + span) % n;
+    float abx = p[b].x - p[a].x, abz = p[b].z - p[a].z;
+    float bcx = p[c].x - p[b].x, bcz = p[c].z - p[b].z;
+    float cax = p[a].x - p[c].x, caz = p[a].z - p[c].z;
+    float ab = sqrtf(abx * abx + abz * abz);
+    float bc = sqrtf(bcx * bcx + bcz * bcz);
+    float ca = sqrtf(cax * cax + caz * caz);
     float cross, denom;
     if (ab < 1e-6f || bc < 1e-6f || ca < 1e-6f)
         return 0.f;
-    cross = abx * bcy - aby * bcx;
+    cross = abx * bcz - abz * bcx;
     denom = ab * bc * ca;
     if (fabsf(denom) < 1e-12f)
         return 0.f;
     return 2.f * cross / denom;
 }
 
+/* Metres from sample i to the next one, from the line's own distance field. */
+static float pace_ds(const gt4_ai_line_point *p, int n, int i, float length)
+{
+    float a = p[i].distance, b, ds;
+    b = i + 1 < n ? p[i + 1].distance : p[0].distance + length;
+    ds = b - a;
+    if (ds <= 0.f)
+        ds += length;
+    if (ds <= 1e-4f || ds > length * .5f)
+        ds = 1.f;
+    return ds;
+}
+
+static void pace_free(void)
+{
+    free(plan.v);
+    free(plan.section_idx);
+    plan.v = NULL;
+    plan.section_idx = NULL;
+}
+
+/* Dense minimum-time trace along the AI's own line.  The line is sampled at
+   ~1 m with the game's own arc-aware interpolator (gt4_ai_line_export), so a
+   straight is straight and a hairpin is the arc it is authored as. */
 static int pace_build(uint32_t obj)
 {
     uint32_t lines = 0, params = 0;
-    int index = 0, count = 0;
-    float top = 0.f, length = 0.f;
-    float *d, *x, *y, *grip, *k, *v, *tmp;
-    int straight = -1, hairpin = -1, ok = 1;
-    float hairpin_r = 1e30f;
+    int index = 0, sections = 0, active = -1;
+    float top = 0.f, length = 0.f, lap = 0.f;
+    gt4_ai_line_point *pts = NULL;
+    float *k = NULL, *v = NULL, *tmp = NULL;
+    int *secidx = NULL;
+    int n = 0, cap, ok = 1;
+    int straight_len = 0, straight_start = 0, hairpin = -1;
+    float hairpin_k = 0.f, straight_v = 0.f, hairpin_v = 0.f, hairpin_lim = top;
 
-    count = gt4_ai_pace_info(obj, &lines, &index, &count, &params, &top, &length);
-    if (count < 3)
+    sections = gt4_ai_pace_info(obj, &lines, &index, &sections, &params, &top, &length);
+    if (sections < 3 || !(length > 1.f) || !(top > 1.f))
         return 0;
-    if (plan.v && plan.lines == lines && plan.index == index && plan.count == count &&
+    if (plan.done && plan.lines == lines && plan.index == index && plan.sections == sections &&
         plan.params == params)
-        return 1;
-    free(plan.v);
-    plan.v = NULL;
-    d = calloc((size_t)count, sizeof *d);
-    x = calloc((size_t)count, sizeof *x);
-    y = calloc((size_t)count, sizeof *y);
-    grip = calloc((size_t)count, sizeof *grip);
-    k = calloc((size_t)count, sizeof *k);
-    v = calloc((size_t)count, sizeof *v);
-    tmp = calloc((size_t)count, sizeof *tmp);
-    if (!d || !x || !y || !grip || !k || !v || !tmp)
+        return plan.ok;
+
+    pace_free();
+    plan.done = 0;
+    plan.ok = 0;
+
+    cap = (int)length + 8;
+    pts = calloc((size_t)cap, sizeof *pts);
+    if (!pts)
         goto fail;
-    for (int i = 0; i < count; i++) {
-        int kind = 0;
-        float r = 0.f, g = 0.f;
-        if (!gt4_ai_pace_section(obj, i, &d[i], &x[i], &y[i], &r, &kind))
-            goto fail;
-        if (!gt4_ai_pace_grip(obj, i, &r, &g) || !(g > .01f))
-            g = 9.81f;
-        grip[i] = g;
-        if (kind == 0 && straight < 0)
-            straight = i;
-        if (kind != 0 && fabsf(r) > .5f && fabsf(r) < hairpin_r) {
-            hairpin_r = fabsf(r);
-            hairpin = i;
-        }
-    }
-    for (int i = 0; i < count; i++)
-        k[i] = fabsf(pace_curvature(x, y, count, i));
+    n = gt4_ai_line_export(lines, index, pts, cap, &active);
+    if (n < 8)
+        goto fail;
+
+    k = calloc((size_t)n, sizeof *k);
+    v = calloc((size_t)n, sizeof *v);
+    tmp = calloc((size_t)n, sizeof *tmp);
+    secidx = calloc((size_t)sections, sizeof *secidx);
+    if (!k || !v || !tmp || !secidx)
+        goto fail;
+
+    for (int i = 0; i < n; i++)
+        k[i] = fabsf(pace_curvature(pts, n, i, PACE_SPAN));
     for (int pass = 0; pass < 3; pass++) {
-        for (int i = 0; i < count; i++)
-            tmp[i] = (k[(i - 1 + count) % count] + 2.f * k[i] + k[(i + 1) % count]) * .25f;
-        memcpy(k, tmp, (size_t)count * sizeof *k);
+        for (int i = 0; i < n; i++)
+            tmp[i] = (k[(i - 1 + n) % n] + 2.f * k[i] + k[(i + 1) % n]) * .25f;
+        memcpy(k, tmp, (size_t)n * sizeof *k);
     }
-    for (int i = 0; i < count; i++) {
+
+    for (int i = 0; i < n; i++) {
         float lim = top;
         if (k[i] > 1e-9f) {
-            lim = sqrtf(grip[i] / k[i]);
+            lim = sqrtf(PACE_MU * PACE_G / k[i]);
             if (lim > top)
                 lim = top;
         }
         v[i] = lim;
     }
-    for (int pass = 0; pass < 2; pass++) {
-        for (int i = count - 1; i >= 0; i--) {
-            int nx = (i + 1) % count;
-            float ds = d[nx] - d[i];
-            if (ds <= 0.f)
-                ds += length;
-            if (ds <= 0.f)
-                ds = 1.f;
-            float lim = sqrtf(v[nx] * v[nx] + 2.f * grip[i] * ds);
+
+    /* Backward braking pass: arrive at the next sample's limit in time. */
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = n - 1; i >= 0; i--) {
+            int nx = (i + 1) % n;
+            float ds = pace_ds(pts, n, i, length);
+            float lim = sqrtf(v[nx] * v[nx] + 2.f * PACE_MU * PACE_G * ds);
             if (lim < v[i])
                 v[i] = lim;
         }
-    }
-    for (int pass = 0; pass < 2; pass++) {
-        for (int i = 0; i < count; i++) {
-            int nx = (i + 1) % count;
-            float ds = d[nx] - d[i];
-            if (ds <= 0.f)
-                ds += length;
-            if (ds <= 0.f)
-                ds = 1.f;
-            float lim = sqrtf(v[nx] * v[nx] + 2.f * .55f * grip[i] * ds);
+    /* Forward acceleration pass, same walk as the reference tool. */
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < n; i++) {
+            int nx = (i + 1) % n;
+            float ds = pace_ds(pts, n, i, length);
+            float lim = sqrtf(v[nx] * v[nx] + 2.f * PACE_ACCEL * PACE_MU * PACE_G * ds);
             if (lim < v[i])
                 v[i] = lim;
         }
+
+    /* Map each sparse AI section to the dense sample at its own distance. */
+    for (int s = 0; s < sections; s++) {
+        float d = 0.f, best = 1e30f;
+        int at = 0;
+        if (!gt4_ai_pace_section(obj, s, &d, NULL, NULL, NULL, NULL))
+            goto fail;
+        for (int i = 0; i < n; i++) {
+            float delta = fabsf(d - pts[i].distance);
+            if (delta > length * .5f)
+                delta = length - delta;
+            if (delta < best) {
+                best = delta;
+                at = i;
+            }
+        }
+        secidx[s] = at;
     }
-    plan.lines = lines;
-    plan.params = params;
-    plan.index = index;
-    plan.count = count;
-    plan.top = top;
-    plan.length = length;
-    plan.v = v;
-    v = NULL;
+
+    /* Self-check 1: the longest straight must reach the top speed. */
     {
-        int true_straight = -1;
-        for (int i = 0; i < count; i++)
-            if (gt4_ai_pace_section(obj, i, NULL, NULL, NULL, NULL, &straight) && straight == 0 &&
-                k[i] < .005f) {
-                true_straight = i;
-                break;
+        int cur = 0, start = 0;
+        for (int i = 0; i < 2 * n; i++) {
+            if (k[i % n] < PACE_STRAIGHT_K) {
+                if (!cur)
+                    start = i;
+                cur++;
+                if (cur > straight_len) {
+                    straight_len = cur;
+                    straight_start = start;
+                }
+            } else {
+                cur = 0;
             }
-        if (true_straight >= 0) {
-            float lim = top;
-            if (k[true_straight] > 1e-9f)
-                lim = sqrtf(grip[true_straight] / k[true_straight]);
-            if (lim > top)
-                lim = top;
-            if (fabsf(lim - top) > .5f) {
-                fprintf(stderr, "ai pace check: straight lim=%.2f top=%.2f FAIL\n", (double)lim,
-                        (double)top);
-                ok = 0;
-            }
-            straight = true_straight;
         }
-    }
-    if (hairpin >= 0) {
-        float lim = top;
-        if (k[hairpin] > 1e-9f)
-            lim = sqrtf(grip[hairpin] / k[hairpin]);
-        if (lim > top)
-            lim = top;
-        if (fabsf(plan.v[hairpin] - lim) > 1.5f) {
-            fprintf(stderr, "ai pace check: hairpin v=%.2f want=%.2f FAIL\n",
-                    (double)plan.v[hairpin], (double)lim);
+        for (int j = 0; j < straight_len; j++) {
+            float sv = v[(straight_start + j) % n];
+            if (sv > straight_v)
+                straight_v = sv;
+        }
+        if (straight_len < 40 || fabsf(straight_v - top) > .1f) {
+            fprintf(stderr,
+                    "ai pace check: FAIL mu=%.2f straight len=%dm max=%.2f top=%.2f\n",
+                    (double)PACE_MU, straight_len, (double)straight_v, (double)top);
             ok = 0;
         }
     }
-    fprintf(stderr, "ai pace check: %s straight=%d hairpin=%d\n", ok ? "PASS" : "FAIL", straight,
-            hairpin);
-    free(d);
-    free(x);
-    free(y);
-    free(grip);
+
+    /* Self-check 2: the hairpin must sit on sqrt(mu*g*R). */
+    for (int i = 0; i < n; i++)
+        if (k[i] > hairpin_k) {
+            hairpin_k = k[i];
+            hairpin = i;
+        }
+    if (hairpin >= 0 && hairpin_k > 1e-9f) {
+        hairpin_lim = sqrtf(PACE_MU * PACE_G / hairpin_k);
+        if (hairpin_lim > top)
+            hairpin_lim = top;
+        hairpin_v = v[hairpin];
+        if (fabsf(hairpin_v - hairpin_lim) > .5f) {
+            fprintf(stderr,
+                    "ai pace check: FAIL mu=%.2f hairpin R=%.1f v=%.2f want=%.2f\n",
+                    (double)PACE_MU, (double)(1.f / hairpin_k), (double)hairpin_v,
+                    (double)hairpin_lim);
+            ok = 0;
+        }
+    } else {
+        fprintf(stderr, "ai pace check: FAIL mu=%.2f no hairpin found\n", (double)PACE_MU);
+        ok = 0;
+    }
+
+    /* Self-check 3: one lap of this trace must be a lap, not a fantasy. */
+    for (int i = 0; i < n; i++) {
+        float ds = pace_ds(pts, n, i, length);
+        lap += ds / (v[i] > .1f ? v[i] : .1f);
+    }
+    if (lap < 55.f || lap > 66.f) {
+        fprintf(stderr, "ai pace check: FAIL mu=%.2f lap=%.2fs not in 55..66\n",
+                (double)PACE_MU, (double)lap);
+        ok = 0;
+    }
+
+    fprintf(stderr,
+            "ai pace check: %s mu=%.2f samples=%d straight=%dm@%.0f v=%.2f/%.2f "
+            "hairpin R=%.1f v=%.2f/%.2f lap=%.2fs line=%d\n",
+            ok ? "PASS" : "FAIL", (double)PACE_MU, n, straight_len,
+            straight_len ? pts[straight_start % n].distance : 0.0, (double)straight_v,
+            (double)top, hairpin >= 0 ? (double)(1.f / (hairpin_k > 1e-9f ? hairpin_k : 1.f)) : 0.0,
+            (double)hairpin_v, (double)hairpin_lim, (double)lap, active);
+
+    plan.lines = lines;
+    plan.params = params;
+    plan.index = index;
+    plan.sections = sections;
+    plan.count = n;
+    plan.top = top;
+    plan.length = length;
+    plan.lap_time = lap;
+    plan.section_idx = secidx;
+    plan.done = 1;
+    plan.ok = ok;
+    if (!ok) {
+        free(v);
+        free(k);
+        free(tmp);
+        free(pts);
+        return 0;
+    }
+    plan.v = v;
+    v = NULL;
     free(k);
     free(tmp);
+    free(pts);
     return 1;
+
 fail:
-    free(d);
-    free(x);
-    free(y);
-    free(grip);
+    free(pts);
     free(k);
-    free(tmp);
     free(v);
+    free(tmp);
+    free(secidx);
+    pace_free();
+    plan.lines = lines;
+    plan.params = params;
+    plan.index = index;
+    plan.sections = sections;
+    plan.count = 0;
+    plan.done = 1;
+    plan.ok = 0;
     return 0;
 }
 
@@ -211,20 +314,21 @@ float gt4_ai_pace_target(uint32_t obj, int sec, float v_game)
         return v_game;
     car = GT4_U32(obj + 0xe8);
     player = (int)GT4_U8(car + CAR_PLAYER);
-    if (!plan.v || plan.lines != GT4_U32(obj + 0xec) || plan.params != GT4_U32(car + CAR_PARAMS)) {
+    if (!plan.v || plan.lines != GT4_U32(obj + 0xec) || plan.index != (int)GT4_U8(obj + 0x1c) ||
+        plan.params != GT4_U32(car + CAR_PARAMS)) {
         if (!pace_build(obj))
             return v_game;
     }
     if (player >= 0 && player < 16 && !pace_logged[player]) {
         pace_logged[player] = 1;
-        fprintf(stderr, "ai pace: frac=%.2f plan=%d sections\n", (double)pace_frac,
-                plan.count);
+        fprintf(stderr, "ai pace: frac=%.2f plan=%d samples (%d sections) lap=%.2fs\n",
+                (double)pace_frac, plan.count, plan.sections, (double)plan.lap_time);
     }
-    if (plan.count <= 0)
+    if (plan.count <= 0 || !plan.v || !plan.section_idx)
         return v_game;
-    if (sec < 0 || sec >= plan.count)
+    if (sec < 0 || sec >= plan.sections)
         sec = 0;
-    vp = plan.v[sec];
+    vp = plan.v[plan.section_idx[sec]];
     if (vp > v_game)
         return v_game + pace_frac * (vp - v_game);
     return v_game;

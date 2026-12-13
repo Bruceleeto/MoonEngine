@@ -334,3 +334,54 @@ cars get faster.
 Next: `dish_paceA2.txt` - dense 1 m sampling instead of 30 sections, curvature smoothed, straights at top speed
 by construction, mu = 1.00 (the measured value), and the self-check is a hard gate: the dish refuses to run any
 cell until the trace passes it.
+
+## Track A, second attempt: the trace is right, the ladder is still flat
+
+`ai_pace.c` now builds the plan on a dense 1 m trace of the AI's own line (`gt4_ai_line_export`, the game's
+arc-aware `line_at`), not the 30 sparse control points. Curvature is a 3-point circumradius (`span 6`),
+smoothed 3 x [1 2 1]/4; `v_limit = sqrt(mu*g*R)` capped at `params+0xfd8`; backward brake and forward accel
+walk the table by its own distance spacing; `mu = 1.00` is a printed constant. Hooks still apply the same
+`v_game + frac * max(0, v_plan - v_game)` at the four `OF(0x28)` sites.
+
+The self-check passes on every build and every car (line 6 and line 1):
+`PASS mu=1.00 samples=2115 straight=400m@1313 v=77.77/77.77 hairpin R=21.1 v=14.40/14.40 lap=61.39s`.
+Straight = top within 0.1, hairpin = sqrt(mu*g*R) within 0.5, one-lap plan 61.39 s (55..66 gate).
+
+Ladder: 6-car one-make R34 at Tsukuba, 3 runs per fraction, 2 laps, lap-2 medians.
+
+| car | 0.00 | 0.20 | 0.45 | 0.75 | 1.00 |
+|---|---|---|---|---|---|
+| 0 | 95.39 | 94.86 (-0.53) | 94.71 (-0.68) | 94.86 (-0.53) | 94.63 (-0.76) |
+| 1 | 64.94 | 65.23 (+0.29) | 65.01 (+0.07) | 65.19 (+0.25) | 65.13 (+0.19) |
+| 2 | 68.23 | 68.56 (+0.33) | 68.51 (+0.28) | 68.53 (+0.30) | 68.48 (+0.25) |
+| 3 | 68.76 | 68.73 (-0.03) | 68.75 (-0.01) | 68.69 (-0.07) | 68.64 (-0.12) |
+| 4 | 78.41 | 72.94 (-5.47) | 72.29 (-6.12) | 71.73 (-6.68) | 72.66 (-5.75) |
+| 5 | 71.36 | 72.76 (+1.40) | 78.38 (+7.02) | 72.44 (+1.08) | 73.03 (+1.67) |
+
+Median of the six car medians: **0.00 70.06; 0.20 70.75 (+0.69); 0.45 70.52 (+0.46); 0.75 70.21 (+0.15);
+1.00 70.65 (+0.59)**. Run-level six-car median spans: 0.33 / 0.27 / 0.16 / 0.16 / 0.36 s.
+
+**Still not monotonic.** No nonzero fraction beats 0.00; 0.75 is the least-bad (+0.15 s) and 0.20 the first
+break (+0.69 s). The field is split: car 4 gains 5.5-6.7 s, car 5 loses 1.1-7.0 s, the rest sit inside the
+run spread.
+
+**Why it is flat: the plan barely differs from the game's own target.** The probe's target is logged as
+`watch: ... tgt=`. At frac 0.00 it is `v_game`, at 1.00 it is `v_plan` wherever the plan is higher. Across the
+lap the median target moves at most ~1.0 m/s (hairpin windows +0.3..+0.6; one straight window +1.0). The
+reason is mu: the game's `section_speed` already asks for the 1.29 grip, while the plan uses the measured 1.00,
+so in corners `v_plan < v_game` and `max(0, ...)` gives nothing. The only place the plan is higher is the
+straight, where both are already the 77.77 cap - but the field's measured top speed is only ~48.8 m/s on this
+track, so that straight target is unreachable by either side.
+
+**Break point.** The extreme is car 5 at 0.45: 78.38 s vs 71.36 s, reproducible in all three runs. Its watch
+speed in `d=60..160 m` collapses to a constant 20.81 m/s (74 samples) while the handed target there is
+30.1 m/s vs 29.7 m/s at 0.00 - a +0.4 m/s plan, not an overdrive. The identical three-run speed says it is
+traffic/contact, not the trace; the target the AI was given never asked for more than ~1 m/s anywhere. So the
+ladder is not measuring guidance headroom, it is measuring a near-no-op plus race incidents.
+
+Conclusion: the dense trace is correct and the hard gate passes, so the first attempt's diagnosis is fixed.
+The ladder still fails, but for a different reason: with mu = 1.00 and this write rule, `v_plan` cannot exceed
+the game's 1.29-grip corner target, and its straight target is above what the car can physically reach. To
+turn the measured 4.5 s of headroom into pace, the target has to be raised *above* what `section_speed`
+already gives in the corners (or the AI has to be made to use the grip it is given), not replaced by a lower
+mu limit.
