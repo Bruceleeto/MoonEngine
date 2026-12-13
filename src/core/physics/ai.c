@@ -953,7 +953,7 @@ enum {
 static struct {
     int parsed, kind, car;
     int win, field, phase, lap, off, first, init;
-    float orig, mult, prev, entry_d, mid_d;
+    float orig, mult, prev, entry_d, mid_d, target_r;
 } mistake;
 static unsigned model_frame;
 
@@ -1042,7 +1042,7 @@ static void mistake_tick(uint32_t obj, uint32_t car, uint32_t prof)
         for (int i = 0; i < n; i++) {
             uint32_t pt = line_point(&l, i);
             float r = GT4_F32(pt + 0x18);
-            if (GT4_U8(pt) != 0 && fabsf(r) > 1.f) {
+            if (GT4_U8(pt) != 0 && fabsf(r) > 1.f && fabsf(r) < 40.f) {
                 float d0 = GT4_F32(pt + 0x14);
                 float d1 = GT4_F32(line_point(&l, (i + 1) % n) + 0x14);
                 if (d1 <= d0)
@@ -1050,6 +1050,7 @@ static void mistake_tick(uint32_t obj, uint32_t car, uint32_t prof)
                 mistake.first = i;
                 mistake.entry_d = d0;
                 mistake.mid_d = (d0 + d1) * .5f;
+                mistake.target_r = fabsf(r);
                 break;
             }
         }
@@ -1057,6 +1058,11 @@ static void mistake_tick(uint32_t obj, uint32_t car, uint32_t prof)
         mistake.lap = -1;
         mistake.phase = 0;
         mistake.prev = 0.f;
+        if (mistake.first < 0)
+            fprintf(stderr, "ai mistake target: none\n");
+        else
+            fprintf(stderr, "ai mistake target: corner=%d s=%.1f R=%.1f\n", mistake.first,
+                    (double)mistake.entry_d, (double)mistake.target_r);
     }
     if (mistake.first < 0)
         return;
