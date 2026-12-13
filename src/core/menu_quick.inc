@@ -622,7 +622,7 @@ int menu_take_quick_command(menu *m, char *out, size_t size)
 static int quick_index(int argc, const ah_val *argv)
 {
     int i = argc && ah_is_num(argv[0]) ? (int)ah_num(argv[0]) : -1;
-    return i >= 0 && i < quick_race.entries && i < 6 ? i : -1;
+    return i >= 0 && i < quick_race.entries && i < MOON_MAX_CARS ? i : -1;
 }
 /* 001109D4 calls 00445880 after garage construction (paint starts at
    zero): an index >= the linked VARIATION row count is rejected, keeping
@@ -667,14 +667,16 @@ static int nat_quick_car(ah_vm *vm, ah_obj *self, void *d, int argc, const ah_va
     int which = (int)(intptr_t)d, i = quick_index(argc, argv);
     if (which == 0) {
         *ret = ah_int(i < 0 ? 0
-                            : (quick_race.championship ? quick_race.total_points[i]
-                                                       : quick_race.grid[i].power));
+                            : (quick_race.championship
+                                   ? (i < MOON_CONDUCTOR_CARS ? quick_race.total_points[i] : 0)
+                                   : quick_race.grid[i].power));
         return 0;
     }
     if (which == 1) {
         *ret = ah_int(i < 0 ? 0
-                            : (quick_race.championship ? quick_race.round_points[i]
-                                                       : quick_race.grid[i].weight));
+                            : (quick_race.championship
+                                   ? (i < MOON_CONDUCTOR_CARS ? quick_race.round_points[i] : 0)
+                                   : quick_race.grid[i].weight));
         return 0;
     }
     if (which == 2) {

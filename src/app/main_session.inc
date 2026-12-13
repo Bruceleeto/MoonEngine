@@ -192,14 +192,19 @@ static int career_race_result(race_game *game, menu *career, menu *quick)
                                        class_n > 0 ? class_order : order,
                                        class_n > 0 ? (unsigned)class_n : 6, hud.finished,
                                        (const int8_t *)rules->driver_points);
-        /* The record and the displayed place clamp to the six-row board;
-           prize and points above already used the true classification place. */
-        int display_position = position < 6 ? position : 5;
+        /* The record keeps the true classification place for 7th and worse;
+           the results board carries one row per classified car. The record's
+           best-place field is four bits (career_original.c:349), so places
+           1..16 are exact and 17th or worse saturates to 15 (16th) instead of
+           wrapping to a false win. The per-place statistics counters hold only
+           1st..6th (the seven-entry save array), so 7th or worse is not
+           counted there. */
+        int record_position = position < 16 ? position : 15;
         int16_t units;
         memcpy(&units, career_race.row + 0x2c, 2);
         if (!menu_apply_championship_result(
                 career, career_race.race, career_race.series, hud.finished,
-                career_race.round + 1 == career_race.rounds, display_position, hud.best_lap,
+                career_race.round + 1 == career_race.rounds, record_position, hud.best_lap,
                 race_game_driver_mode(game), hud.aspec_points, prize, career_race.points, units,
                 &career_race.award, &career_race.grand_prize))
             return 0;
@@ -217,7 +222,7 @@ static int career_race_result(race_game *game, menu *career, menu *quick)
             q.round_points[i] =
                 (int32_t)((uint32_t)career_race.points[driver] - (uint32_t)before[driver]);
         }
-        q.player = display_position;
+        q.player = position;
         snprintf(q.race, sizeof q.race, "%s", career_race.race);
         q.finished = 1;
         q.prize = career_race.award;

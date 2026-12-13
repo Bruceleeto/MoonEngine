@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include "career_license.h"
 
+#include "race_limits.h"
 #include "ui.h"
 #include "race_display.h"
 #include "vol.h"
@@ -221,11 +222,13 @@ int menu_race_entries(menu *m, const char **cars, int *colors, int max);
 typedef struct {
     char course[32];
     int entries, player;
+    /* One row per car in the classification, phantoms included, so a finish
+       beyond the original six keeps its own row and its true place. */
     struct {
         char car[32];
         int color, power, weight;
         uint32_t time;
-    } grid[6];
+    } grid[MOON_MAX_CARS];
     int tire;
     /* 00111B50: the player's gearbox top speed (setup +0x12A) and its
        TRANSMISSION range (+0x26/+0x27), 0 when not adjustable */

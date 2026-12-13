@@ -2791,8 +2791,49 @@ int race_game_quick_points(const race_game *g, menu_quick_race *grid, const int3
 int race_game_quick_results(const race_game *g, menu_quick_race *grid)
 {
     menu_quick_race initial;
+    if (!race_game_quick_grid(g, &initial))
+        return 0;
+    int phantoms = g->run ? gt4_race_run_phantom_count(g->run) : 0;
+    if (phantoms) {
+        /* A phantom field keeps one row per car in the merged classification,
+           so a finish beyond the original six shows its own place and time
+           instead of folding onto the six-row official board. */
+        gt4_race_entrant ents[MOON_MAX_CARS];
+        int n = gt4_race_run_classification(g->run, ents, MOON_MAX_CARS);
+        if (n <= 0 || n > MOON_MAX_CARS)
+            return 0;
+        int official = gt4_race_run_cars(g->run);
+        *grid = initial;
+        grid->entries = n;
+        for (int i = 0; i < n; i++) {
+            if (ents[i].id < official) {
+                gt4_race_hud hud;
+                if (!gt4_race_run_hud(g->run, ents[i].id, &hud) || hud.grid_slot < 0 ||
+                    hud.grid_slot >= initial.entries)
+                    return 0;
+                grid->grid[i] = initial.grid[hud.grid_slot];
+            } else {
+                int j = ents[i].id - official;
+                if (j < 0 || j >= phantoms)
+                    return 0;
+                snprintf(grid->grid[i].car, sizeof grid->grid[i].car, "%s",
+                         g->last_desc.phantom_label[j]);
+                grid->grid[i].color = g->last_desc.phantom_color[j];
+                uint32_t car = ents[i].car;
+                if (car) {
+                    uint32_t params = GT4_U32(car + CAR_PARAMS);
+                    grid->grid[i].power = (int)gt4_engine_peak_power(params, car + CAR_ENGINE_WEAR);
+                    grid->grid[i].weight = (int)GT4_F32(params + PARAMS_MASS) - 70;
+                }
+            }
+            grid->grid[i].time = gt4_career_grid_time(ents[i].finished, ents[i].finish_time);
+            if (ents[i].id == 0)
+                grid->player = i;
+        }
+        return 1;
+    }
     uint8_t order[MOON_CONDUCTOR_CARS];
-    if (!race_game_quick_grid(g, &initial) || race_game_finish_order(g, order) != initial.entries)
+    if (race_game_finish_order(g, order) != initial.entries)
         return 0;
     *grid = initial;
     /* 00114390 walks 003B6FD0's result list, not the initial grid.
