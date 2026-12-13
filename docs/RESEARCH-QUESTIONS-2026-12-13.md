@@ -141,3 +141,28 @@ must consult it — must be the ONE layer, not a patch per screen.
 3. **Does a phantom need to win a championship**, or is beating you in a single race enough for v1?
 4. **Contact**: must phantoms collide with you believably, or is "ghost that races" acceptable at first?
 5. **Difficulty applies to officials too**, or only to phantoms (so the disc's own races stay untouched)?
+
+---
+
+# VERDICTS (after the overnight experiments, 2026-12-13)
+
+| # | question | paths offered | verdict now |
+|---|---|---|---|
+| Q1 | how a phantom exists | A second conductor (current) · B reuse official slots · C native mini-sim · D widen classification only | **A + D**. Widening the guest conductor stays rejected (218 sites, measured). B kept as the emergency fallback. C rejected: a phantom that does not use the disc's physics is a different game. UNTESTED end-to-end. |
+| Q2 | why phantoms are parked on a rolling start | A call the guest start routine · B copy an official's start state · C fake a speed · D diff live state | **D first, then A**. Evidence beats theory here, and last night proved how expensive a wrong guess is. Still OPEN - nobody has run the diff yet. |
+| Q3 | what GT4's AI actually reads | A read the decomp · B find it by behaviour · C ask the data · D compare two races | **ANSWERED.** `section_speed()` derives the target from tyres, grip balance and section radius, writes it to `OF(0x28)`, and that variable is what the AI drives to. The 22-cell field sweep proved the profile fields cannot buy pace. So: the target is the lever. |
+| Q4 | what difficulty changes | A pace multiplier · B behaviour knobs · C rubberband · D field composition · E player handicaps | **DECIDED by the captain:** a pace budget (20/45/75/100 % of the measured 4.5 s) plus mistakes. B is inert (measured). C is out - he calls rubber-banding a bug. D stays as the phantom lever. E refused. |
+| Q5 | does GT4 rubberband already | A measure it · B read the code · C feel it | **OPEN, deprioritised.** Nothing depends on it any more: the ladder is a budget of real pace, so if the disc already rubberbands we simply do not add more. |
+| Q6 | where phantom identities come from | A borrow from the disc's opponent pool · B generate and store · C suffix official identities | **OPEN - dish queued** (`/tmp/dish_phantom_id.txt`): count the opponent lists' entries and read where name/colour come from, file:line. A if the pool has spares, else B. C rejected: it still merges rows. |
+| Q7 | how phantom points survive the save | A extend the six-deep arrays · B side table merged at read · C race-only phantoms | **DECIDED: B.** No array extension (the guest writes those arrays). C is the documented fallback if B stalls. Not built. |
+| Q8 | smallest shippable step | A phantoms that roll · B classified in the race only · C full parity | **A → B → C, in that order.** And before any of it, Wall 1 (identity), because a clone cannot be classified honestly. |
+
+## Where the two big lanes stand
+
+**Better AI (pace).** Measured and designed: the disc's knobs are inert, the AI uses 78 % of its grip, and the
+prize on its own line is ~4.5 s a lap. Track A (guide the target) is running now; track B (our own pedals) is
+next, and the ladder is built from whichever wins. Everything else - mistakes, defence - waits on that number.
+
+**Phantoms.** Design written (`docs/PHANTOM-DESIGN-2026-12-13.md`), dish queued for Wall 1. The hard facts:
+phantoms are clones, classification ranks only the official six, the position table only holds 1..6, and the
+career arrays are six deep. Each has a named fix; none of them is a conductor rewrite.
