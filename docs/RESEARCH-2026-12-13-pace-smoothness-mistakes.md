@@ -415,3 +415,40 @@ Consequence: **Track A cannot buy pace by construction.** Raising a target the c
 nothing, and no ladder built on it can be monotonic. Track B - our own pedals and brakes, GT4's own physics -
 is now the only route with headroom. The 4.5 s number stands as a description of the execution gap; it must not
 be quoted as "available by tuning the target".
+
+# Track B, first attempt: our pedals on GT4's physics (`MOON_AI_DRIVE_PEDALS`)
+
+`ai_pace.c` now also returns a plan speed at a distance (`dist` per dense sample), and `gt4_ai_apply` may
+overwrite `OF(0x34)` (throttle) and `OF(0x38)` (brake) right after the model has written them. Steering is not
+touched. Law: `need = v_plan(d + 2*speed) - speed`; `thr = clamp(need*0.35)`, `brk = clamp(-need*0.25)`, our
+pair never both down, then `out = game_out*(1-f) + ours*f`. Probe `MOON_AI_DRIVE_PEDALS=<0..1>`, default off;
+at 0 the function returns before any read/write/build, so it is stock by construction (0.00 runs printed zero
+`ai pedals:` and zero `ai pace check:` lines). Plans are cached per player, so the field no longer rebuilds the
+trace every frame.
+
+Command: 6-car one-make R34, Tsukuba, `--ai-lab --ai-lab-all hard --drive --race-course tsukuba`, 2 laps,
+3 runs per value, lap-2 times. No-env control is 3 more runs.
+
+| car | no-env | 0.00 | 0.50 | 1.00 |
+|---|---|---|---|---|
+| 0 (autopilot) | 95.06 | 95.19 | 80.38 (-14.81) | 77.21 (-17.98) |
+| 1 | 65.03 | 65.23 | 72.69 (+7.46) | 74.83 (+9.60) |
+| 2 | 68.34 | 68.61 | 72.08 (+3.47) | 75.41 (+6.80) |
+| 3 | 68.79 | 69.00 | 73.13 (+4.13) | 75.48 (+6.48) |
+| 4 | 78.58 | 78.53 | 73.56 (-4.97) | 76.79 (-1.74) |
+| 5 | 71.41 | 71.33 | 74.21 (+2.88) | 76.33 (+5.00) |
+| **median of six** | **70.10** | **70.16** | **73.34 (+3.18)** | **75.91 (+5.74)** |
+
+No-env vs 0.00 per-car deltas are all inside +-0.27 s, under the no-env run-to-run spread (0.33 s); the 0.00
+path itself is inert. Run-level six-car spans: 0.20 / 0.15 / 1.51 s. Contacts: `ai lab lap:` printed
+`contact=0 contact_frames=0` in every second of all 12 runs - zero contacts. Off-track: **not measured**; no
+existing trace prints wheel/ground surface per car. No impossibly short lap appeared, so there is no sign of
+course-cutting.
+
+Verdict: **no, taking the pedals does not make the field faster.** The five official AI cars (1-5) lose 2.9-7.5 s
+at f=0.50 and 1.7-9.6 s at f=1.00; only car 4 gains at 0.50 (-4.97 s). The six-car median worsens by 3.18 s and
+5.74 s. The one big winner is car 0, the lab's autopilot/hero slot (~95 s laps), not an official AI - without it
+the five-official median goes 69.00 -> 73.13 (+4.13) -> 75.48 (+6.48). A 2 s-lookahead speed target with fixed
+0.35/0.25 gains is too crude: it brakes where GT4's per-corner model would not and does not use a braking
+distance, so it costs time rather than finding the execution headroom. Zero contacts means this is a pace loss,
+not a crash - but it is still a loss.

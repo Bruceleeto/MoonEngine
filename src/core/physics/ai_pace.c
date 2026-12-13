@@ -30,11 +30,12 @@ typedef struct {
     int sections;   /* sparse AI-line points */
     int *section_idx;
     float *v;
+    float *dist;    /* dense sample distance along the line */
     float top, length, lap_time;
     int done, ok;
 } pace_plan;
 
-static pace_plan plan;
+static pace_plan plans[17]; /* 0: MOON_AI_PACE_FRAC, 1..16: pedals per player */
 
 static void pace_parse(void)
 {
@@ -87,24 +88,26 @@ static float pace_ds(const gt4_ai_line_point *p, int n, int i, float length)
     return ds;
 }
 
-static void pace_free(void)
+static void pace_free(pace_plan *plan)
 {
-    free(plan.v);
-    free(plan.section_idx);
-    plan.v = NULL;
-    plan.section_idx = NULL;
+    free(plan->v);
+    free(plan->dist);
+    free(plan->section_idx);
+    plan->v = NULL;
+    plan->dist = NULL;
+    plan->section_idx = NULL;
 }
 
 /* Dense minimum-time trace along the AI's own line.  The line is sampled at
    ~1 m with the game's own arc-aware interpolator (gt4_ai_line_export), so a
    straight is straight and a hairpin is the arc it is authored as. */
-static int pace_build(uint32_t obj)
+static int pace_build(uint32_t obj, pace_plan *plan)
 {
     uint32_t lines = 0, params = 0;
     int index = 0, sections = 0, active = -1;
     float top = 0.f, length = 0.f, lap = 0.f;
     gt4_ai_line_point *pts = NULL;
-    float *k = NULL, *v = NULL, *tmp = NULL;
+    float *k = NULL, *v = NULL, *tmp = NULL, *dist = NULL;
     int *secidx = NULL;
     int n = 0, cap, ok = 1;
     int straight_len = 0, straight_start = 0, hairpin = -1;
@@ -113,13 +116,13 @@ static int pace_build(uint32_t obj)
     sections = gt4_ai_pace_info(obj, &lines, &index, &sections, &params, &top, &length);
     if (sections < 3 || !(length > 1.f) || !(top > 1.f))
         return 0;
-    if (plan.done && plan.lines == lines && plan.index == index && plan.sections == sections &&
-        plan.params == params)
-        return plan.ok;
+    if (plan->done && plan->lines == lines && plan->index == index && plan->sections == sections &&
+        plan->params == params)
+        return plan->ok;
 
-    pace_free();
-    plan.done = 0;
-    plan.ok = 0;
+    pace_free(plan);
+    plan->done = 0;
+    plan->ok = 0;
 
     cap = (int)length + 8;
     pts = calloc((size_t)cap, sizeof *pts);
@@ -132,12 +135,15 @@ static int pace_build(uint32_t obj)
     k = calloc((size_t)n, sizeof *k);
     v = calloc((size_t)n, sizeof *v);
     tmp = calloc((size_t)n, sizeof *tmp);
+    dist = calloc((size_t)n, sizeof *dist);
     secidx = calloc((size_t)sections, sizeof *secidx);
-    if (!k || !v || !tmp || !secidx)
+    if (!k || !v || !tmp || !dist || !secidx)
         goto fail;
 
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
         k[i] = fabsf(pace_curvature(pts, n, i, PACE_SPAN));
+        dist[i] = pts[i].distance;
+    }
     for (int pass = 0; pass < 3; pass++) {
         for (int i = 0; i < n; i++)
             tmp[i] = (k[(i - 1 + n) % n] + 2.f * k[i] + k[(i + 1) % n]) * .25f;
@@ -262,26 +268,29 @@ static int pace_build(uint32_t obj)
             (double)top, hairpin >= 0 ? (double)(1.f / (hairpin_k > 1e-9f ? hairpin_k : 1.f)) : 0.0,
             (double)hairpin_v, (double)hairpin_lim, (double)lap, active);
 
-    plan.lines = lines;
-    plan.params = params;
-    plan.index = index;
-    plan.sections = sections;
-    plan.count = n;
-    plan.top = top;
-    plan.length = length;
-    plan.lap_time = lap;
-    plan.section_idx = secidx;
-    plan.done = 1;
-    plan.ok = ok;
+    plan->lines = lines;
+    plan->params = params;
+    plan->index = index;
+    plan->sections = sections;
+    plan->count = n;
+    plan->top = top;
+    plan->length = length;
+    plan->lap_time = lap;
+    plan->section_idx = secidx;
+    plan->done = 1;
+    plan->ok = ok;
     if (!ok) {
         free(v);
+        free(dist);
         free(k);
         free(tmp);
         free(pts);
         return 0;
     }
-    plan.v = v;
+    plan->v = v;
+    plan->dist = dist;
     v = NULL;
+    dist = NULL;
     free(k);
     free(tmp);
     free(pts);
@@ -292,20 +301,22 @@ fail:
     free(k);
     free(v);
     free(tmp);
+    free(dist);
     free(secidx);
-    pace_free();
-    plan.lines = lines;
-    plan.params = params;
-    plan.index = index;
-    plan.sections = sections;
-    plan.count = 0;
-    plan.done = 1;
-    plan.ok = 0;
+    pace_free(plan);
+    plan->lines = lines;
+    plan->params = params;
+    plan->index = index;
+    plan->sections = sections;
+    plan->count = 0;
+    plan->done = 1;
+    plan->ok = 0;
     return 0;
 }
 
 float gt4_ai_pace_target(uint32_t obj, int sec, float v_game)
 {
+    pace_plan *plan = &plans[0];
     uint32_t car;
     int player;
     float vp;
@@ -314,22 +325,115 @@ float gt4_ai_pace_target(uint32_t obj, int sec, float v_game)
         return v_game;
     car = GT4_U32(obj + 0xe8);
     player = (int)GT4_U8(car + CAR_PLAYER);
-    if (!plan.v || plan.lines != GT4_U32(obj + 0xec) || plan.index != (int)GT4_U8(obj + 0x1c) ||
-        plan.params != GT4_U32(car + CAR_PARAMS)) {
-        if (!pace_build(obj))
+    if (!plan->v || plan->lines != GT4_U32(obj + 0xec) || plan->index != (int)GT4_U8(obj + 0x1c) ||
+        plan->params != GT4_U32(car + CAR_PARAMS)) {
+        if (!pace_build(obj, plan))
             return v_game;
     }
     if (player >= 0 && player < 16 && !pace_logged[player]) {
         pace_logged[player] = 1;
         fprintf(stderr, "ai pace: frac=%.2f plan=%d samples (%d sections) lap=%.2fs\n",
-                (double)pace_frac, plan.count, plan.sections, (double)plan.lap_time);
+                (double)pace_frac, plan->count, plan->sections, (double)plan->lap_time);
     }
-    if (plan.count <= 0 || !plan.v || !plan.section_idx)
+    if (plan->count <= 0 || !plan->v || !plan->section_idx)
         return v_game;
-    if (sec < 0 || sec >= plan.sections)
+    if (sec < 0 || sec >= plan->sections)
         sec = 0;
-    vp = plan.v[plan.section_idx[sec]];
+    vp = plan->v[plan->section_idx[sec]];
     if (vp > v_game)
         return v_game + pace_frac * (vp - v_game);
     return v_game;
+}
+
+/* --- MOON_AI_DRIVE_PEDALS: our throttle/brake, GT4 keeps everything else --- */
+
+static float pedals_frac;
+static int pedals_parsed, pedals_set;
+static float pedals_clock[16];
+
+static void pedals_parse(void)
+{
+    const char *s;
+    if (pedals_parsed)
+        return;
+    pedals_parsed = 1;
+    s = getenv("MOON_AI_DRIVE_PEDALS");
+    if (!s || !*s)
+        return;
+    pedals_set = 1;
+    pedals_frac = strtof(s, NULL);
+    if (!(pedals_frac > 0.f))
+        pedals_frac = 0.f;
+    else if (pedals_frac > 1.f)
+        pedals_frac = 1.f;
+}
+
+static float clamp01(float x)
+{
+    if (x < 0.f)
+        return 0.f;
+    if (x > 1.f)
+        return 1.f;
+    return x;
+}
+
+/* The plan speed at distance d along the dense trace (0 if unavailable). */
+static float pace_speed_at(pace_plan *plan, float d)
+{
+    if (!plan->v || !plan->dist || plan->count < 2 || !(plan->length > 0.f))
+        return 0.f;
+    if (d < plan->dist[0])
+        d += plan->length;
+    while (d >= plan->dist[0] + plan->length)
+        d -= plan->length;
+    for (int i = 0; i + 1 < plan->count; i++)
+        if (d >= plan->dist[i] && d < plan->dist[i + 1])
+            return plan->v[i];
+    return plan->v[plan->count - 1];
+}
+
+int gt4_ai_drive_pedals(uint32_t obj, float *thr, float *brk)
+{
+    pace_plan *plan;
+    uint32_t car;
+    int player;
+    float f, d, speed, plan_v, need, our_thr, our_brk;
+    pedals_parse();
+    if (!pedals_set || !(pedals_frac > 0.f) || !thr || !brk)
+        return 0;
+    car = GT4_U32(obj + 0xe8);
+    player = (int)GT4_U8(car + CAR_PLAYER);
+    plan = &plans[1 + (player >= 0 && player < 16 ? player : 0)];
+    if (!plan->v || plan->lines != GT4_U32(obj + 0xec) || plan->index != (int)GT4_U8(obj + 0x1c) ||
+        plan->params != GT4_U32(car + CAR_PARAMS)) {
+        if (!pace_build(obj, plan))
+            return 0;
+    }
+    d = GT4_F32(car + CAR_FIELD_COURSE_DISTANCE);
+    speed = GT4_F32(car + CAR_ABS_SPEED);
+    if (!(speed > 0.f))
+        speed = 0.f;
+    /* Plan speed ~2 s of travel ahead. */
+    plan_v = pace_speed_at(plan, d + speed * 2.f);
+    need = plan_v - speed; /* m/s, positive = we are slow */
+    our_thr = clamp01(need * 0.35f);
+    our_brk = clamp01(-need * 0.25f);
+    if (our_thr > 0.f) /* never both pedals down */
+        our_brk = 0.f;
+    else if (our_brk > 0.f)
+        our_thr = 0.f;
+    f = pedals_frac;
+    *thr = clamp01(*thr * (1.f - f) + our_thr * f);
+    *brk = clamp01(*brk * (1.f - f) + our_brk * f);
+
+    if (player >= 0 && player < 16) {
+        pedals_clock[player] += GT4_F32(car + CAR_DT);
+        if (pedals_clock[player] >= 1.f) {
+            pedals_clock[player] -= 1.f;
+            fprintf(stderr,
+                    "ai pedals: car=%d f=%.2f v=%.1f plan=%.1f thr=%.2f brk=%.2f\n", player,
+                    (double)f, (double)speed, (double)plan_v, (double)*thr, (double)*brk);
+        }
+    }
+    return 1;
 }

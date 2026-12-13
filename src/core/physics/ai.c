@@ -987,6 +987,15 @@ void gt4_ai_apply(uint32_t obj)
 {
     uint32_t car = GT4_U32(obj + 0xe8), b = car + CAR_POSITION;
     float dt = GT4_F32(car + CAR_DT), t;
+    {
+        /* The model has computed its pedals; MOON_AI_DRIVE_PEDALS may
+           overwrite the two fractions. Steering is untouched. */
+        float ped_thr = OF(0x34), ped_brk = OF(0x38);
+        if (gt4_ai_drive_pedals(obj, &ped_thr, &ped_brk)) {
+            OF(0x34) = ped_thr;
+            OF(0x38) = ped_brk;
+        }
+    }
     if (GT4_U8(AI_SETTINGS)) {
         float cur = GT4_F32(b + CAR_BLOCK_THROTTLE_REQ), rate = OF(0x14);
         rate = rate + ((GT4_F32(AI_SETTINGS + 0x24) * (OF(0x34) - cur)) -
