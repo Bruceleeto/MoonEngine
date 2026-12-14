@@ -486,6 +486,8 @@ race_audio *race_audio_open_replay(const char *disc, const gt4_race_run *run,
             variant = row[6];
         if (fetch_row(garage, 0xb0, row) && row[9])
             variant += 4;
+        if (i == 0 && getenv("MOON_SOUND_VARIANT")) /* dev: force the muffler/turbo folder, 0..7 */
+            variant = atoi(getenv("MOON_SOUND_VARIANT"));
         const char *label = gt4_specdb_label_for_id(
             labels, labels_size,
             swapped ? (uint32_t)donor_car : GT4_U32(garage));
