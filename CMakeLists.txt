@@ -417,7 +417,7 @@ if(ANDROID)
 else()
   add_executable(moonengine)
 endif()
-target_sources(moonengine PRIVATE src/app/music_library.c src/app/main.c ${MOON_LAUNCHER_SOURCES} src/app/photo_travel.c src/app/pregrid_audio.c src/app/race_audio.c src/app/loading_screen.c src/app/video_settings.c src/app/desktop_input.c src/app/options_store.c src/app/engine_swaps.c src/app/save_ui.c src/app/save_package.c src/app/race_game.c src/app/discord_presence.c
+target_sources(moonengine PRIVATE src/app/music_library.c src/app/main.c ${MOON_LAUNCHER_SOURCES} src/app/photo_travel.c src/app/pregrid_audio.c src/app/race_audio.c src/app/loading_screen.c src/app/video_settings.c src/app/desktop_input.c src/app/options_store.c src/app/engine_swaps.c src/app/sound_lab.c src/app/save_ui.c src/app/save_package.c src/app/race_game.c src/app/discord_presence.c
   src/app/brand_logo.c ${CMAKE_BINARY_DIR}/moon_logo.c src/app/app_update.c ${MOON_HTTP_SOURCE} src/app/launcher_update.c)
 set_target_properties(moonengine PROPERTIES OUTPUT_NAME MoonEngine)   # MoonEngine.exe
 target_link_libraries(moonengine PRIVATE moon_race_sound moon_career_vehicle ${MOON_SDL_STACK} moon_physics miniz SDL2::SDL2main)

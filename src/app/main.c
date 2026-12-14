@@ -42,6 +42,7 @@ static int moon_win_unsetenv(const char *name) { return _putenv_s(name, ""); }
 #include "engine_swaps.h"
 #include "race_game.h"
 #include "race_sound.h"
+#include "sound_lab.h"
 #include "race_hud.h"
 #include "race_run.h"
 static int lab_fps_on, lab_fps_overlay;
@@ -5341,6 +5342,10 @@ int main(int argc, char **argv)
     const char *shot = NULL;
     const char *studio_car = NULL; /* --studio <car>: the white studio room instead of the menu */
     int sound_banks_id = -1;       /* --sound-banks <id>: print a car sound bank's layers and stop */
+    int sound_bench_id = -1, sound_bench_variant = 0, sound_bench_rpm0 = 1000,
+        sound_bench_rpm1 = 8000;
+    float sound_bench_secs = 4.f;
+    const char *sound_bench_out = NULL;
     const char *preview_car = NULL; /* --preview <car>: the studio scene with no UI, mouse only */
     int bapple_mode = 0, bapple_cols = 0, bapple_rows = 0, bapple_freeze = -1,
         bapple_stretch = 0;
@@ -6048,6 +6053,15 @@ int main(int argc, char **argv)
             sound_banks_id = (int)n;
             continue;
         } /* the Sound Lab's first probe: dump a car's engine folders and stop */
+        if (!strcmp(argv[i], "--sound-bench") && i + 6 < argc) {
+            sound_bench_id = atoi(argv[++i]);
+            sound_bench_variant = atoi(argv[++i]);
+            sound_bench_rpm0 = atoi(argv[++i]);
+            sound_bench_rpm1 = atoi(argv[++i]);
+            sound_bench_secs = (float)atof(argv[++i]);
+            sound_bench_out = argv[++i];
+            continue;
+        } /* the Sound Lab's bench: render one bank's rev sweep to a WAV and stop */
         if (!strcmp(argv[i], "--preview") && i + 1 < argc) {
             preview_car = argv[++i];
             continue;
@@ -6298,6 +6312,10 @@ int main(int argc, char **argv)
     gt4_game_set_service_reader(gt4_career_vehicle_service_geometry, app_car_factory);
     gt4_game_set_setting_reader(gt4_career_vehicle_setting, app_car_factory);
     app_bind_swap_overlay();
+    if (sound_bench_id >= 0 && sound_bench_out)
+        return sound_lab_bench(argv[1], (unsigned)sound_bench_id, sound_bench_variant,
+                               sound_bench_rpm0, sound_bench_rpm1, sound_bench_secs,
+                               sound_bench_out, getenv("MOON_SOUND_TRACE") != NULL);
     gt4_vol *vol = gt4_vol_open(argv[1], &err);
     SDL_PumpEvents();
     if (vol && !gt4_game_load_disc(argv[1]))
