@@ -21,6 +21,8 @@ typedef struct {
     int block_done, block_section, block_dir, block_refused;
     /* R2 B3: one log per braking-zone refusal */
     int b3_last;
+    /* R15: texture - the tow (A5) and riding alongside (C3) edges */
+    int draft_last, crowd_last;
 } craft_car;
 static craft_car craft[MOON_MAX_CARS];
 static const gt4_race_run *craft_run;
@@ -108,6 +110,14 @@ static int clean_ext(void)
         on = v && *v && *v != '0';
     }
     return on;
+}
+
+/* R15 texture A/B: one switch per rule, so a race can be measured with the
+   rule and without it, everything else identical. */
+static int rule_off(const char *name)
+{
+    const char *v = getenv(name);
+    return v && *v && *v != '0';
 }
 
 static float clamp_off(float v, float lo, float hi)
@@ -280,15 +290,29 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
     const char *log_path;
     if (!r)
         return;
+    /* R15: the decision layer used to be lab-only, which is why nothing the
+       captain could see ever used it. From HARD up it runs in a normal race;
+       VANILLA..MEDIUM keep the game's own driving and sight only. */
+    static int gate_reason;
     if (!gt4_race_run_ai_lab_drive(r)) {
         const char *probe = getenv("MOON_AI_DRIVE_NORMAL");
-        if (!probe || !*probe) {
-            static int gate_logged;
-            if (!gate_logged) {
-                gate_logged = 1;
-                fprintf(stderr, "ai craft: normal race gate returns (lab-only, probe off)\n");
+        const char *off = getenv("MOON_AI_CRAFT_OFF");
+        int mode = gt4_race_run_ai_all_active(r) ? gt4_race_run_ai_all_difficulty(r)
+                                                 : gt4_race_run_ai_difficulty(r);
+        int on = (probe && *probe) || (mode >= 3 && !(off && *off));
+        if (!on) {
+            if (!gate_reason) {
+                gate_reason = 1;
+                fprintf(stderr, "ai craft: off (mode=%d, lab=%d, probe=%d, off=%d)\n", mode,
+                        (int)gt4_race_run_ai_lab_drive(r), probe && *probe ? 1 : 0,
+                        off && *off ? 1 : 0);
             }
-            return; /* decisions are lab-only; normal races get sight only */
+            return; /* decisions are for the lab, the probe, or HARD and up */
+        }
+        if (gate_reason != 2) {
+            gate_reason = 2;
+            fprintf(stderr, "ai craft: on (mode=%d, lab=%d, probe=%d)\n", mode,
+                    (int)gt4_race_run_ai_lab_drive(r), probe && *probe ? 1 : 0);
         }
     }
     log_path = getenv("MOON_CRAFT_LOG");
@@ -346,6 +370,30 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
         pos = (int)GT4_U8(car + CAR_FIELD_POSITION);
         sec = (int)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1d);
         side = fmaxf(c->clear_l, c->clear_r);
+        /* A5: in the tow - close behind, same line, straight-ish. The draft
+           is closing speed the car does not pay for, so a pass can start
+           from further back than the clean-air window allows. */
+        int draft = 0;
+        if (gt4_race_run_ai_awareness_ext() && c->ahead_id >= 0 && c->ahead_id < n) {
+            const gt4_ai_car *av = &a.car[c->ahead_id];
+            float dl = fabsf(c->lateral - av->lateral);
+            draft = !rule_off("MOON_AI_DRAFT_OFF") && c->gap > 4.f && c->gap < 30.f &&
+                    fabsf(c->closing) < 2.f && dl < 1.6f;
+        }
+        if (draft != s->draft_last) {
+            s->draft_last = draft;
+            ev(frame, id, "DRAFT", draft ? "tow" : "lost", c->gap, side, mode);
+        }
+        /* C3: side by side, both give room - hold the line until it is clear
+           instead of jinking into the car that is already there. */
+        int crowd = gt4_race_run_ai_awareness_ext() && c->alongside_id >= 0 &&
+                    !rule_off("MOON_AI_CROWD_OFF");
+        if (crowd != s->crowd_last) {
+            s->crowd_last = crowd;
+            ev(frame, id, "CROWD", crowd ? "hold" : "clear", c->gap, side, mode);
+        }
+        if (crowd && s->lat_active)
+            lateral_end(s, car);
         /* A2: log the one flag and the TTC number on the rising edge. */
         if (gt4_race_run_ai_awareness_ext() && c->ttc_warn && !s->ttc_warn) {
             ev(frame, id, "TTC", "warn", c->gap, side, mode);
@@ -420,7 +468,8 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
         }
         if (!s->intent && c->decision == GT4_AI_OVERTAKE && c->ahead_id >= 0 &&
             c->ahead_id < n) {
-            float catch_t = c->closing > .1f ? c->gap / c->closing : 99.f;
+            float closing = c->closing + (draft ? 2.0f : 0.f); /* A5: the tow */
+            float catch_t = closing > .1f ? c->gap / closing : 99.f;
             float floor_clear = mode >= 4 ? 1.5f : 1.2f;
             float bg = 0.f, bc = 0.f, bt = 0.f, bn = 0.f;
             int b3ok = !clean_ext() ||
@@ -468,7 +517,8 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
                     if (!side_line(cur, dir))
                         dir = 0;
                     float off = clamp_off(cs - 1.2f, 0.f, .9f * CLEAN_LANE);
-                    lateral_begin(s, car, dir, off);
+                    if (!crowd)
+                        lateral_begin(s, car, dir, off);
                     if (s->lat_active) {
                         ev(frame, id, "LATERAL", "offset", off, cs, mode);
                         if (getenv("MOON_AI_LAB_TRACE"))
@@ -491,7 +541,7 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
             gt4_ai_abort_pass(car);
             s->hold_until = (int)frame + (mode >= 4 ? 360 : 240);
         }
-        if (mode >= 4 && !alongside && !s->intent && c->behind_id >= 0 && c->behind_gap < 80.f &&
+        if (mode >= 4 && !alongside && !crowd && !s->intent && c->behind_id >= 0 && c->behind_gap < 80.f &&
             c->behind_closing > .1f && c->behind_gap / c->behind_closing < 1.2f) {
             int kind = (int)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1f);
             int cur = (int)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1c);

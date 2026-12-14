@@ -20,15 +20,14 @@ One list, so nothing gets lost. Status is honest: done / open / parked / blocked
 
 | # | work | why it matters | where |
 |---|---|---|---|
-| 1 | **Bigger fields**: 24 phantoms is the current ceiling (four conductors). 50-100 is the moat | scale is the differentiator | R12 design, `race_run.c` sharding |
-| 2 | **Phantoms in GT Mode career events**: prepared events take `field_size = d.cars`; phantoms only exist in Arcade/Free Run | the captain plays the career | `race_game.c:1790` |
-| 3 | **AI texture**: slipstream (A5), crowding without contact (C3), late braking into a gap (B5) | contact quality in mixed fields | `docs/AI-FEATURE-QUEUE.md` |
-| 4 | **Mistake rate (E2)** as deliberate slow-downs, never field nudges; aggression E1 is mode-based only | makes difficulty visible | ladder dish |
-| 5 | **Minimap draws about nine markers with 18 cars** | small, visible | `race_hud` |
-| 6 | **Phantom championship rows** (six 16-byte rows at `context+0x30..0x8F`) | needs the captain's call on the save format | `docs/PHANTOM-STATE-2026-12-13.md` |
-| 7 | `launcher_tests` (undefined `moon_http_get`, `launcher_update_newer`) | pre-existing red test | dish written |
-| 8 | Mali load/store unblock (re-pin the pixel reference) | Android perf | `dish_mali2` |
-| 9 | Android: Vulkan-only in settings + setup, GLES silent fallback; Vulkan capability probe | mobile | recipes written |
+| 1 | **Frame cost of 72 phantoms on real hardware**, then a full race to the flag (results, prize, points) | the field cap is now 12 shards = 72 phantoms, measured to run and draw; nobody has measured it at 60 fps | `docs/R15-phantom-ceiling.md` |
+| 2 | **AI texture A/B per rule**: contact rate went up with draft + crowd on (96 vs 74 edges); isolate each rule and tune | contacts are the "fast cars hitting slow cars" worry | `docs/R15-ai-texture-2026-12-14.md` |
+| 3 | **Phantoms in GT Mode career events**: prepared events take `field_size = d.cars`; phantoms only exist in Arcade/Free Run | the captain plays the career | `race_game.c:1790` |
+| 4 | **Mistake rate (E2)** as deliberate slow-downs, never field nudges; B5 late braking into a gap | completes the texture row set | ladder dish |
+| 5 | **Phantom championship rows** (six 16-byte rows at `context+0x30..0x8F`) | needs the captain's call on the save format | `docs/PHANTOM-STATE-2026-12-13.md` |
+| 6 | `launcher_tests` (undefined `moon_http_get`, `launcher_update_newer`) | pre-existing red test | dish written |
+| 7 | Mali load/store unblock (re-pin the pixel reference) | Android perf | `dish_mali2` |
+| 8 | Android: Vulkan-only in settings + setup, GLES silent fallback; Vulkan capability probe | mobile | recipes written |
 
 ## Known limitations, accepted
 

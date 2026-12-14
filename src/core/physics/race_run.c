@@ -87,9 +87,14 @@ _Static_assert(PHANTOM_SCRATCH + 0x10000u <= RAM_SIZE,
    shards 1..3 sit in the free guest RAM between the phantom scratch block
    and PHYS_SCRATCH. Each shard block is cond + race + entries + world. */
 #define PHANTOM_SHARD_CARS MOON_CONDUCTOR_CARS
-#define PHANTOM_SHARDS 4
+#define PHANTOM_SHARDS 12
 #define PHANTOM_CAPACITY (PHANTOM_SHARDS * PHANTOM_SHARD_CARS)
+/* Shards 1..3 in the window below the physics scratch block. Shards 4..11
+   sit above it: four independent race captures (race / optimized / wet /
+   replay) show 0x1eeffe4 .. 0x2000000 zero to the top of RAM - 1.06 MB,
+   eight more 128 KB blocks. Measured 2026-12-14, docs/R15-phantom-ceiling.md. */
 #define PHANTOM_EXTRA_BASE 0x01e80000u
+#define PHANTOM_TOP_BASE 0x01ef0000u
 #define PHANTOM_SHARD_STRIDE 0x20000u
 #define PHANTOM_SHARD_RACE_OFF 0x10200u
 #define PHANTOM_SHARD_ENTRIES_OFF 0x10400u
@@ -111,8 +116,10 @@ _Static_assert(PHANTOM_SHARD_WORLD_OFF + PHANTOM_WORLD_SIZE <= PHANTOM_SHARD_STR
 #define PHYS_SCRATCH 0x01ee0000u
 #define INIT_SCRATCH 0x01eef900u
 #define STEP_BUF 0x01eeffc0u
-_Static_assert(PHANTOM_EXTRA_BASE + (PHANTOM_SHARDS - 1) * PHANTOM_SHARD_STRIDE <= PHYS_SCRATCH,
-               "phantom shard blocks must stay below the physics scratch block");
+_Static_assert(PHANTOM_EXTRA_BASE + 3u * PHANTOM_SHARD_STRIDE <= PHYS_SCRATCH,
+               "phantom shard blocks 1..3 must stay below the physics scratch block");
+_Static_assert(PHANTOM_TOP_BASE + (PHANTOM_SHARDS - 4u) * PHANTOM_SHARD_STRIDE <= RAM_SIZE,
+               "phantom shard blocks above the physics scratch must fit in guest RAM");
 
 struct gt4_race_run {
     gt4_course_gadgets *objects;
@@ -262,8 +269,11 @@ static int phantom_shards_needed(int p)
 }
 static uint32_t phantom_shard_cond(int s)
 {
-    return s == 0 ? PHANTOM_COND
-                  : PHANTOM_EXTRA_BASE + (uint32_t)(s - 1) * PHANTOM_SHARD_STRIDE;
+    if (s == 0)
+        return PHANTOM_COND;
+    if (s <= 3)
+        return PHANTOM_EXTRA_BASE + (uint32_t)(s - 1) * PHANTOM_SHARD_STRIDE;
+    return PHANTOM_TOP_BASE + (uint32_t)(s - 4) * PHANTOM_SHARD_STRIDE;
 }
 static uint32_t phantom_shard_race(int s)
 {
@@ -797,7 +807,7 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
             fprintf(stderr, "line6 nearest slot5: t=%.1f x=%.3f y=%.3f z=%.3f d=%.2f\n", bt, bq[0],
                     bq[1], bq[2], sqrtf(best));
         }
-        if (!list || n < 2 || n > 64 || want < 2 || want > 64 || want * 16 > 0x200) {
+        if (!list || n < 2 || n > 64 || want < 2 || want > 128 || want * 16 > 0x800) {
             fprintf(stderr,
                     "phantom grid table: refused slots=%d want=%d list=%08x (v=%d)\n", n, want,
                     list, v);
