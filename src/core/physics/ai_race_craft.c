@@ -23,6 +23,7 @@ typedef struct {
     int b3_last;
     /* R15: texture - the tow (A5) and riding alongside (C3) edges */
     int draft_last, crowd_last;
+    int crowd_side; /* C3: +1 rival on our right, -1 on our left, 0 none */
 } craft_car;
 static craft_car craft[MOON_MAX_CARS];
 static const gt4_race_run *craft_run;
@@ -161,6 +162,8 @@ static void lateral_begin(craft_car *s, uint32_t car, int dir, float metres)
         lateral_apply(s, car);
         return;
     }
+    if (s->crowd_side && ((dir > 0 && s->crowd_side > 0) || (dir < 0 && s->crowd_side < 0)))
+        return; /* C3: never steer into the car that is already there */
     target = side_line(cur, dir);
     if (!target)
         return;
@@ -377,8 +380,15 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
         if (gt4_race_run_ai_awareness_ext() && c->ahead_id >= 0 && c->ahead_id < n) {
             const gt4_ai_car *av = &a.car[c->ahead_id];
             float dl = fabsf(c->lateral - av->lateral);
-            draft = !rule_off("MOON_AI_DRAFT_OFF") && c->gap > 4.f && c->gap < 30.f &&
-                    fabsf(c->closing) < 2.f && dl < 1.6f;
+            float sd = 0.f, sx = 0.f, sy = 0.f, srad = 0.f;
+            int skind = 1;
+            /* A tow needs a car the same speed on the same line; a gentle
+               bend still counts (a straight-only test made the rule almost
+               never fire: 88 events in 38 min). */
+            if (gt4_ai_pace_section(car + CAR_FIELD_DRIVER_MODEL, sec, &sd, &sx, &sy, &srad,
+                                    &skind))
+                draft = !rule_off("MOON_AI_DRAFT_OFF") && (skind == 0 || fabsf(srad) > 120.f) &&
+                        c->gap > 5.f && c->gap < 28.f && fabsf(c->closing) < 1.5f && dl < 1.5f;
         }
         if (draft != s->draft_last) {
             s->draft_last = draft;
@@ -388,11 +398,16 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
            instead of jinking into the car that is already there. */
         int crowd = gt4_race_run_ai_awareness_ext() && c->alongside_id >= 0 &&
                     !rule_off("MOON_AI_CROWD_OFF");
+        s->crowd_side = crowd ? (c->alongside_side > 0.f ? 1 : -1) : 0;
         if (crowd != s->crowd_last) {
             s->crowd_last = crowd;
             ev(frame, id, "CROWD", crowd ? "hold" : "clear", c->gap, side, mode);
         }
-        if (crowd && s->lat_active)
+        /* Leaving room is allowed and encouraged; turning into the rival is
+           the only thing this rule forbids. */
+        if (crowd && s->lat_active &&
+            ((s->lat_target == 2 && s->crowd_side > 0) ||
+             (s->lat_target == 1 && s->crowd_side < 0)))
             lateral_end(s, car);
         /* A2: log the one flag and the TTC number on the rising edge. */
         if (gt4_race_run_ai_awareness_ext() && c->ttc_warn && !s->ttc_warn) {

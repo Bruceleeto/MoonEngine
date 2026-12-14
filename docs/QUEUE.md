@@ -21,9 +21,9 @@ One list, so nothing gets lost. Status is honest: done / open / parked / blocked
 | # | work | why it matters | where |
 |---|---|---|---|
 | 1 | **Frame cost of 72 phantoms on real hardware**, then a full race to the flag (results, prize, points) | the field cap is now 12 shards = 72 phantoms, measured to run and draw; nobody has measured it at 60 fps | `docs/R15-phantom-ceiling.md` |
-| 2 | **AI texture A/B per rule**: contact rate went up with draft + crowd on (96 vs 74 edges); isolate each rule and tune | contacts are the "fast cars hitting slow cars" worry | `docs/R15-ai-texture-2026-12-14.md` |
+| 2 | **AI texture polish**: passes 11->16 with contacts/pass 7.0->6.0; next is off-track cost of a mistake and B5 late braking | contacts are the "fast cars hitting slow cars" worry | `docs/R15-ai-texture-2026-12-14.md` |
 | 3 | **Phantoms in GT Mode career events**: prepared events take `field_size = d.cars`; phantoms only exist in Arcade/Free Run | the captain plays the career | `race_game.c:1790` |
-| 4 | **Mistake rate (E2)** as deliberate slow-downs, never field nudges; B5 late braking into a gap | completes the texture row set | ladder dish |
+| 4 | **B5 late braking into a gap** (the last texture row); E2 mistakes are built and measured | completes the texture row set | `docs/R15-ai-texture-2026-12-14.md` |
 | 5 | **Phantom championship rows** (six 16-byte rows at `context+0x30..0x8F`) | needs the captain's call on the save format | `docs/PHANTOM-STATE-2026-12-13.md` |
 | 6 | `launcher_tests` (undefined `moon_http_get`, `launcher_update_newer`) | pre-existing red test | dish written |
 | 7 | Mali load/store unblock (re-pin the pixel reference) | Android perf | `dish_mali2` |
