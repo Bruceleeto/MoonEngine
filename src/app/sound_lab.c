@@ -18,7 +18,7 @@
 
 #define SL_RATE 48000
 #define SL_TICK 800 /* 60 Hz */
-#define SL_FULL 0x1800 /* bench level: the engine alone, below clipping */
+#define SL_FULL 0x0600 /* bench level: the engine alone, ~-12 dBFS, no clipping */
 
 static void put16(FILE *f, unsigned v)
 {
@@ -83,9 +83,16 @@ int sound_lab_bench(const char *disc, unsigned id, int variant, int rpm0, int rp
         sine[i] = (int16_t)(32767.0 * sin(6.283185307179586 * i / 4096.0));
     gt4_engine_control ctl;
     gt4_engine_control_init(&ctl);
-    gt4_spu_voice voice[2];
-    memset(voice, 0, sizeof voice);
-    int prev_layer[2] = {-1, -1};
+    /* The control swaps a continuing layer between its two slots, so a bench must
+       follow the LAYER, not the slot: one SPU voice per sounding layer, keyed off
+       only when that layer stops (release, not a cut). Hard re-keying per slot was
+       what made the sweep go "weeu weeu" with a click at every boundary. */
+    struct {
+        int layer; /* -1 free */
+        gt4_spu_voice v;
+        int sounding; /* keyed on */
+        float left;   /* seconds since key off */
+    } act[2] = {{-1, {0}, 0, 0.f}, {-1, {0}, 0, 0.f}};
     int voiced[2] = {0, 0};
     size_t at = 0;
     unsigned ticks = (unsigned)(seconds * 60.f + 0.5f);
@@ -95,39 +102,64 @@ int sound_lab_bench(const char *disc, unsigned id, int variant, int rpm0, int rp
         float u = ticks > 1 ? (float)t / (float)(ticks - 1) : 0.f;
         int rpm = (int)(rpm0 + (rpm1 - rpm0) * u);
         gt4_engine_control_step_ex(bank, &ctl, rpm, SL_FULL, SL_FULL, sine, voiced);
+        int want[2] = {ctl.voice[0].layer, ctl.voice[1].layer};
         for (int k = 0; k < 2; k++) {
-            gt4_engine_voice *c = ctl.voice + k;
-            if (c->layer < 0) {
-                if (voiced[k]) {
-                    gt4_spu_key_off(voice + k);
-                    voiced[k] = 0;
-                }
+            if (want[k] < 0)
                 continue;
-            }
-            if (c->layer != prev_layer[k] || !voiced[k]) {
-                if (voiced[k])
-                    gt4_spu_key_off(voice + k);
-                memset(voice + k, 0, sizeof voice[k]);
-                voice[k].wave = &bank->layers[c->layer].sample.wave;
-                voice[k].adsr1 = 3;
-                voice[k].adsr2 = 0xa;
-                gt4_spu_key_on(voice + k);
-                prev_layer[k] = c->layer;
-                voiced[k] = 1;
+            int slot = -1;
+            for (int s = 0; s < 2; s++)
+                if (act[s].layer == want[k])
+                    slot = s;
+            if (slot < 0) { /* take a free slot, else the one NOT wanted this tick */
+                for (int s = 0; s < 2; s++)
+                    if (act[s].layer < 0)
+                        slot = s;
+                if (slot < 0)
+                    for (int s = 0; s < 2; s++)
+                        if (act[s].layer != want[0] && act[s].layer != want[1])
+                            slot = s;
+                if (slot < 0)
+                    continue;
+                if (act[slot].sounding)
+                    gt4_spu_key_off(&act[slot].v);
+                memset(&act[slot].v, 0, sizeof act[slot].v);
+                act[slot].layer = want[k];
+                act[slot].v.wave = &bank->layers[want[k]].sample.wave;
+                act[slot].v.adsr1 = 3;
+                act[slot].v.adsr2 = 0xa;
+                gt4_spu_key_on(&act[slot].v);
+                act[slot].sounding = 1;
+                act[slot].left = 0.f;
                 if (trace)
-                    printf("  t=%.2f voice %d -> layer %d (rpm %d, pitch %u)\n", (float)t / 60.f,
-                           k, c->layer, rpm, c->pitch);
+                    printf("  t=%.2f layer %d on (rpm %d, pitch %u)\n", (float)t / 60.f, want[k],
+                           rpm, ctl.voice[k].pitch);
             }
-            voice[k].pitch = (uint16_t)c->pitch;
-            voice[k].voll = c->left;
-            voice[k].volr = c->right;
-            voice[k].reverb = 0;
+            gt4_engine_voice *c = ctl.voice + k;
+            act[slot].v.pitch = (uint16_t)c->pitch;
+            act[slot].v.voll = c->left;
+            act[slot].v.volr = c->right;
+            act[slot].v.reverb = 0;
+        }
+        for (int s = 0; s < 2; s++) { /* a layer that stopped: release, then free */
+            if (act[s].layer < 0)
+                continue;
+            int still = act[s].layer == want[0] || act[s].layer == want[1];
+            if (!still && act[s].sounding) {
+                gt4_spu_key_off(&act[s].v);
+                act[s].sounding = 0;
+                act[s].left = 0.f;
+            }
+            if (!act[s].sounding) {
+                act[s].left += (float)SL_TICK / SL_RATE;
+                if (act[s].left > 0.4f)
+                    act[s].layer = -1; /* released long enough */
+            }
         }
         size_t n = frames - at < SL_TICK ? frames - at : SL_TICK;
         int32_t dry[SL_TICK * 2] = {0}, wet[SL_TICK * 2] = {0};
-        for (int k = 0; k < 2; k++)
-            if (voiced[k])
-                gt4_spu_voice_render(voice + k, dry, wet, (int)n);
+        for (int s = 0; s < 2; s++)
+            if (act[s].layer >= 0)
+                gt4_spu_voice_render(&act[s].v, dry, wet, (int)n);
         for (size_t i = 0; i < n * 2; i++) {
             int32_t v = dry[i];
             pcm[at * 2 + i] = (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
