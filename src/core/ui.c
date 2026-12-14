@@ -2673,7 +2673,8 @@ static void draw_widget(ui_project *p, const ui_widget *w, frame parent, clip_re
     }
     ((ui_widget *)w)->drawn_tick = p->draw_tick;
     int root = w->resource_root;
-    frame f = {parent.x + w->x, parent.y + w->y, w->w, w->h, parent.alpha * w->opacity};
+    frame f = {parent.x + w->x + w->offset_x, parent.y + w->y + w->offset_y, w->w, w->h,
+               parent.alpha * w->opacity};
     if (!strcmp(p->name,"setting") && !w->has_geometry &&
         (!strcmp(w->type,"ColorFace") || !strcmp(w->type,"ImageFace"))) {
         f.w=parent.w;f.h=parent.h;
@@ -3091,6 +3092,13 @@ static void draw_widget(ui_project *p, const ui_widget *w, frame parent, clip_re
                 (!strcmp(type,"ListBox") && (int)mp_number(n,"direction",0)==1) ||
                 (vertical_select(w) && w->h>=2*(w->kids[0]->h+(float)mp_number(n,"spacing",0)));
     clip_rect inner = clips ? clip_to(clip, f) : clip;
+    /* A runtime clip (a scrolling list of fixed authored rows): the box is in
+       page space, so the rows slide under a mask that does not move. */
+    if (w->has_clip_box) {
+        frame box = {w->clip_box[0], w->clip_box[1], w->clip_box[2], w->clip_box[3], 1};
+        inner = clip_to(clip, box);
+        clips = 1;
+    }
     /* Slot 2 retail capture: per-row GS scissors at 640x224 fields.
        002311D0 intersects bounds, 00215FE0 scales, 004A2DF8 truncates.
        Preserve this console coverage on the host without cutting geometry. */

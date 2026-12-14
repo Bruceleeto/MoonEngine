@@ -249,8 +249,9 @@ typedef struct {
 } menu_quick_race;
 void menu_set_quick_race(const menu_quick_race *q);
 /* R13: pre-race sheet as a viewport when the merged field exceeds the six
-   rows the disc's quick-arcade page declares. The rows are rebound to
-   places offset+1..offset+6; the widget geometry is untouched. */
+   rows the disc's quick-arcade page declares. The rows slide continuously
+   (runtime offset, authored geometry untouched) under the list's own clip;
+   their text is rebound to places offset+1..offset+6. */
 void menu_quick_set_viewport(const menu_quick_race *q);
 /* The Logger's two tracks (logger.ad, MLoggerControl): the last race's
    samples of its entries 0 and 1 (00122FA8), track B NULL when there is

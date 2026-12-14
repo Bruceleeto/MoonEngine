@@ -2,30 +2,37 @@
 /* ---- the quick menus' race (MQuickWork, func_001255F8's class) ---- */
 static menu_quick_race quick_race;
 static uint64_t quick_result_generation = 1;
-/* R13: the pre-race sheet is a viewport once the merged field holds more
-   than the six rows the disc's quick-arcade page declares. The authored
-   widgets do not move; their text is rebound to places offset+1..offset+6.
-   Quick state only: the six-car sheet never enters this path. */
+/* R13/R14: the pre-race sheet is a viewport once the merged field holds more
+   than the six rows the disc's quick-arcade page declares. The authored row
+   widgets slide as one continuous strip: their text is rebound to places
+   offset+1..offset+6 and a runtime offset carries the fraction of a row, so
+   the list moves on every frame instead of stepping. Quick state only: the
+   six-car sheet never enters this path. */
 static int quick_view_active;
-static float quick_view_pos;    /* float rows from the top, for the eased step */
-static float quick_view_from;   /* current step's start row */
-static float quick_view_to;     /* current step's end row */
-static int quick_view_moving;    /* 1 during the 0.45 s ease, 0 while dwelling */
-static double quick_view_phase;  /* real time the current move/dwell began */
-static float quick_view_dwell;   /* seconds this dwell holds (2 at an end, 1.15 between rows) */
-static float quick_view_idle;    /* seconds since the last manual input */
-static int quick_view_dir = 1;  /* +1 down, -1 up */
-static int quick_view_row;      /* integer row currently bound to widgets */
-static double quick_view_time; /* real seconds on the sheet, for the ~1.6 s step */
-static double quick_view_clock; /* last real-time sample */
-static double quick_view_epoch; /* first real-time sample, the sheet's t=0 */
-/* Portable clock: core stays free of the platform layer, and the headless
-   menu tests still link. clock() is CPU time, which is what a menu that
-   renders every frame measures anyway, and every target has it - mingw has
-   no timespec_get(). Four-figure menu runs only care about the delta. */
-static double quick_view_now(void)
+static float quick_view_pos;    /* continuous rows from the top */
+static float quick_view_target; /* where a manual input is taking it */
+static float quick_view_idle;   /* seconds since the last manual input */
+static float quick_view_hold;   /* seconds left holding at an end */
+static int quick_view_dir = 1;  /* +1 down the field, -1 back up */
+static int quick_view_row = -1; /* integer row bound to the six widgets */
+static float quick_view_step = 32; /* row pitch, measured from the page */
+static double quick_view_time;  /* seconds on the sheet, for the trace */
+static ui_widget *quick_view_rows[6]; /* the six authored Grid widgets */
+static int quick_view_rows_n;
+/* Continuous, not stepped: one row per second while it drifts, a two-second
+   hold at each end. A manual detent glides to its row in ~0.2 s. */
+#define QUICK_VIEW_SPEED 1.0f
+#define QUICK_VIEW_END_HOLD 2.0f
+#define QUICK_VIEW_RESUME 3.0f
+/* Leave the authored page as the disc built it: no slide, no clip. */
+static void quick_view_clear_widgets(void)
 {
-    return (double)clock() / (double)CLOCKS_PER_SEC;
+    for (int i = 0; i < quick_view_rows_n; i++) {
+        if (!quick_view_rows[i])
+            continue;
+        quick_view_rows[i]->offset_y = 0;
+        quick_view_rows[i]->has_clip_box = 0;
+    }
 }
 void menu_update_quick_player(int32_t power, int32_t weight)
 {
@@ -45,6 +52,7 @@ void menu_set_quick_race(const menu_quick_race *q)
     /* Any ordinary quick-work install (results, another mode) ends the
        pre-race viewport; only menu_quick_set_viewport re-arms it. */
     quick_view_active = 0;
+    quick_view_clear_widgets();
     quick_result_generation++;
     quick_tune_generation++;
 }
@@ -58,17 +66,12 @@ void menu_quick_set_viewport(const menu_quick_race *q)
         return;
     quick_view_active = 1;
     quick_view_pos = 0;
-    quick_view_from = 0;
-    quick_view_to = 0;
-    quick_view_moving = 0;
-    quick_view_phase = 0;
-    quick_view_dwell = 2; /* BRICK 2: hold the top before the first step */
+    quick_view_target = 0;
     quick_view_idle = 1e9f;
+    quick_view_hold = QUICK_VIEW_END_HOLD; /* hold the top before the first drift */
     quick_view_dir = 1;
-    quick_view_row = 0;
+    quick_view_row = -1; /* the next tick binds the rows */
     quick_view_time = 0;
-    quick_view_clock = 0;
-    quick_view_epoch = 0;
 }
 /* quick-arcade.ad L73..80: replay icons belong to the completed session. */
 static uint32_t quick_best = 0x157529ffu;
@@ -800,6 +803,35 @@ static void quick_view_bind(menu *m)
     if (root < 0)
         return;
     ui_widget *page = ui_root_widget(m->ui, root);
+    /* Remember the six authored rows and their strip's own geometry. The
+       clip is the authored list area: a row leaving the sheet is cut there,
+       not drawn over the header or the dock icons. */
+    quick_view_rows_n = 0;
+    for (int i = 0; i < 6; i++) {
+        char grid_name[16];
+        snprintf(grid_name, sizeof grid_name, "Grid%d", i + 1);
+        ui_widget *g = ui_widget_child(page, grid_name);
+        if (!g)
+            break;
+        quick_view_rows[quick_view_rows_n++] = g;
+    }
+    if (quick_view_rows_n >= 2) {
+        float pitch = quick_view_rows[1]->y - quick_view_rows[0]->y;
+        if (pitch > 1)
+            quick_view_step = pitch;
+    }
+    if (quick_view_rows_n > 0) {
+        ui_widget *top = quick_view_rows[0];
+        ui_widget *last = quick_view_rows[quick_view_rows_n - 1];
+        for (int i = 0; i < quick_view_rows_n; i++) {
+            ui_widget *g = quick_view_rows[i];
+            g->clip_box[0] = top->x;
+            g->clip_box[1] = top->y;
+            g->clip_box[2] = top->w;
+            g->clip_box[3] = last->y + last->h - top->y;
+            g->has_clip_box = 1;
+        }
+    }
     ui_widget *hidden = ui_widget_child(page, "Hidden");
     ui_widget *mygrid = hidden ? ui_widget_child(hidden, "MyGridColor") : NULL;
     ah_val hot = ah_nil();
@@ -859,97 +891,86 @@ static void quick_view_bind(menu *m)
                 ah_set_member(m->vm, widget_module(m, tinted[k]), "color",
                               quick_view_color(m, tinted[k], highlight, hot));
     }
+    /* The fraction of a row is the slide: the strip is bound rows first, then
+       moved as one piece, so the text and every chip travel together. */
+    float frac = quick_view_pos - floorf(quick_view_pos);
+    if (frac < 0)
+        frac = 0;
+    if (frac >= 1)
+        frac = 0;
+    for (int i = 0; i < quick_view_rows_n; i++)
+        quick_view_rows[i]->offset_y = -frac * quick_view_step;
 }
-static void quick_view_tick(menu *m)
+static void quick_view_tick(menu *m, float dt)
 {
-    if (getenv("MOON_R13_TRACE")) {
-        static int n;
-        if (n++ % 60 == 0)
-            fprintf(stderr,
-                    "r13 t=%.3f tick: active=%d page=%d proj=%s root=%s pos=%.2f row=%d "
-                    "idle=%.1f\n",
-                    quick_view_time, quick_view_active, quick_view_page(m),
-                    m && m->project ? ah_module_name(m->project) : "-",
-                    m && menu_active_root(m) >= 0 ? ui_root_name(m->ui, menu_active_root(m)) : "-",
-                    quick_view_pos, quick_view_row, quick_view_idle);
-    }
-    if (!quick_view_page(m))
+    if (!quick_view_active || !quick_view_page(m)) {
+        /* Off the sheet (or a six-car field): restore the authored page. */
+        quick_view_clear_widgets();
         return;
+    }
     int max = quick_race.entries - 6;
     if (max <= 0)
         return;
-    /* One row per ~1.6 s of real time, as the recipe asks. The host's frame
-       cap must not slow the list on a heavy scene. */
-    double now = quick_view_now();
-    float dt = quick_view_clock > 0 && now > quick_view_clock
-                   ? (float)(now - quick_view_clock)
-                   : 1.0f / 60.0f;
-    quick_view_clock = now;
-    if (dt > 0.5f)
-        dt = 0.5f;
-    if (!quick_view_epoch)
-        quick_view_epoch = now;
-    quick_view_time = now - quick_view_epoch;
+    if (!(dt > 0))
+        dt = 1.0f / 60.0f;
+    if (dt > 0.25f)
+        dt = 0.25f;
+    quick_view_time += dt;
     float was_idle = quick_view_idle;
     quick_view_idle += dt;
-    if (getenv("MOON_R13_TRACE") && was_idle < 3.0f && quick_view_idle >= 3.0f)
-        fprintf(stderr, "r13 t=%.3f auto resume: pos=%.2f dir=%d\n", quick_view_time,
-                quick_view_pos, quick_view_dir);
-    if (quick_view_idle >= 3.0f) { /* manual input owns it for ~3 s */
-        if (quick_view_moving) {
-            /* Absolute ease: the 0.45 s is real time, not a tick count. */
-            float u = (float)((quick_view_time - quick_view_phase) / 0.45);
-            if (u < 0)
-                u = 0;
-            if (u > 1)
-                u = 1;
-            float e = u * u * (3 - 2 * u);
-            quick_view_pos = quick_view_from + (quick_view_to - quick_view_from) * e;
-            if (u >= 1) {
-                quick_view_pos = quick_view_to;
-                quick_view_moving = 0;
-                quick_view_phase += 0.45; /* scheduled end, not this tick */
-                if (quick_view_to >= max) {
-                    quick_view_dir = -1;
-                    quick_view_dwell = 2;
-                } else if (quick_view_to <= 0) {
-                    quick_view_dir = 1;
-                    quick_view_dwell = 2;
-                } else
-                    quick_view_dwell = 1.6f - 0.45f;
-            }
-        } else if (quick_view_time - quick_view_phase < quick_view_dwell) {
-            /* holding at a row or at one of the two ends */
+    if (quick_view_idle < QUICK_VIEW_RESUME) {
+        /* A manual detent owns the list: glide to its row, eased, never a jump. */
+        float k = 1 - expf(-dt / 0.06f);
+        quick_view_pos += (quick_view_target - quick_view_pos) * k;
+        if (fabsf(quick_view_target - quick_view_pos) < 0.001f)
+            quick_view_pos = quick_view_target;
+    } else {
+        if (was_idle < QUICK_VIEW_RESUME)
+            quick_view_target = quick_view_pos; /* hand the strip back where it is */
+        if (quick_view_hold > 0) {
+            quick_view_hold -= dt; /* the two-second hold at an end */
         } else {
-            /* The scheduled start can be well in the past after a manual
-               pause; start the ease now instead of jumping it. */
-            if (quick_view_time - (quick_view_phase + quick_view_dwell) > 0.5f)
-                quick_view_phase = quick_view_time - quick_view_dwell;
-            float next = quick_view_pos + quick_view_dir;
-            if (next > max)
-                next = max;
-            if (next < 0)
-                next = 0;
-            if (next == quick_view_pos) {
-                quick_view_dir = -quick_view_dir;
-                quick_view_dwell = 2;
-                quick_view_phase += quick_view_dwell;
-            } else {
-                quick_view_from = quick_view_pos;
-                quick_view_to = next;
-                quick_view_moving = 1;
-                quick_view_phase += quick_view_dwell;
+            quick_view_pos += (float)quick_view_dir * QUICK_VIEW_SPEED * dt;
+            if (quick_view_pos >= (float)max) {
+                quick_view_pos = (float)max;
+                quick_view_dir = -1;
+                quick_view_hold = QUICK_VIEW_END_HOLD;
+            } else if (quick_view_pos <= 0) {
+                quick_view_pos = 0;
+                quick_view_dir = 1;
+                quick_view_hold = QUICK_VIEW_END_HOLD;
             }
         }
     }
-    int row = (int)floorf(quick_view_pos + 0.5f);
+    int row = (int)floorf(quick_view_pos + 1e-4f);
+    if (row > max)
+        row = max;
+    if (row < 0)
+        row = 0;
     if (row != quick_view_row) {
         quick_view_row = row;
         quick_view_bind(m);
     }
+    float frac = quick_view_pos - (float)row;
+    if (frac < 0)
+        frac = 0;
+    if (frac >= 1)
+        frac = 0;
+    for (int i = 0; i < quick_view_rows_n; i++)
+        quick_view_rows[i]->offset_y = -frac * quick_view_step;
+    if (getenv("MOON_R13_TRACE")) {
+        static int n;
+        if (n++ % 30 == 0)
+            fprintf(stderr,
+                    "r13 t=%.3f tick: active=%d page=%d pos=%.3f row=%d idle=%.1f "
+                    "step=%.0f rows=%d\n",
+                    quick_view_time, quick_view_active, quick_view_page(m), quick_view_pos,
+                    quick_view_row, quick_view_idle, quick_view_step, quick_view_rows_n);
+    }
 }
 /* Manual wheel / stick / d-pad: one row per detent, clamped to the same ends,
-   cancelling auto-scroll at once. Returns 1 when the page consumed it. */
+   cancelling the drift at once and gliding there. Returns 1 when the page
+   consumed it. */
 static int quick_view_manual(menu *m, int delta)
 {
     if (!quick_view_page(m))
@@ -957,27 +978,25 @@ static int quick_view_manual(menu *m, int delta)
     int max = quick_race.entries - 6;
     if (max <= 0)
         return 0;
-    int base = (int)floorf(quick_view_pos + 0.5f), next = base + delta;
+    /* The drift may have left the target far behind; a manual detent starts
+       from the row the eyes see. */
+    if (quick_view_idle >= QUICK_VIEW_RESUME)
+        quick_view_target = quick_view_pos;
+    int base = (int)floorf(quick_view_target + 0.5f), next = base + delta;
     if (next > max)
         next = max;
     if (next < 0)
         next = 0;
-    quick_view_pos = quick_view_from = quick_view_to = (float)next;
-    quick_view_moving = 0;
-    quick_view_dwell = 0;
-    quick_view_phase = quick_view_time;
+    quick_view_target = (float)next;
     quick_view_idle = 0;
+    quick_view_hold = 0;
     if (next >= max)
         quick_view_dir = -1;
     else if (next <= 0)
         quick_view_dir = 1;
     if (getenv("MOON_R13_TRACE"))
-        fprintf(stderr, "r13 t=%.3f manual: delta=%d pos=%d->%d idle=0\n", quick_view_time,
-                delta, base, next);
-    if (next != quick_view_row) {
-        quick_view_row = next;
-        quick_view_bind(m);
-    }
+        fprintf(stderr, "r13 t=%.3f manual: delta=%d target=%d pos=%.2f idle=0\n",
+                quick_view_time, delta, next, quick_view_pos);
     return 1;
 }
 

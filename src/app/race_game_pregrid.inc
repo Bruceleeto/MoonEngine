@@ -263,6 +263,7 @@ int race_game_draw_pregrid(race_game *g)
 }
 void race_game_draw_pregrid_overlay(race_game *g, menu *mn)
 {
+    (void)mn;
     if (!g || !g->ready)
         return;
     if (g->license_menu_playing && race_game_license_active(g)) {
@@ -274,69 +275,10 @@ void race_game_draw_pregrid_overlay(race_game *g, menu *mn)
         uint8_t black[4] = {0, 0, 0, (uint8_t)(alpha * 255.f)};
         plat_video_set_view(640, 480);
         plat_draw_quad(NULL, 0, 0, 640, 480, 0, 0, 1, 1, black);
-        return;
     }
-    int phantoms = gt4_race_run_phantom_count(g->run);
-    if (phantoms <= 0)
-        return;
-    if (!g->hud)
-        g->hud = race_hud_open(g->vol);
-    if (!g->hud)
-        return;
-    /* The disc's grid widget list holds six rows (a seventh is an undefined
-       Grid7 in the authored project), so the extra cars are stated above the
-       authored Title. Their place, name and colour come from the same merged
-       classification the results board uses (gt4_race_run_classification),
-       not from the official six; the header states the count that starts. */
-    gt4_race_entrant ents[MOON_MAX_CARS];
-    int n = gt4_race_run_classification(g->run, ents, MOON_MAX_CARS);
-    int official = gt4_race_run_cars(g->run);
-    int total = official + phantoms;
-    if (n < total)
-        return; /* the merged field is not built yet */
-    static const uint8_t panel[4] = {0, 0, 0, 190};
-    static const uint8_t white[4] = {212, 212, 212, 255};
-    char line[64], place[8];
-    plat_video_set_view(640, 480);
-    int cols = phantoms <= 8 ? 2 : 4;
-    float rh = phantoms <= 8 ? 15.f : 9.f;
-    int rows = (phantoms + cols - 1) / cols;
-    float h = 18.f + (float)rows * rh;
-    plat_draw_quad(NULL, 36, 0, 568, h, 0, 0, 1, 1, panel);
-    snprintf(line, sizeof line, "Field: %d cars - %d extra", total, phantoms);
-    race_hud_text(g->hud, "hm_16#1*86,88", 46, 2, 4, white, line);
-    int cell = 0;
-    for (int k = 0; k < n && cell < phantoms; k++) {
-        int id = ents[k].id, j = id - official;
-        if (id < official || j < 0 || j >= phantoms)
-            continue;
-        int col = cell % cols, row = cell / cols;
-        float x = 46.f + (float)col * (556.f / (float)cols);
-        float y = 18.f + (float)row * rh;
-        snprintf(place, sizeof place, "%d", ents[k].place);
-        race_hud_text(g->hud, "hm_16#1*70,70", x, y, 4, white, place);
-        float nx = x + 20.f;
-        if (rh >= 15.f) {
-            uint8_t rgb[3] = {212, 212, 212}, bands[4][3];
-            int count = 0, kind = 0;
-            int okp = menu_car_paint(mn, g->field_label[j], g->field_color[j], rgb, bands,
-                                     &count, &kind);
-            if (!okp && g->field_color[j] != 0)
-                /* The model decoder leaves an out-of-range paint at its
-                   default (model.c:1326), so the chip follows the car. */
-                okp = menu_car_paint(mn, g->field_label[j], 0, rgb, bands, &count, &kind);
-            if (okp) {
-                /* A white edge keeps a dark paint readable on the panel. */
-                static const uint8_t edge[4] = {212, 212, 212, 255};
-                uint8_t sw[4] = {rgb[0], rgb[1], rgb[2], 255};
-                plat_draw_quad(NULL, x + 15.f, y + 1.f, 9.f, 12.f, 0, 0, 1, 1, edge);
-                plat_draw_quad(NULL, x + 16.f, y + 2.f, 7.f, 10.f, 0, 0, 1, 1, sw);
-            }
-            nx = x + 28.f;
-        }
-        race_hud_text(g->hud, "hm_16#1*70,70", nx, y, 4, white, ents[k].name);
-        cell++;
-    }
+    /* The old R9 top strip ("Field: N cars - M extra" plus phantom names) is
+       gone: the sheet itself is a viewport over the merged classification now
+       (R13/R14), so the extra places are in the list, not above it. */
 }
 void race_game_return_pregrid(race_game *g)
 {

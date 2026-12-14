@@ -985,9 +985,9 @@ void menu_advance(menu *m, double seconds)
     if (seconds > 0.25)
         seconds = 0.25;
     menu_animate(m, (float)seconds);
-    /* R13: the pre-race sheet's ping-pong scroll runs on real seconds, so a
-       heavy scene cannot stretch its 1.6 s row step. Inactive: no work. */
-    quick_view_tick(m);
+    /* R13: the pre-race sheet's continuous drift runs on the frame's real
+       seconds, so a heavy scene cannot stretch the row. Inactive: no work. */
+    quick_view_tick(m, (float)seconds);
     m->tick_remainder += seconds;
     while (m->tick_remainder + 1e-10 >= 1.0 / 60) {
         m->tick_remainder -= 1.0 / 60;

@@ -36,6 +36,9 @@ struct ui_widget {
     int root;          /* current owning screen (focus/actors) */
     int resource_root; /* authored screen (packages/translations) */
     float x, y, w, h;  /* relative to the parent */
+    float offset_x, offset_y; /* runtime slide (a scrolling list); authored x/y untouched */
+    float clip_box[4];        /* runtime clip in page space (x, y, w, h), not authored */
+    int has_clip_box;
     int has_geometry;
     int visible;
     int focus_override, has_focus_override; /* authored can_focus, changed by script */
