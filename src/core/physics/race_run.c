@@ -1827,46 +1827,59 @@ static float mistake_rate(int mode)
     default: return 0.f;
     }
 }
+static void ai_mistake_car(gt4_race_run *r, int id, uint32_t car, int mode, float now, float dt)
+{
+    float rate = mistake_rate(mode);
+    if (!(rate > 0.f) || id < 0 || id >= MOON_MAX_CARS)
+        return;
+    mistake_state *m = &mistake[id];
+    uint32_t sess = GT4_U32(car + CAR_SESSION);
+    int player = (int)GT4_U8(car + CAR_PLAYER);
+    uint32_t prof = sess ? GT4_U32(sess + 0x10024u + (uint32_t)player * 4u) : 0;
+    if (!prof)
+        return;
+    if (m->on) {
+        if (now >= m->until) {
+            GT4_F32(prof + 0x6c) = m->saved;
+            m->on = 0;
+        }
+        return;
+    }
+    if ((float)(mistake_rand() % 1000000u) / 1000000.f < rate * dt) {
+        float lift = .65f + .2f * ((float)(mistake_rand() % 1000u) / 1000.f);
+        m->saved = GT4_F32(prof + 0x6c);
+        GT4_F32(prof + 0x6c) = m->saved * lift;
+        m->until = now + .35f + .45f * ((float)(mistake_rand() % 1000u) / 1000.f);
+        m->on = 1;
+        fprintf(stderr, "ai mistake: car=%d t=%.2f lift=%.2f dur=%.2f\n", id, (double)now,
+                (double)lift, (double)(m->until - now));
+    }
+}
 static void ai_mistake_step(gt4_race_run *r, float dt)
 {
     const char *off = getenv("MOON_AI_MISTAKE_OFF");
     if (!r || (off && *off && *off != '0'))
         return;
-    if (r->ai_difficulty <= 0 && r->ai_all_difficulty <= 0)
+    if (r->ai_difficulty <= 0 && r->ai_hero_difficulty <= 0 && !r->ai_all_active)
         return;
     float now = (float)r->frames / 60.f;
+    /* Slot 0 is the captain's car: it never gets a mistake. The lab's own
+       autopilot (ai_hero_difficulty) is the one exception, as in ai_diff_car. */
     for (int i = 0; i < r->cars; i++) {
-        uint32_t car = r->cond + CONDUCTOR_FIELD_CARS_U + (uint32_t)i * CAR_SIZE;
+        if (i == 0 && r->ai_hero_difficulty <= 0 && !r->ai_all_active)
+            continue;
         int mode = r->ai_all_difficulty > 0
                        ? r->ai_all_difficulty
                        : (i == 0 && r->ai_hero_difficulty > 0 ? r->ai_hero_difficulty
                                                               : r->ai_difficulty);
-        float rate = mistake_rate(mode);
-        if (!(rate > 0.f) || i >= MOON_MAX_CARS)
-            continue;
-        mistake_state *m = &mistake[i];
-        uint32_t sess = GT4_U32(car + CAR_SESSION);
-        int player = (int)GT4_U8(car + CAR_PLAYER);
-        uint32_t prof = sess ? GT4_U32(sess + 0x10024u + (uint32_t)player * 4u) : 0;
-        if (!prof)
-            continue;
-        if (m->on) {
-            if (now >= m->until) {
-                GT4_F32(prof + 0x6c) = m->saved;
-                m->on = 0;
-            }
-            continue;
-        }
-        if ((float)(mistake_rand() % 1000000u) / 1000000.f < rate * dt) {
-            float lift = .65f + .2f * ((float)(mistake_rand() % 1000u) / 1000.f);
-            m->saved = GT4_F32(prof + 0x6c);
-            GT4_F32(prof + 0x6c) = m->saved * lift;
-            m->until = now + .35f + .45f * ((float)(mistake_rand() % 1000u) / 1000.f);
-            m->on = 1;
-            fprintf(stderr, "ai mistake: car=%d t=%.2f lift=%.2f dur=%.2f\n", i, (double)now,
-                    (double)lift, (double)(m->until - now));
-        }
+        ai_mistake_car(r, i, r->cond + CONDUCTOR_FIELD_CARS_U + (uint32_t)i * CAR_SIZE, mode,
+                       now, dt);
     }
+    if (!r->native_phantoms)
+        for (int j = 0; j < r->phantom_count; j++) {
+            int mode = r->ai_all_difficulty > 0 ? r->ai_all_difficulty : r->ai_difficulty;
+            ai_mistake_car(r, r->cars + j, r->phantom_car[j], mode, now, dt);
+        }
 }
 
 static void ai_diff_apply(gt4_race_run *r)

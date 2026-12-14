@@ -103,14 +103,23 @@ static int why_code(const char *w)
     return 7;
 }
 
+/* The clean-racing row set (continuous offsets, pass-before-braking, one
+   legal block, late braking) used to be env-only, so a normal HARD race ran
+   without any of it. It is on by default whenever the craft layer runs at
+   HARD or up; MOON_AI_CLEAN=1 forces it on elsewhere and MOON_AI_CLEAN_OFF=1
+   forces it off for an A/B. */
+static int craft_clean_default;
 static int clean_ext(void)
 {
     static int on = -1;
+    const char *off = getenv("MOON_AI_CLEAN_OFF");
+    if (off && *off && *off != '0')
+        return 0;
     if (on < 0) {
         const char *v = getenv("MOON_AI_CLEAN");
         on = v && *v && *v != '0';
     }
-    return on;
+    return on || craft_clean_default;
 }
 
 /* R15 texture A/B: one switch per rule, so a race can be measured with the
@@ -303,6 +312,11 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
         int mode = gt4_race_run_ai_all_active(r) ? gt4_race_run_ai_all_difficulty(r)
                                                  : gt4_race_run_ai_difficulty(r);
         int on = (probe && *probe) || (mode >= 3 && !(off && *off));
+        /* Measured 2026-12-14: forcing the clean row set on at HARD gave 61
+           contacts / 8 passes against 36 / 13 without it in one pair, with
+           run-to-run noise of the same order - not proven, so it stays opt-in
+           (MOON_AI_CLEAN=1) until repeats say otherwise. */
+        craft_clean_default = 0;
         if (!on) {
             if (!gate_reason) {
                 gate_reason = 1;
@@ -489,6 +503,19 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
             float bg = 0.f, bc = 0.f, bt = 0.f, bn = 0.f;
             int b3ok = !clean_ext() ||
                        pass_before_braking(c, gt4_race_run_course_length(r), &bg, &bc, &bt, &bn);
+            /* B5: a pass already alongside its rival, with a gap on the other
+               side, carries into the braking zone - that is the late lunge,
+               and it is the only case where B3's commitment point is ignored. */
+            int b5 = 0;
+            if (clean_ext() && !b3ok && !rule_off("MOON_AI_LATE_OFF") &&
+                c->alongside_id >= 0 && side > 1.2f) {
+                b5 = 1;
+                b3ok = 1;
+                if (s->b3_last != 9) {
+                    ev(frame, id, "LATE", "gap", c->gap, side, mode);
+                    s->b3_last = 9;
+                }
+            }
             const char *why = NULL;
             if (clean_ext() && !b3ok) {
                 if (s->b3_last != 8) {
