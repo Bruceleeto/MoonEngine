@@ -41,6 +41,7 @@ static int moon_win_unsetenv(const char *name) { return _putenv_s(name, ""); }
 #include "photo_travel.h"
 #include "engine_swaps.h"
 #include "race_game.h"
+#include "race_sound.h"
 #include "race_hud.h"
 #include "race_run.h"
 static int lab_fps_on, lab_fps_overlay;
@@ -5339,6 +5340,7 @@ int main(int argc, char **argv)
     const char *err = NULL;
     const char *shot = NULL;
     const char *studio_car = NULL; /* --studio <car>: the white studio room instead of the menu */
+    int sound_banks_id = -1;       /* --sound-banks <id>: print a car sound bank's layers and stop */
     const char *preview_car = NULL; /* --preview <car>: the studio scene with no UI, mouse only */
     int bapple_mode = 0, bapple_cols = 0, bapple_rows = 0, bapple_freeze = -1,
         bapple_stretch = 0;
@@ -6038,6 +6040,14 @@ int main(int argc, char **argv)
             studio_car = argv[++i];
             continue;
         } /* the white studio room, no menu */
+        if (!strcmp(argv[i], "--sound-banks") && i + 1 < argc) {
+            char *end = NULL;
+            long n = strtol(argv[++i], &end, 0);
+            if (!*argv[i] || *end || n < 0 || n > 99999)
+                return 2;
+            sound_banks_id = (int)n;
+            continue;
+        } /* the Sound Lab's first probe: dump a car's engine folders and stop */
         if (!strcmp(argv[i], "--preview") && i + 1 < argc) {
             preview_car = argv[++i];
             continue;
@@ -6296,6 +6306,29 @@ int main(int argc, char **argv)
     if (seed_car_label[0]) {
         app_seed_car(seed_car_label, startup.preferences.saves);
         return 0; /* fixture mode: seed the save and stop */
+    }
+    if (sound_banks_id >= 0) { /* Sound Lab S1: the folders, the layers, the rpm bands */
+        static const char *folders[8] = {"normal0", "normal1", "normal2", "normal3",
+                                         "turbo0",  "turbo1",  "turbo2",  "turbo3"};
+        int missing = 0;
+        printf("sound banks: id %05d\n", sound_banks_id);
+        for (int v = 0; v < 8; v++) {
+            gt4_engine_bank *b = gt4_engine_bank_open(vol, (unsigned)sound_banks_id, v);
+            printf("  %-8s layers=%u%s\n", folders[v], b ? b->count : 0,
+                   b && b->count ? "" : "  MISSING");
+            if (!b || !b->count)
+                missing++;
+            if (b) {
+                for (unsigned i = 0; i < b->count; i++) {
+                    const gt4_engine_layer *s = b->layers + i;
+                    printf("    layer %u rpm=%d min=%d max=%d gain=%d pitch=%u\n", i, s->rpm,
+                           s->minimum, s->maximum, s->gain, s->pitch);
+                }
+                gt4_engine_bank_close(b);
+            }
+        }
+        printf("sound banks: %d of 8 folders missing\n", missing);
+        return 0;
     }
     SDL_PumpEvents();
     if (vol && !present_startup_load(vol)) {
