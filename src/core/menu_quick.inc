@@ -801,23 +801,45 @@ static ah_val quick_view_color(menu *m, ui_widget *w, int highlight, ah_val hot)
     double unit[4] = {rgba[0] / 255.0, rgba[1] / 255.0, rgba[2] / 255.0, rgba[3] / 255.0};
     return color_value(m->vm, unit);
 }
-/* The clone is authored from Grid6's mproject node, so its position starts at
-   the page's default until the disc script lays the rows out. Follow Grid6
-   every frame instead of guessing: same x, width, height and one pitch down. */
-static void quick_view_sync_tail(void)
+/* The rows' runtime geometry. The authored page lays the six rows out after
+   entry, so the pitch and the clip are sampled from the live widgets every
+   frame: a one-off sample at bind froze the mproject's default left edge
+   (147 instead of 40) and cut the position numbers and name prefixes off.
+   The runtime tail follows Grid6, one pitch down. */
+static void quick_view_sync_geometry(void)
 {
-    if (!quick_view_tail || quick_view_rows_n < 7)
+    if (quick_view_rows_n <= 0)
         return;
-    ui_widget *g6 = quick_view_rows[5];
-    if (!g6 || quick_view_tail->parent != g6->parent)
-        return;
-    quick_view_tail->x = g6->x;
-    quick_view_tail->w = g6->w;
-    quick_view_tail->h = g6->h;
-    quick_view_tail->y = g6->y + quick_view_step;
-    quick_view_tail->opacity = g6->opacity;
-    quick_view_tail->scale_x = g6->scale_x;
-    quick_view_tail->scale_y = g6->scale_y;
+    int slots = quick_view_rows_n >= 7 ? 6 : quick_view_rows_n;
+    if (quick_view_rows_n >= 2) {
+        float pitch = quick_view_rows[1]->y - quick_view_rows[0]->y;
+        if (pitch > 1)
+            quick_view_step = pitch;
+    }
+    ui_widget *top = quick_view_rows[0];
+    ui_widget *last = quick_view_rows[slots - 1];
+    for (int i = 0; i < quick_view_rows_n; i++) {
+        ui_widget *g = quick_view_rows[i];
+        if (!g)
+            continue;
+        g->clip_box[0] = top->x;
+        g->clip_box[1] = top->y;
+        g->clip_box[2] = top->w;
+        g->clip_box[3] = last->y + last->h - top->y;
+        g->has_clip_box = 1;
+    }
+    if (quick_view_tail && slots == 6) {
+        ui_widget *g6 = quick_view_rows[5];
+        if (quick_view_tail->parent == g6->parent) {
+            quick_view_tail->x = g6->x;
+            quick_view_tail->w = g6->w;
+            quick_view_tail->h = g6->h;
+            quick_view_tail->y = g6->y + quick_view_step;
+            quick_view_tail->opacity = g6->opacity;
+            quick_view_tail->scale_x = g6->scale_x;
+            quick_view_tail->scale_y = g6->scale_y;
+        }
+    }
 }
 static void quick_view_bind(menu *m)
 {
@@ -864,18 +886,6 @@ static void quick_view_bind(menu *m)
         quick_view_tail->visible = 1;
         quick_view_rows[slots] = quick_view_tail;
         quick_view_rows_n = slots + 1;
-    }
-    if (slots > 0) {
-        ui_widget *top = quick_view_rows[0];
-        ui_widget *last = quick_view_rows[slots - 1]; /* the six visible slots */
-        for (int i = 0; i < quick_view_rows_n; i++) {
-            ui_widget *g = quick_view_rows[i];
-            g->clip_box[0] = top->x;
-            g->clip_box[1] = top->y;
-            g->clip_box[2] = top->w;
-            g->clip_box[3] = last->y + last->h - top->y;
-            g->has_clip_box = 1;
-        }
     }
     ui_widget *hidden = ui_widget_child(page, "Hidden");
     ui_widget *mygrid = hidden ? ui_widget_child(hidden, "MyGridColor") : NULL;
@@ -936,7 +946,7 @@ static void quick_view_bind(menu *m)
     }
     /* The fraction of a row is the slide: the strip is bound rows first, then
        moved as one piece, so the text and every chip travel together. */
-    quick_view_sync_tail();
+    quick_view_sync_geometry();
     float frac = quick_view_pos - floorf(quick_view_pos);
     if (frac < 0)
         frac = 0;
@@ -1000,7 +1010,7 @@ static void quick_view_tick(menu *m, float dt)
         frac = 0;
     if (frac >= 1)
         frac = 0;
-    quick_view_sync_tail(); /* the disc script positions the rows after entry */
+    quick_view_sync_geometry(); /* the .adc lays the rows out after entry */
     for (int i = 0; i < quick_view_rows_n; i++)
         quick_view_rows[i]->offset_y = -frac * quick_view_step;
     if (getenv("MOON_R13_TRACE")) {

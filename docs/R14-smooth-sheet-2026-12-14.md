@@ -63,6 +63,27 @@ resumes 3 s after the last key.
 **(e) Both targets build.** `build-linux/MoonEngine` links;
 `/mnt/ssd/moon-win-live/MoonEngine.exe` (mingw) links.
 
+## R14c — the scroll mask is measured from the live rows (2026-12-14)
+
+Captain, on the clip: *"Is that a bug?"* — **yes, it was.** The six rows were
+rebound, but the runtime clip box was captured **once**, at the first bind,
+before the disc's `.adc` laid the rows out. At that moment the widgets still
+carried the mproject's default geometry, so the mask's left edge was 147
+instead of 40 and it chopped the position column, the colour chip and the
+first letters of every name (`"da Carol 360 Deluxe 62"`), with a hard edge
+where the text resumed. It corrected itself whenever a later bind happened to
+sample the settled layout, which is why some moments looked fine.
+
+`quick_view_sync_geometry()` now samples the pitch and the clip from the live
+`Grid1..Grid6` **every frame** (and the runtime tail follows Grid6). The six
+rows and the tail share the same, correct mask.
+
+Measured on the fixed build (field 12, 13 s capture at 30 fps): the position
+column has ink in every drawn frame after the sheet appears (0 frames with
+zero ink from 5 s to 13 s); the earlier build lost it for the first seconds.
+Stills: `/mnt/ssd/studio/r14/r16-seven-rows.png` (places 2-7 whole, 8 partial);
+clip: `/mnt/ssd/studio/r14/r16-sheet-fixed.gif`.
+
 ## What was not verified
 
 - The Windows exe was **not run** (Baki is off); only its link was checked.
