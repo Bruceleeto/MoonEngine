@@ -55,7 +55,7 @@ static int write_wav(const char *path, const int16_t *pcm, size_t frames)
 }
 
 int sound_lab_bench(const char *disc, unsigned id, int variant, int rpm0, int rpm1,
-                    float seconds, const char *out, int trace)
+                    float seconds, const char *out, const char *mode, int trace)
 {
     const char *err = NULL;
     gt4_vol *vol = gt4_vol_open(disc, &err);
@@ -96,11 +96,62 @@ int sound_lab_bench(const char *disc, unsigned id, int variant, int rpm0, int rp
     int voiced[2] = {0, 0};
     size_t at = 0;
     unsigned ticks = (unsigned)(seconds * 60.f + 0.5f);
-    printf("sound bench: id %05u variant %d rpm %d -> %d, %.1f s, %u layers, %s\n", id, variant,
-           rpm0, rpm1, seconds, bank->count, out);
+    /* GEARS (the captain, 2026-12-14: "I want both automatic and manual shifting. Using a
+       button"): `auto` pulls 1st..6th and shifts at the redline; `shift=<t>,<t>,...` is a
+       manual run, one press at each time (the panel's SHIFT button will use this). The
+       ratios are a six-speed like the R34's own gearbox row; the shift drops rpm by
+       ratio[old]/ratio[new], and the engine sound simply follows rpm. */
+    static const float ratios[6] = {3.31f, 2.05f, 1.42f, 1.09f, 0.86f, 0.69f};
+    int gear_mode = 0, gear = 0;
+    float shift_at[16];
+    int shifts = 0;
+    if (mode && !strcmp(mode, "auto"))
+        gear_mode = 1;
+    else if (mode && !strncmp(mode, "shift=", 6)) {
+        gear_mode = 2;
+        const char *p = mode + 6;
+        while (*p && shifts < 16) {
+            shift_at[shifts++] = (float)atof(p);
+            const char *c = strchr(p, ',');
+            if (!c)
+                break;
+            p = c + 1;
+        }
+    }
+    float rpmf = (float)rpm0;
+    printf("sound bench: id %05u variant %d rpm %d -> %d, %.1f s, %u layers, %s%s%s\n", id,
+           variant, rpm0, rpm1, seconds, bank->count, out, gear_mode ? " " : "",
+           gear_mode == 1 ? "auto-gears" : gear_mode == 2 ? "manual-shifts" : "");
     for (unsigned t = 0; t < ticks && at < frames; t++) {
         float u = ticks > 1 ? (float)t / (float)(ticks - 1) : 0.f;
+        float time = (float)t / 60.f;
         int rpm = (int)(rpm0 + (rpm1 - rpm0) * u);
+        if (gear_mode) {
+            /* a full-throttle pull: rpm climbs, a shift drops it by the ratio step */
+            float rate = 3300.f * (ratios[gear] / ratios[0]);
+            rpmf += rate / 60.f;
+            if (gear_mode == 1 && rpmf >= 7300.f && gear < 5) {
+                float before = rpmf;
+                gear++;
+                rpmf *= ratios[gear] / ratios[gear - 1];
+                if (trace)
+                    printf("  t=%.2f shift up -> gear %d (%.0f -> %.0f rpm)\n", time, gear + 1,
+                           before, rpmf);
+            } else if (gear_mode == 2 && shifts > 0 && time >= shift_at[0]) {
+                for (int k = 1; k < shifts; k++)
+                    shift_at[k - 1] = shift_at[k];
+                shifts--;
+                if (gear < 5) {
+                    float before = rpmf;
+                    gear++;
+                    rpmf *= ratios[gear] / ratios[gear - 1];
+                    if (trace)
+                        printf("  t=%.2f shift (button) -> gear %d (%.0f -> %.0f rpm)\n", time,
+                               gear + 1, before, rpmf);
+                }
+            }
+            rpm = (int)rpmf;
+        }
         gt4_engine_control_step_ex(bank, &ctl, rpm, SL_FULL, SL_FULL, sine, voiced);
         int want[2] = {ctl.voice[0].layer, ctl.voice[1].layer};
         for (int k = 0; k < 2; k++) {

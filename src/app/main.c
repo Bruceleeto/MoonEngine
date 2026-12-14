@@ -5345,7 +5345,7 @@ int main(int argc, char **argv)
     int sound_bench_id = -1, sound_bench_variant = 0, sound_bench_rpm0 = 1000,
         sound_bench_rpm1 = 8000;
     float sound_bench_secs = 4.f;
-    const char *sound_bench_out = NULL;
+    const char *sound_bench_out = NULL, *sound_bench_mode = NULL;
     const char *preview_car = NULL; /* --preview <car>: the studio scene with no UI, mouse only */
     int bapple_mode = 0, bapple_cols = 0, bapple_rows = 0, bapple_freeze = -1,
         bapple_stretch = 0;
@@ -6060,6 +6060,8 @@ int main(int argc, char **argv)
             sound_bench_rpm1 = atoi(argv[++i]);
             sound_bench_secs = (float)atof(argv[++i]);
             sound_bench_out = argv[++i];
+            if (i + 1 < argc && argv[i + 1][0] != '-')
+                sound_bench_mode = argv[++i];
             continue;
         } /* the Sound Lab's bench: render one bank's rev sweep to a WAV and stop */
         if (!strcmp(argv[i], "--preview") && i + 1 < argc) {
@@ -6315,7 +6317,8 @@ int main(int argc, char **argv)
     if (sound_bench_id >= 0 && sound_bench_out)
         return sound_lab_bench(argv[1], (unsigned)sound_bench_id, sound_bench_variant,
                                sound_bench_rpm0, sound_bench_rpm1, sound_bench_secs,
-                               sound_bench_out, getenv("MOON_SOUND_TRACE") != NULL);
+                               sound_bench_out, sound_bench_mode,
+                               getenv("MOON_SOUND_TRACE") != NULL);
     gt4_vol *vol = gt4_vol_open(argv[1], &err);
     SDL_PumpEvents();
     if (vol && !gt4_game_load_disc(argv[1]))
