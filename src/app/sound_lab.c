@@ -124,6 +124,13 @@ int sound_lab_bench(const char *disc, unsigned id, int variant, int rpm0, int rp
        clutch time - not in one sample. That instant step was the "not smooth" part. */
     float shift_timer = 0.f, shift_from = 0.f, shift_to = 0.f;
     const float SHIFT_TIME = 0.18f;
+    /* THE GEARBOX CLUNK: GT4's banks carry no mechanical shift sound, so this is ours -
+       a 90 ms driveline thump (65 Hz body + a noise tick) fired on the shift edge, mixed
+       under the engine at -10 dB. */
+    int clunk_left = 0;
+    const int CLUNK_LEN = (int)(0.09f * SL_RATE);
+    uint32_t clunk_seed = 0x9e3779b9u;
+    int32_t clunk_v = 0;
     printf("sound bench: id %05u variant %d rpm %d -> %d, %.1f s, %u layers, %s%s%s\n", id,
            variant, rpm0, rpm1, seconds, bank->count, out, gear_mode ? " " : "",
            gear_mode == 1 ? "auto-gears" : gear_mode == 2 ? "manual-shifts" : "");
@@ -160,6 +167,7 @@ int sound_lab_bench(const char *disc, unsigned id, int variant, int rpm0, int rp
                     shift_from = rpmf;
                     shift_to = rpmf * ratios[gear] / ratios[gear - 1];
                     shift_timer = SHIFT_TIME;
+                    clunk_left = CLUNK_LEN;
                     if (trace)
                         printf("  t=%.2f shift%s -> gear %d (%.0f -> %.0f rpm over %.0f ms)\n", time,
                                gear_mode == 2 ? " (button)" : "", gear + 1, before, shift_to,
@@ -230,7 +238,17 @@ int sound_lab_bench(const char *disc, unsigned id, int variant, int rpm0, int rp
                 gt4_spu_voice_render(&act[s].v, dry, wet, (int)n);
         for (size_t i = 0; i < n * 2; i++) {
             int32_t v = dry[i];
-            pcm[at * 2 + i] = (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
+            if (clunk_left > 0 && (i & 1) == 0) { /* one clunk sample per frame */
+                float tt = (float)(CLUNK_LEN - clunk_left) / SL_RATE;
+                float env = expf(-tt * 42.f);
+                clunk_seed = clunk_seed * 1664525u + 1013904223u;
+                float noise = (float)((clunk_seed >> 9) & 0xffff) / 32768.f - 1.f;
+                float thump = env * (0.55f * sinf(6.2831853f * 62.f * tt) + 0.18f * noise);
+                clunk_v = (int32_t)(thump * 9000.f);
+                clunk_left--;
+            }
+            int32_t o = v + clunk_v;
+            pcm[at * 2 + i] = (int16_t)(o < -32768 ? -32768 : o > 32767 ? 32767 : o);
         }
         at += n;
     }
