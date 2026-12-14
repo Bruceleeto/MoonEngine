@@ -69,3 +69,30 @@ resumes 3 s after the last key.
 - The headless X server renders ~18 fps, so the 60 fps desktop cadence and
   sub-pixel text placement were not re-measured.
 - The minimap marker cap (~9) and results board are unchanged.
+
+## R14b — the incoming row is populated before it scrolls in
+
+Captain: *"U need for the rows to spawn before they get scrolled to. Cause rn.
+It scrolls down. Theres nothing in the row and then the row pops up."*
+
+With only six widgets, the bottom slot is empty during the drift: the sixth
+widget has moved up and the seventh place only arrives at the crossing. R14b
+adds a **runtime seventh row**: `ui_widget_copy` of Grid3, named
+`GridMoonRow`, appended to the page and parked one pitch below the sheet. It
+is bound to place `offset+7`, so the next entry's background, number, name,
+HP, kg and chip are already drawn while it enters.
+
+- It is not disc data: the mproject still declares six rows, and the six-car
+  page never creates it (tree md5 still `49c6cbb2…`, zero `GridMoonRow`
+  lines). It is hidden by `menu_set_quick_race` when the viewport ends.
+- The clone inherits Grid3's mproject defaults, not the script's layout: the
+  first clone sat at `rect=437,344` while Grid6 was `40,312`, because the
+  `.adc` positions the rows after entry. `quick_view_sync_tail()` copies
+  Grid6's x/w/h/opacity/scale and `y + pitch` every frame, after which the
+  tree reads `rect=40,344,560,32`.
+- Proof frame `/mnt/ssd/studio/r14/r15-seven-rows.png` (field 12, mid-drift):
+  positions 2-7 whole and position 8 partial at the bottom edge with its
+  name and stats already readable. Clip `/mnt/ssd/studio/r14/r15-tail-in.gif`
+  is that entry from the bottom edge.
+- Untested: a GT Mode event sheet (prepared events never build phantoms, so
+  this path stays Arcade/Free Run only).

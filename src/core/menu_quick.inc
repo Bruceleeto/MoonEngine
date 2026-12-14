@@ -17,14 +17,16 @@ static int quick_view_dir = 1;  /* +1 down the field, -1 back up */
 static int quick_view_row = -1; /* integer row bound to the six widgets */
 static float quick_view_step = 32; /* row pitch, measured from the page */
 static double quick_view_time;  /* seconds on the sheet, for the trace */
-static ui_widget *quick_view_rows[6]; /* the six authored Grid widgets */
+static ui_widget *quick_view_rows[7]; /* Grid1..Grid6 + the runtime tail */
+static ui_widget *quick_view_tail;    /* runtime 7th row: the one scrolling in */
 static int quick_view_rows_n;
 /* Continuous, not stepped: one row per second while it drifts, a two-second
    hold at each end. A manual detent glides to its row in ~0.2 s. */
 #define QUICK_VIEW_SPEED 1.0f
 #define QUICK_VIEW_END_HOLD 2.0f
 #define QUICK_VIEW_RESUME 3.0f
-/* Leave the authored page as the disc built it: no slide, no clip. */
+/* Leave the authored page as the disc built it: no slide, no clip, no extra
+   row in view. */
 static void quick_view_clear_widgets(void)
 {
     for (int i = 0; i < quick_view_rows_n; i++) {
@@ -33,6 +35,8 @@ static void quick_view_clear_widgets(void)
         quick_view_rows[i]->offset_y = 0;
         quick_view_rows[i]->has_clip_box = 0;
     }
+    if (quick_view_tail)
+        quick_view_tail->visible = 0;
 }
 void menu_update_quick_player(int32_t power, int32_t weight)
 {
@@ -797,6 +801,24 @@ static ah_val quick_view_color(menu *m, ui_widget *w, int highlight, ah_val hot)
     double unit[4] = {rgba[0] / 255.0, rgba[1] / 255.0, rgba[2] / 255.0, rgba[3] / 255.0};
     return color_value(m->vm, unit);
 }
+/* The clone is authored from Grid6's mproject node, so its position starts at
+   the page's default until the disc script lays the rows out. Follow Grid6
+   every frame instead of guessing: same x, width, height and one pitch down. */
+static void quick_view_sync_tail(void)
+{
+    if (!quick_view_tail || quick_view_rows_n < 7)
+        return;
+    ui_widget *g6 = quick_view_rows[5];
+    if (!g6 || quick_view_tail->parent != g6->parent)
+        return;
+    quick_view_tail->x = g6->x;
+    quick_view_tail->w = g6->w;
+    quick_view_tail->h = g6->h;
+    quick_view_tail->y = g6->y + quick_view_step;
+    quick_view_tail->opacity = g6->opacity;
+    quick_view_tail->scale_x = g6->scale_x;
+    quick_view_tail->scale_y = g6->scale_y;
+}
 static void quick_view_bind(menu *m)
 {
     int root = menu_active_root(m);
@@ -820,9 +842,32 @@ static void quick_view_bind(menu *m)
         if (pitch > 1)
             quick_view_step = pitch;
     }
-    if (quick_view_rows_n > 0) {
+    int slots = quick_view_rows_n;
+    /* A seventh row, cloned once from Grid6 and parked one slot below the
+       sheet: it carries the row that is about to scroll in, so the incoming
+       row is already populated while it enters instead of appearing at the
+       crossing. Runtime only - the disc project still declares six. */
+    if (quick_view_tail && quick_view_tail->parent != page)
+        quick_view_tail = NULL; /* the page was rebuilt */
+    if (!quick_view_tail && slots == 6) {
+        /* An interior row's own look, not the last row's: the six authored
+           rows are identical in the disc page. */
+        quick_view_tail = ui_widget_copy(m->ui, quick_view_rows[2]);
+        if (quick_view_tail) {
+            quick_view_tail->name = "GridMoonRow";
+            quick_view_tail->x = quick_view_rows[5]->x;
+            quick_view_tail->y = quick_view_rows[5]->y + quick_view_step;
+            ui_widget_append(page, quick_view_tail);
+        }
+    }
+    if (quick_view_tail) {
+        quick_view_tail->visible = 1;
+        quick_view_rows[slots] = quick_view_tail;
+        quick_view_rows_n = slots + 1;
+    }
+    if (slots > 0) {
         ui_widget *top = quick_view_rows[0];
-        ui_widget *last = quick_view_rows[quick_view_rows_n - 1];
+        ui_widget *last = quick_view_rows[slots - 1]; /* the six visible slots */
         for (int i = 0; i < quick_view_rows_n; i++) {
             ui_widget *g = quick_view_rows[i];
             g->clip_box[0] = top->x;
@@ -838,10 +883,8 @@ static void quick_view_bind(menu *m)
     if (mygrid)
         ah_get_member(m->vm, widget_module(m, mygrid), "color", &hot);
     int player_row = quick_race.player - quick_view_row;
-    for (int i = 0; i < 6; i++) {
-        char grid_name[16];
-        snprintf(grid_name, sizeof grid_name, "Grid%d", i + 1);
-        ui_widget *grid = ui_widget_child(page, grid_name);
+    for (int i = 0; i < quick_view_rows_n; i++) {
+        ui_widget *grid = quick_view_rows[i];
         if (!grid)
             break;
         ui_widget *number = ui_widget_child(grid, "GridNumber");
@@ -893,6 +936,7 @@ static void quick_view_bind(menu *m)
     }
     /* The fraction of a row is the slide: the strip is bound rows first, then
        moved as one piece, so the text and every chip travel together. */
+    quick_view_sync_tail();
     float frac = quick_view_pos - floorf(quick_view_pos);
     if (frac < 0)
         frac = 0;
@@ -956,6 +1000,7 @@ static void quick_view_tick(menu *m, float dt)
         frac = 0;
     if (frac >= 1)
         frac = 0;
+    quick_view_sync_tail(); /* the disc script positions the rows after entry */
     for (int i = 0; i < quick_view_rows_n; i++)
         quick_view_rows[i]->offset_y = -frac * quick_view_step;
     if (getenv("MOON_R13_TRACE")) {
