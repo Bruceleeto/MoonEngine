@@ -1,25 +1,45 @@
-# The live queue (updated 2026-12-13)
+# The live queue (updated 2026-12-14, after R14c)
 
-One list, so nothing gets lost. Status is honest: running / queued / parked / blocked.
+One list, so nothing gets lost. Status is honest: done / open / parked / blocked.
 
-| # | work | status | where |
+## Done since the last list
+
+| work | commit |
+|---|---|
+| 18 cars run (12 phantoms) by sharding over four six-car conductors; capacity 24 phantoms, bigger fields refused with a line | `307dbed` |
+| pre-race sheet is a viewport over the merged classification, slides continuously, incoming row pre-bound | `0ebdd96`, `1a60768`, `a3340be` |
+| the old R9 top strip removed (the sheet carries the places now) | `1a60768` |
+| the scroll mask sampled from the live rows every frame (it was captured before the disc laid the grid out) | `7568627` |
+| one decision layer for both conductors, per car | `4c55b35` |
+| prediction, alongside, continuous offset, pass-before-braking, one legal block | `ca49b1d`, `a399bf3` |
+| difficulty 1-5 wired to officials and phantoms | `18bc668`, `d65292b` |
+| Track B verdict: our pedals do not make the field faster | `b489bcb` |
+| phantom identity: each phantom gets a real car's short name + colour | `gt4_race_run_set_entrant_identity`, `race_game.c:2151` |
+
+## Open
+
+| # | work | why it matters | where |
 |---|---|---|---|
-| 1 | Track B: our pedals vs the game's (decides whether the ladder is a controller) | RUNNING | `/tmp/dish_paceB.txt` |
-| 2 | AI dish 1: prediction + alongside (A1, A2, A3, A4) | QUEUED, waits for #1 | `/tmp/dish_ai1.txt` |
-| 3 | AI dish 2: clean racing (B2, B3, C1, C3, E3) | QUEUED behind #2 | `/tmp/dish_ai2.txt` |
-| 4 | Phantom identity build (borrow spare disc identities: 24/30/24 exist) | READY - not queued | `/tmp/dish_phantom_build.txt` |
-| 5 | Grid probe: one real 7th car in the conductor, count our six-deep arrays | READY - not queued | `/tmp/dish_grid_probe.txt` |
-| 6 | Mali load/store unblock (re-pin the pixel reference, then compare) | READY - not queued | `/tmp/dish_mali2.txt` |
-| 7 | Android: Vulkan only in settings + setup, GLES stays as silent fallback | RECIPE WRITTEN | `~/.hermes/recipes/moon-android-vulkan-only.txt` |
-| 8 | Vulkan capability probe (what each device really supports) | RECIPE WRITTEN | `~/.hermes/recipes/moon-vk-version-probe.txt` |
-| 9 | Per-car profile-field re-test (the only thing that could revive D3) | OPTIONAL, captain's call | one dish, one car from the pool |
-| 10 | Wall media pack rename (`badapple.bpack` -> `wall.bpack`) on Shiro and Baki | BLOCKED: both machines offline | - |
-| 12 | Difficulty as a product setting: vanilla/easy/medium/hard/ruthless in OPTIONS, officials + phantoms, one deliberate mistake kind | QUEUED after #11 | `/tmp/dish_difficulty_ladder.txt` |
-| 13 | Fix `launcher_tests` (pre-existing undefined `moon_http_get`, `launcher_update_newer`) | QUEUED after #6 | `/tmp/dish_tests_fix.txt` |
-| 14 | Phantom championship rows (save format: six 16-byte rows at `context+0x30..0x8F`) | PARKED - needs the captain's call on the save change | design in `docs/PHANTOM-STATE-2026-12-13.md` |
+| 1 | **Bigger fields**: 24 phantoms is the current ceiling (four conductors). 50-100 is the moat | scale is the differentiator | R12 design, `race_run.c` sharding |
+| 2 | **Phantoms in GT Mode career events**: prepared events take `field_size = d.cars`; phantoms only exist in Arcade/Free Run | the captain plays the career | `race_game.c:1790` |
+| 3 | **AI texture**: slipstream (A5), crowding without contact (C3), late braking into a gap (B5) | contact quality in mixed fields | `docs/AI-FEATURE-QUEUE.md` |
+| 4 | **Mistake rate (E2)** as deliberate slow-downs, never field nudges; aggression E1 is mode-based only | makes difficulty visible | ladder dish |
+| 5 | **Minimap draws about nine markers with 18 cars** | small, visible | `race_hud` |
+| 6 | **Phantom championship rows** (six 16-byte rows at `context+0x30..0x8F`) | needs the captain's call on the save format | `docs/PHANTOM-STATE-2026-12-13.md` |
+| 7 | `launcher_tests` (undefined `moon_http_get`, `launcher_update_newer`) | pre-existing red test | dish written |
+| 8 | Mali load/store unblock (re-pin the pixel reference) | Android perf | `dish_mali2` |
+| 9 | Android: Vulkan-only in settings + setup, GLES silent fallback; Vulkan capability probe | mobile | recipes written |
 
-Execution order is run by two scripts, chained by PID: `~/.hermes/scripts/ai_dish_queue.sh` (AI dish 1, AI dish 2) then
-`~/.hermes/scripts/master_queue.sh` (phantom identity, phantom body, difficulty, Mali, tests).
+## Known limitations, accepted
+
+- The results board cannot scroll: its geometry is the disc's `common/result.strb`
+  movie, so it is disc-drawn (`race_result.c:289`).
+- The pre-race sheet holds six rows; the runtime seventh row exists only to make
+  the scroll seamless, not to add a row to the disc page.
+
+## Blocked
+
+- Wall media pack rename (`badapple.bpack` -> `wall.bpack`) on Shiro and Baki: both offline.
 
 ## Rules for the queue
 
