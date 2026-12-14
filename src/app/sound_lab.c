@@ -119,6 +119,11 @@ int sound_lab_bench(const char *disc, unsigned id, int variant, int rpm0, int rp
         }
     }
     float rpmf = (float)rpm0;
+    /* GT4's own auto rule (gearbox.c auto_gear): shift when the engine reaches the
+       shift rpm for the throttle, and the engine falls to the next gear's rpm over a
+       clutch time - not in one sample. That instant step was the "not smooth" part. */
+    float shift_timer = 0.f, shift_from = 0.f, shift_to = 0.f;
+    const float SHIFT_TIME = 0.18f;
     printf("sound bench: id %05u variant %d rpm %d -> %d, %.1f s, %u layers, %s%s%s\n", id,
            variant, rpm0, rpm1, seconds, bank->count, out, gear_mode ? " " : "",
            gear_mode == 1 ? "auto-gears" : gear_mode == 2 ? "manual-shifts" : "");
@@ -126,33 +131,45 @@ int sound_lab_bench(const char *disc, unsigned id, int variant, int rpm0, int rp
         float u = ticks > 1 ? (float)t / (float)(ticks - 1) : 0.f;
         float time = (float)t / 60.f;
         int rpm = (int)(rpm0 + (rpm1 - rpm0) * u);
+        float throttle = 1.f;
         if (gear_mode) {
-            /* a full-throttle pull: rpm climbs, a shift drops it by the ratio step */
-            float rate = 3300.f * (ratios[gear] / ratios[0]);
-            rpmf += rate / 60.f;
-            if (gear_mode == 1 && rpmf >= 7300.f && gear < 5) {
-                float before = rpmf;
-                gear++;
-                rpmf *= ratios[gear] / ratios[gear - 1];
-                if (trace)
-                    printf("  t=%.2f shift up -> gear %d (%.0f -> %.0f rpm)\n", time, gear + 1,
-                           before, rpmf);
-            } else if (gear_mode == 2 && shifts > 0 && time >= shift_at[0]) {
-                for (int k = 1; k < shifts; k++)
-                    shift_at[k - 1] = shift_at[k];
-                shifts--;
-                if (gear < 5) {
+            /* a full-throttle pull. A shift is a real clutch event, not a cut: the
+               throttle drops (the engine goes quiet and the intake shuts), the revs fall
+               to the next gear's rpm over the clutch time, then the throttle comes back. */
+            if (shift_timer > 0.f) {
+                shift_timer -= 1.f / 60.f;
+                float k = 1.f - fmaxf(0.f, shift_timer) / SHIFT_TIME;
+                rpmf = shift_from + (shift_to - shift_from) * k;
+                throttle = 0.05f + 0.35f * k; /* off-throttle most of the shift */
+            } else {
+                float rate = 3300.f * (ratios[gear] / ratios[0]);
+                rpmf += rate / 60.f * throttle;
+                int shift_now = 0;
+                if (gear_mode == 1 && rpmf >= 7300.f && gear < 5)
+                    shift_now = 1;
+                else if (gear_mode == 2 && shifts > 0 && time >= shift_at[0]) {
+                    for (int k = 1; k < shifts; k++)
+                        shift_at[k - 1] = shift_at[k];
+                    shifts--;
+                    if (gear < 5)
+                        shift_now = 1;
+                }
+                if (shift_now) {
                     float before = rpmf;
                     gear++;
-                    rpmf *= ratios[gear] / ratios[gear - 1];
+                    shift_from = rpmf;
+                    shift_to = rpmf * ratios[gear] / ratios[gear - 1];
+                    shift_timer = SHIFT_TIME;
                     if (trace)
-                        printf("  t=%.2f shift (button) -> gear %d (%.0f -> %.0f rpm)\n", time,
-                               gear + 1, before, rpmf);
+                        printf("  t=%.2f shift%s -> gear %d (%.0f -> %.0f rpm over %.0f ms)\n", time,
+                               gear_mode == 2 ? " (button)" : "", gear + 1, before, shift_to,
+                               SHIFT_TIME * 1000.f);
                 }
             }
             rpm = (int)rpmf;
         }
-        gt4_engine_control_step_ex(bank, &ctl, rpm, SL_FULL, SL_FULL, sine, voiced);
+        int16_t vol = (int16_t)(SL_FULL * (0.35f + 0.65f * throttle));
+        gt4_engine_control_step_ex(bank, &ctl, rpm, vol, vol, sine, voiced);
         int want[2] = {ctl.voice[0].layer, ctl.voice[1].layer};
         for (int k = 0; k < 2; k++) {
             if (want[k] < 0)
