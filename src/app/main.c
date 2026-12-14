@@ -782,6 +782,9 @@ static void studio_game_options_save(void)
     studio_game_options_dirty = 0;
 }
 static const char *studio_scene_name(void); /* launcher_scene.inc */
+static int studio_scene_count(void);        /* launcher_scene.inc */
+static int studio_scene_index(void);        /* launcher_scene.inc */
+static const char *studio_scene_label(int i); /* launcher_scene.inc */
 /* the rows a tab lists. General: -1 theme, -2 light colour, -3 scene, then video ids; sound: 1000+k;
    controls: 2000 the player, 2001+i the functions */
 static int studio_tab_rows(int tab, int rows[24])
@@ -1208,6 +1211,103 @@ static int studio_value_side(const studio_dock *d, const studio_panel *p, const 
     return 0;
 }
 static int studio_tab_hover = -1; /* the tab under the mouse, -1 none */
+/* THE DROP-DOWN (captain, 2026-12-14: "make a drop down instead of like changing with
+   arrows"): a choice row opens a list under its value; the list is drawn over the panel and
+   the click picks an item outright. Actions (buttons) and the volumes keep their own rows. */
+static int studio_drop_row = -1;        /* the row whose list is open, -1 none */
+static int studio_drop_hover = -1;      /* the item under the pointer or the arrows */
+static int studio_drop_top;             /* the first item shown when the list is long */
+static const char *studio_drop_names[64];
+static int studio_drop_count;
+static struct {
+    float x, y, w, rh;
+    int top, shown;
+} studio_drop_box;
+static int studio_row_choices(int id, const char **out, int max)
+{
+    int n = 0;
+    if (id == -1) {
+        if (n < max) out[n++] = "Light";
+        if (n < max) out[n++] = "Dark";
+    } else if (id == -2) {
+        for (int i = 0; i < STUDIO_MOODS && n < max; i++) out[n++] = studio_moods[i].name;
+    } else if (id == -3) {
+        for (int i = 0; i < studio_scene_count() && n < max; i++) out[n++] = studio_scene_label(i);
+    } else if (id >= 0 && id < video_setting_count()) {
+        const video_setting_info *in = video_setting(id);
+        for (int i = 0; i < in->count && n < max; i++) out[n++] = in->names[i];
+    }
+    return n;
+}
+static int studio_row_index(int id, int theme, int mood)
+{
+    if (id == -1)
+        return theme ? 1 : 0;
+    if (id == -2)
+        return mood;
+    if (id == -3)
+        return studio_scene_index();
+    if (id >= 0 && app_video_settings)
+        return video_setting_get(app_video_settings, id);
+    return -1;
+}
+#define STUDIO_DROP_SHOW 10
+/* where the open list sits and what it holds; both the drawing and the hit test read this */
+static void studio_drop_layout(const studio_dock *d, const studio_panel *p, int tab)
+{
+    studio_drop_count = 0;
+    studio_drop_box.shown = 0;
+    if (studio_drop_row < 0)
+        return;
+    int ids[24], n = studio_tab_rows(tab, ids);
+    if (studio_drop_row >= n)
+        return;
+    studio_drop_count = studio_row_choices(ids[studio_drop_row], studio_drop_names, 64);
+    if (studio_drop_count <= 0)
+        return;
+    const float S = d->scale > 0 ? d->scale : DOCK_SCALE;
+    int top = studio_drop_top, shown = studio_drop_count;
+    if (shown > STUDIO_DROP_SHOW) {
+        shown = STUDIO_DROP_SHOW;
+        if (top > studio_drop_count - shown)
+            top = studio_drop_count - shown;
+    }
+    if (top < 0)
+        top = 0;
+    float rh = p->pitch * .95f, wmax = 0;
+    for (int i = top; i < top + shown; i++) {
+        float w = dock_text_width(&d->font, studio_drop_names[i]) * DOCK_NAME_SCALE * .72f * S;
+        if (w > wmax)
+            wmax = w;
+    }
+    float ry = p->row0 + p->pitch * (studio_drop_row - studio_options_top);
+    float y = ry + p->pitch * .42f;
+    float bottom = fminf(p->y + p->h, d->fh > 0 ? d->fh - 8.f * S : 1e9f);
+    if (y + rh * shown > bottom) { /* no room under the row: open upwards */
+        float above = ry - rh * shown - p->pitch * .4f;
+        y = above >= p->tab_y + 16.f * S ? above : bottom - rh * shown;
+    }
+    studio_drop_box.x = p->right - (wmax + 26.f * S);
+    studio_drop_box.y = y;
+    studio_drop_box.w = wmax + 26.f * S;
+    studio_drop_box.rh = rh;
+    studio_drop_box.top = top;
+    studio_drop_box.shown = shown;
+}
+/* the item under a framebuffer point, -1 off the list */
+static int studio_drop_hit(float px, float py)
+{
+    if (studio_drop_row < 0 || studio_drop_box.shown <= 0)
+        return -1;
+    if (px < studio_drop_box.x || px > studio_drop_box.x + studio_drop_box.w)
+        return -1;
+    if (py < studio_drop_box.y || py >= studio_drop_box.y + studio_drop_box.rh * studio_drop_box.shown)
+        return -1;
+    int k = (int)((py - studio_drop_box.y) / studio_drop_box.rh);
+    if (k < 0 || k >= studio_drop_box.shown)
+        return -1;
+    return studio_drop_box.top + k;
+}
 static void studio_options_draw(const studio_dock *d, int tab, int row, int theme, int mood,
                                 float alpha, int arrow)
 {
@@ -1266,7 +1366,12 @@ static void studio_options_draw(const studio_dock *d, int tab, int row, int them
             plat_draw_quad(NULL, p.x + 4.f * S, ry - p.pitch * .72f,
                            guided ? p.right - p.x : p.w - 8.f * S, p.pitch * .95f, 0, 0, 1, 1, hl);
         char v[80];
-        snprintf(v, sizeof v, studio_binding_is_choice(ids[r]) ? "%s..." : "<  %s  >", studio_row_value(ids[r], theme, mood));
+        int has_list = !studio_row_button(ids[r]) && !studio_binding_is_choice(ids[r]) &&
+                       studio_row_choices(ids[r], studio_drop_names, 64) > 0;
+        snprintf(v, sizeof v, studio_binding_is_choice(ids[r]) ? "%s..."
+                              : has_list                     ? "%s  v"
+                                                             : "<  %s  >",
+                 studio_row_value(ids[r], theme, mood));
         float right = p.right, left = p.x + 14.f * S;
         float value_room = (right - left - 10.f * S) * .48f;
         float value_size = studio_text_fit(d, v, .8f, value_room);
@@ -1337,6 +1442,34 @@ static void studio_options_draw(const studio_dock *d, int tab, int row, int them
             const uint8_t sw[4] = {(uint8_t)(255 * md->rgb[0]), (uint8_t)(255 * md->rgb[1]),
                                    (uint8_t)(255 * md->rgb[2]), (uint8_t)(255 * alpha)};
             plat_draw_quad(NULL, p.x + 170.f * S, ry - 9.f * S, 9.f * S, 9.f * S, 0, 0, 1, 1, sw);
+        }
+    }
+    /* the open list, over everything: a dark card under the row, the current item in gold */
+    studio_drop_layout(d, &p, tab);
+    if (studio_drop_row >= 0 && studio_drop_box.shown > 0) {
+        const uint8_t card[4] = {10, 11, 14, (uint8_t)(252 * alpha)},
+                      edge[4] = {255, 255, 255, (uint8_t)(80 * alpha)},
+                      hot[4] = {255, 255, 255, (uint8_t)(34 * alpha)},
+                      gold[4] = {255, 204, 64, (uint8_t)(240 * alpha)};
+        float x = studio_drop_box.x, y = studio_drop_box.y, w = studio_drop_box.w,
+              rh = studio_drop_box.rh;
+        plat_draw_quad(NULL, x, y, w, rh * studio_drop_box.shown, 0, 0, 1, 1, card);
+        float t = fmaxf(1.f, S);
+        plat_draw_quad(NULL, x, y, w, t, 0, 0, 1, 1, edge);
+        plat_draw_quad(NULL, x, y + rh * studio_drop_box.shown - t, w, t, 0, 0, 1, 1, edge);
+        if (studio_drop_box.top > 0)
+            dock_text(d, "^", x + w - 14.f * S, y + rh * .62f, .6f, 2, edge);
+        if (studio_drop_box.top + studio_drop_box.shown < studio_drop_count)
+            dock_text(d, "v", x + w - 14.f * S, y + rh * (studio_drop_box.shown - .25f), .6f, 2,
+                      edge);
+        int cur = studio_row_index(ids[studio_drop_row], theme, mood);
+        for (int k = 0; k < studio_drop_box.shown; k++) {
+            int i = studio_drop_box.top + k;
+            float iy = y + rh * k;
+            if (i == studio_drop_hover)
+                plat_draw_quad(NULL, x + t, iy + t, w - 2.f * t, rh - 2.f * t, 0, 0, 1, 1, hot);
+            dock_text(d, studio_drop_names[i], x + 12.f * S, iy + rh * .72f, .72f, 0,
+                      i == cur ? gold : head);
         }
     }
 }
@@ -3390,6 +3523,13 @@ static int studio_saved_car(const char *saves, gt4_vol *vol, char code[96], int 
 #include "music_download.inc"
 #include "launcher_scene.inc"
 #include "launcher_guide.inc"
+/* the drop-down reads the scene list through these (the list lives in the .inc above) */
+static int studio_scene_count(void) { return LAUNCHER_SCENES; }
+static int studio_scene_index(void) { return launcher_scene.index; }
+static const char *studio_scene_label(int i)
+{
+    return i >= 0 && i < LAUNCHER_SCENES ? launcher_scenes[i].name : "";
+}
 
 /* Scope the text boundary, including captions emitted by option previews. */
 static void studio_options_paint(const studio_dock *d, int tab, int row, int theme, int mood,
@@ -3595,6 +3735,16 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
     launcher_scene_pick(cars, launcher_scene_find(getenv("MOONSTUDIO_SCENE")   ? getenv("MOONSTUDIO_SCENE")
                                                   : studio_prefs ? studio_prefs->scene
                                                                  : ""));
+    if (options_open && getenv("MOONSTUDIO_DROP")) { /* dev: capture the open list */
+        int want = abs(atoi(getenv("MOONSTUDIO_DROP")));
+        studio_drop_row = options_rows > 0 ? want % options_rows : -1;
+        if (studio_drop_row >= 0) {
+            studio_drop_hover = studio_row_index(options_ids[studio_drop_row], theme, mood);
+            studio_drop_top = studio_drop_hover >= STUDIO_DROP_SHOW
+                                  ? studio_drop_hover - STUDIO_DROP_SHOW + 1
+                                  : 0;
+        }
+    }
 #define STUDIO_OPTION_CHANGE(row_, delta_)                                                         \
     do {                                                                                           \
         int id_ = options_ids[(row_)];                                                             \
@@ -3628,6 +3778,39 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
         }                                                                                          \
         STUDIO_SOUND("cursor");                                                                    \
     } while (0)
+/* the drop-down's pick: an absolute index, not a step (the row's list was on screen) */
+#define STUDIO_ROW_PICK(row_, idx_)                                                                \
+    do {                                                                                           \
+        int id_ = options_ids[(row_)];                                                             \
+        int ix_ = (idx_);                                                                          \
+        int was_group_ = id_ == video_setting_tweak_group();                                       \
+        if (id_ == -1)                                                                             \
+            theme = ix_ ? 1 : 0;                                                                   \
+        else if (id_ == -2)                                                                        \
+            mood = ix_ % STUDIO_MOODS;                                                             \
+        else if (id_ == -3)                                                                        \
+            launcher_scene_pick(cars, ix_);                                                        \
+        else if (id_ >= 0 && app_video_settings)                                                   \
+            video_setting_set(app_video_settings, id_, ix_);                                       \
+        studio_dark = theme;                                                                       \
+        showroom_set_room_mood(cars, theme, studio_moods[mood].rgb);                               \
+        if (studio_prefs) {                                                                        \
+            studio_prefs->theme = theme;                                                           \
+            studio_prefs->mood = mood;                                                             \
+            snprintf(studio_prefs->scene, sizeof studio_prefs->scene, "%s",                        \
+                     launcher_scenes[launcher_scene.index].code                                    \
+                         ? launcher_scenes[launcher_scene.index].code                              \
+                         : "");                                                                    \
+            launcher_preferences_save(studio_prefs);                                               \
+        }                                                                                          \
+        if (was_group_) {                                                                          \
+            options_rows = studio_tab_rows(options_tab, options_ids);                              \
+            if (options_row >= options_rows)                                                       \
+                options_row = options_rows > 0 ? options_rows - 1 : 0;                             \
+        }                                                                                          \
+        studio_drop_row = -1;                                                                      \
+        STUDIO_SOUND("ok");                                                                        \
+    } while (0)
 #define STUDIO_MOD_PICK(row_)                                                                      \
     do {                                                                                           \
         if ((row_) < studio_mods.n) {                                                              \
@@ -3644,6 +3827,7 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
         options_tab = ((tab_) + STUDIO_TABS) % STUDIO_TABS;                                        \
         options_rows = studio_tab_rows(options_tab, options_ids);                                  \
         options_row = 0;                                                                           \
+        studio_drop_row = -1;                                                                      \
         STUDIO_SOUND("cursor");                                                                    \
     } while (0)
     int mouse_moved = 0, mouse_x0 = -1, mouse_y0 = -1;
@@ -3860,6 +4044,22 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                 continue;
             if (options_open && ev.type == SDL_KEYDOWN) {
                 int k = ev.key.keysym.sym;
+                if (studio_drop_row >= 0) { /* the list is open: it takes the keys */
+                    int cnt = studio_drop_count;
+                    if (k == SDLK_ESCAPE || k == SDLK_BACKSPACE) {
+                        studio_drop_row = -1;
+                        STUDIO_SOUND("cancel");
+                    } else if (k == SDLK_UP && cnt > 0) {
+                        studio_drop_hover = studio_drop_hover > 0 ? studio_drop_hover - 1 : cnt - 1;
+                        STUDIO_SOUND("cursor");
+                    } else if (k == SDLK_DOWN && cnt > 0) {
+                        studio_drop_hover = (studio_drop_hover + 1) % cnt;
+                        STUDIO_SOUND("cursor");
+                    } else if ((k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) &&
+                               studio_drop_hover >= 0)
+                        STUDIO_ROW_PICK(studio_drop_row, studio_drop_hover);
+                    continue;
+                }
                 if (k == SDLK_ESCAPE || k == SDLK_BACKSPACE) {
                     options_open = 0;
                     STUDIO_SOUND("cancel");
@@ -3875,9 +4075,23 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                     STUDIO_OPTION_TAB(options_tab - 1);
                 else if (k == SDLK_LEFT && !studio_row_button(options_ids[options_row]))
                     STUDIO_OPTION_CHANGE(options_row, -1);
-                else if ((k == SDLK_RIGHT && !studio_row_button(options_ids[options_row])) ||
-                         k == SDLK_RETURN || k == SDLK_KP_ENTER ||
-                         (k == SDLK_SPACE && options_ids[options_row] == -5))
+                else if (k == SDLK_RETURN || k == SDLK_KP_ENTER ||
+                         (k == SDLK_SPACE && options_ids[options_row] == -5)) {
+                    /* confirm opens the list where the row has one, else steps the action */
+                    if (!studio_row_button(options_ids[options_row]) &&
+                        !studio_binding_is_choice(options_ids[options_row]) &&
+                        studio_row_choices(options_ids[options_row], studio_drop_names, 64) > 0) {
+                        studio_drop_row = options_row;
+                        studio_drop_hover =
+                            studio_row_index(options_ids[options_row], theme, mood);
+                        studio_drop_top =
+                            studio_drop_hover >= STUDIO_DROP_SHOW
+                                ? studio_drop_hover - STUDIO_DROP_SHOW + 1
+                                : 0;
+                        STUDIO_SOUND("cursor");
+                    } else
+                        STUDIO_OPTION_CHANGE(options_row, 1);
+                } else if (k == SDLK_RIGHT && !studio_row_button(options_ids[options_row]))
                     STUDIO_OPTION_CHANGE(options_row, 1);
                 continue;
             }
@@ -3948,6 +4162,23 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                 dock_window_to_pixels(ev.type == SDL_MOUSEMOTION ? ev.motion.x : ev.button.x,
                                       ev.type == SDL_MOUSEMOTION ? ev.motion.y : ev.button.y, &px,
                                       &py);
+                if (studio_drop_row >= 0) { /* the open list owns the pointer */
+                    studio_panel pp = studio_options_panel(&dock, options_tab);
+                    studio_drop_layout(&dock, &pp, options_tab);
+                    int pick = studio_drop_hit(px, py);
+                    if (ev.type == SDL_MOUSEMOTION) {
+                        if (pick >= 0 && pick != studio_drop_hover) {
+                            studio_drop_hover = pick;
+                            STUDIO_SOUND("cursor");
+                        }
+                    } else if (pick >= 0)
+                        STUDIO_ROW_PICK(studio_drop_row, pick);
+                    else {
+                        studio_drop_row = -1;
+                        STUDIO_SOUND("cancel");
+                    }
+                    continue;
+                }
                 int r = studio_options_hit(&dock, options_tab, px, py);
                 if (ev.type == SDL_MOUSEMOTION) {
                     int hot = r <= -10 ? -10 - r : -1;
@@ -3964,7 +4195,10 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                     studio_panel pp = studio_options_panel(&dock, options_tab);
                     snprintf(v, sizeof v, "<  %s  >",
                              r >= 0 ? studio_row_value(options_ids[r], theme, mood) : "");
-                    options_arrow = r >= 0 && !studio_row_button(options_ids[r])
+                    options_arrow = r >= 0 && !studio_row_button(options_ids[r]) &&
+                                            !studio_binding_is_choice(options_ids[r]) &&
+                                            studio_row_choices(options_ids[r], studio_drop_names,
+                                                               64) <= 0
                                         ? studio_value_side(&dock, &pp, v, px)
                                         : 0;
                 }
@@ -3972,9 +4206,22 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                     if (r <= -10)
                         STUDIO_OPTION_TAB(-10 - r);
                     else if (r >= 0) {
-                        /* on the value: its left half (the "<") goes back, its right half
-                           (the ">") forward; on the name, forward */
-                        STUDIO_OPTION_CHANGE(r, options_arrow < 0 ? -1 : 1);
+                        if (studio_row_button(options_ids[r]))
+                            STUDIO_OPTION_CHANGE(r, 1);
+                        else if (!studio_binding_is_choice(options_ids[r]) &&
+                                 studio_row_choices(options_ids[r], studio_drop_names, 64) > 0) {
+                            /* a choice row clicks open its list */
+                            studio_drop_row = r;
+                            options_row = r;
+                            studio_drop_hover =
+                                studio_row_index(options_ids[r], theme, mood);
+                            studio_drop_top =
+                                studio_drop_hover >= STUDIO_DROP_SHOW
+                                    ? studio_drop_hover - STUDIO_DROP_SHOW + 1
+                                    : 0;
+                            STUDIO_SOUND("cursor");
+                        } else
+                            STUDIO_OPTION_CHANGE(r, options_arrow < 0 ? -1 : 1);
                     }
                     else if (r == -1 && !dock_hover(&dock, &dock_sel, ev.button.x, ev.button.y)) {
                         options_open = 0; /* a click on the room closes it */
@@ -4101,6 +4348,23 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                         if(pressed&4)studio_binding_accept();
                         if(pressed&8)studio_binding_picker.open=0;
                         pressed=0;
+                    } else if (studio_drop_row >= 0) { /* the list wins the pad too */
+                        if (up && !up_prev && studio_drop_count > 0)
+                            studio_drop_hover = studio_drop_hover > 0 ? studio_drop_hover - 1
+                                                                      : studio_drop_count - 1;
+                        if (down && !down_prev && studio_drop_count > 0)
+                            studio_drop_hover = (studio_drop_hover + 1) % studio_drop_count;
+                        if (studio_drop_hover >= studio_drop_top + STUDIO_DROP_SHOW)
+                            studio_drop_top = studio_drop_hover - STUDIO_DROP_SHOW + 1;
+                        if (studio_drop_hover < studio_drop_top)
+                            studio_drop_top = studio_drop_hover;
+                        if ((pressed & 4) && studio_drop_hover >= 0)
+                            STUDIO_ROW_PICK(studio_drop_row, studio_drop_hover);
+                        if (pressed & 8) {
+                            studio_drop_row = -1;
+                            STUDIO_SOUND("cancel");
+                        }
+                        pressed = 0;
                     } else {
                     if (up && !up_prev)
                         options_row = (options_row + options_rows - 1) % options_rows;
@@ -4111,10 +4375,21 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                     if (rb && !rb_prev)
                         STUDIO_OPTION_TAB(options_tab + 1);
                     int button = studio_row_button(options_ids[options_row]); /* A only */
-                    if ((pressed & 1) && !button)
-                        STUDIO_OPTION_CHANGE(options_row, -1);
-                    if (pressed & (button ? 4 : 6))
-                        STUDIO_OPTION_CHANGE(options_row, 1);
+                    if ((pressed & 4) && !button && !studio_binding_is_choice(options_ids[options_row]) &&
+                        studio_row_choices(options_ids[options_row], studio_drop_names, 64) > 0) {
+                        /* A opens the list on a choice row */
+                        studio_drop_row = options_row;
+                        studio_drop_hover = studio_row_index(options_ids[options_row], theme, mood);
+                        studio_drop_top = studio_drop_hover >= STUDIO_DROP_SHOW
+                                              ? studio_drop_hover - STUDIO_DROP_SHOW + 1
+                                              : 0;
+                        STUDIO_SOUND("cursor");
+                    } else {
+                        if ((pressed & 1) && !button)
+                            STUDIO_OPTION_CHANGE(options_row, -1);
+                        if (pressed & (button ? 4 : 6))
+                            STUDIO_OPTION_CHANGE(options_row, 1);
+                    }
                     if (pressed & 8) {
                         options_open = 0;
                         STUDIO_SOUND("cancel");
