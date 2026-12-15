@@ -53,8 +53,17 @@ typedef struct {
     uint64_t batch_draws;
     uint64_t program_draws[64];
     uint64_t program_source[64][5];
+    /* R2 MOON_VK_STATS cumulative counters (never reset by MOON_VK_COUNTS). */
+    uint64_t stat_frames, stat_fence_waits, stat_idle_waits, stat_idle_ns;
+    uint64_t stat_bind_pipeline, stat_bind_descriptors, stat_bind_vertices, stat_set_viewport,
+             stat_set_scissor, stat_cmd_draw;
+    uint64_t stat_pipeline_barriers, stat_memory_barriers, stat_transitions;
+    uint64_t stat_descriptor_writes, stat_descriptor_alloc, stat_alloc, stat_free, stat_maps;
+    uint64_t stat_presents, stat_submit_ns, stat_present_ns;
 } moon_vk_render_stats;
 moon_vk_render_stats moon_vk_render_statistics(void);
+/* MOON_VK_STATS=1: one per-frame counter block at shutdown. */
+void moon_vk_render_stats_report(void);
 #ifdef __cplusplus
 }
 #endif

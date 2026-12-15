@@ -14,6 +14,7 @@ void Context::open_submission()
     commands.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     commands.commandBufferCount = 1;
     check(vkAllocateCommandBuffers(device, &commands, &command), "frame command buffer");
+    statistics.stat_alloc++;
     VkFenceCreateInfo fence_info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     check(vkCreateFence(device, &fence_info, nullptr, &fence), "frame fence");
     VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};

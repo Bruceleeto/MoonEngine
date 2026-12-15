@@ -572,6 +572,8 @@ VkDescriptorSet Context::draw_descriptors(const Program &p, Image *input_attachm
     check(vkAllocateDescriptorSets(device, &allocation, &set), "vkAllocateDescriptorSets");
     descriptor_count++;
     statistics.descriptor_builds++;
+    statistics.stat_descriptor_alloc++;
+    statistics.stat_alloc++;
     VkDescriptorBufferInfo uniform_buffer{arena.handle, 0, p.values.size()};
     std::array<VkWriteDescriptorSet, 10> writes{};
     /* Unused shader bindings need no descriptor write. Course materials use
@@ -600,6 +602,7 @@ VkDescriptorSet Context::draw_descriptors(const Program &p, Image *input_attachm
     }
     vkUpdateDescriptorSets(device, write_count, writes.data(), 0, nullptr);
     statistics.descriptor_updates++;
+    statistics.stat_descriptor_writes += write_count;
     /* Contents of a bound set changed: never trust the cached bind. */
     if (emitted.descriptor_valid && emitted.descriptor_set == set)
         emitted.descriptor_valid = false;
@@ -834,6 +837,7 @@ void Context::draw(GLenum topology, int first, int count)
         vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, 1, &set, 1,
                                 &dynamic_offset);
         statistics.vk_bind_descriptors++;
+        statistics.stat_bind_descriptors++;
         emitted.descriptor_set = set;
         emitted.descriptor_layout = p.layout;
         emitted.descriptor_offset = dynamic_offset;
@@ -846,6 +850,7 @@ void Context::draw(GLenum topology, int first, int count)
     bind_draw_state(selected_pipeline, viewport, clip, binding_count, vertex_handles, offsets);
     vkCmdDraw(command, count, 1, base_vertices ? first : 0, 0);
     statistics.vk_draw++;
+    statistics.stat_cmd_draw++;
     if (pass_trace && trace_active && trace_pass_open && !trace_passes.empty())
         trace_passes.back().draws++;
     if ((uint64_t)selected_pipeline != last_batch_pipeline || (uint64_t)set != last_batch_set) {

@@ -72,9 +72,12 @@ Buffer Context::buffer(VkDeviceSize size, VkBufferUsageFlags usage, bool host_vi
             }
     }
     check(vkAllocateMemory(device, &allocation, nullptr, &result.memory), "vkAllocateMemory");
+    statistics.stat_alloc++;
     check(vkBindBufferMemory(device, result.handle, result.memory, 0), "vkBindBufferMemory");
-    if (host_visible)
+    if (host_visible) {
         check(vkMapMemory(device, result.memory, 0, size, 0, &result.mapped), "vkMapMemory");
+        statistics.stat_maps++;
+    }
     return result;
 }
 void Context::retire_vertex_buffer(unsigned id)
@@ -119,8 +122,10 @@ void Context::destroy(Buffer &b)
         vkUnmapMemory(device, b.memory);
     if (b.handle)
         vkDestroyBuffer(device, b.handle, nullptr);
-    if (b.memory)
+    if (b.memory) {
         vkFreeMemory(device, b.memory, nullptr);
+        statistics.stat_free++;
+    }
     b = {};
 }
 void Context::destroy(Image &im)
@@ -141,8 +146,10 @@ void Context::destroy(Image &im)
         vkDestroyImageView(device, im.attachment, nullptr);
     if (im.handle)
         vkDestroyImage(device, im.handle, nullptr);
-    if (im.memory)
+    if (im.memory) {
         vkFreeMemory(device, im.memory, nullptr);
+        statistics.stat_free++;
+    }
     im.view = VK_NULL_HANDLE;
     im.handle = VK_NULL_HANDLE;
     im.memory = VK_NULL_HANDLE;
@@ -206,6 +213,7 @@ std::shared_ptr<Image> Context::image(int w, int h, VkFormat format, int levels)
     allocation.memoryTypeIndex =
         memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     check(vkAllocateMemory(device, &allocation, nullptr, &im->memory), "vkAllocateMemory image");
+    statistics.stat_alloc++;
     check(vkBindImageMemory(device, im->handle, im->memory, 0), "vkBindImageMemory");
     VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     view.image = im->handle;
@@ -331,7 +339,11 @@ void Context::flush()
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &command;
+    uint64_t stat_submit_start = SDL_GetPerformanceCounter();
     check(vkQueueSubmit(queue, 1, &submit, fence), "vkQueueSubmit");
+    statistics.stat_submit_ns +=
+        (SDL_GetPerformanceCounter() - stat_submit_start) * 1000000000ull /
+        SDL_GetPerformanceFrequency();
     statistics.submissions++;
     pending = true;
     recording = false;
@@ -344,6 +356,7 @@ void Context::reset_submission()
 {
     if (pending) {
         uint64_t start = SDL_GetPerformanceCounter();
+        statistics.stat_fence_waits++;
         check(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "frame fence");
         uint64_t waited = (SDL_GetPerformanceCounter() - start) * 1000000000ull /
                           SDL_GetPerformanceFrequency();
@@ -563,6 +576,7 @@ void Context::barrier(const char *reason)
     vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                          VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &memory, 0, nullptr, 0, nullptr);
     statistics.barriers++;
+    statistics.stat_memory_barriers++;
 }
 void Context::transition(Image &im, VkImageLayout layout)
 {
@@ -578,6 +592,8 @@ void Context::transition(Image &im, VkImageLayout layout)
     barrier.srcAccessMask = layout_access(im.layout);
     barrier.dstAccessMask = layout_access(layout);
     statistics.vk_pipeline_barrier++;
+    statistics.stat_pipeline_barriers++;
+    statistics.stat_transitions++;
     vkCmdPipelineBarrier(command, layout_stage(im.layout), layout_stage(layout), 0, 0, nullptr, 0,
                          nullptr, 1, &barrier);
     statistics.barriers++;
@@ -607,6 +623,8 @@ void Context::date_barrier(Image &im, bool to_shader)
         dst_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     }
     statistics.vk_pipeline_barrier++;
+    statistics.stat_pipeline_barriers++;
+    statistics.stat_transitions++;
     statistics.barriers++;
     vkCmdPipelineBarrier(command, src_stage, dst_stage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     im.layout = barrier.newLayout;
@@ -784,7 +802,12 @@ bool Context::recreate_surface()
     if (device) {
         drain();
         statistics.queue_waits++;
+        uint64_t idle_start = SDL_GetPerformanceCounter();
+        statistics.stat_idle_waits++;
         VkResult idle = vkDeviceWaitIdle(device);
+        statistics.stat_idle_ns +=
+            (SDL_GetPerformanceCounter() - idle_start) * 1000000000ull /
+            SDL_GetPerformanceFrequency();
         if (idle != VK_SUCCESS) {
             if (!surface_error_reported)
                 fprintf(stderr, "vulkan: cannot rebuild the surface: device wait %d\n", (int)idle);
@@ -847,7 +870,11 @@ bool Context::resize_swapchain()
         return false;
     drain();
     statistics.queue_waits++;
+    uint64_t idle_start = SDL_GetPerformanceCounter();
+    statistics.stat_idle_waits++;
     VkResult result = vkDeviceWaitIdle(device);
+    statistics.stat_idle_ns += (SDL_GetPerformanceCounter() - idle_start) * 1000000000ull /
+                               SDL_GetPerformanceFrequency();
     if (result != VK_SUCCESS) {
         if (!surface_error_reported)
             fprintf(stderr, "vulkan: swapchain rebuild skipped: device wait %d\n", (int)result);
@@ -999,6 +1026,7 @@ void Context::present()
         flush();
         return;
     }
+    statistics.stat_frames++;
     Image *source = color(0);
     if (!source)
         return;
@@ -1085,6 +1113,7 @@ void Context::present()
     check(vkQueueSubmit(queue, 1, &submit, fence), "vkQueueSubmit present");
     statistics.last_submit_ns = (SDL_GetPerformanceCounter() - submit_start) * 1000000000ull /
                                 SDL_GetPerformanceFrequency();
+    statistics.stat_submit_ns += statistics.last_submit_ns;
     statistics.submissions++;
     pending = true;
     recording = false;
@@ -1102,6 +1131,8 @@ void Context::present()
     result = vkQueuePresentKHR(queue, &info);
     statistics.last_present_ns = (SDL_GetPerformanceCounter() - present_start) * 1000000000ull /
                                  SDL_GetPerformanceFrequency();
+    statistics.stat_presents++;
+    statistics.stat_present_ns += statistics.last_present_ns;
     if (getenv("MOON_VK_TIMING")) {
         static double acq_ms, pres_ms;
         static unsigned timing_n;
@@ -1157,7 +1188,12 @@ void Context::close()
 {
     if (device) {
         statistics.queue_waits++;
+        uint64_t idle_start = SDL_GetPerformanceCounter();
+        statistics.stat_idle_waits++;
         vkDeviceWaitIdle(device);
+        statistics.stat_idle_ns +=
+            (SDL_GetPerformanceCounter() - idle_start) * 1000000000ull /
+            SDL_GetPerformanceFrequency();
         save_pipeline_cache();
         for (auto fb : transient_targets)
             vkDestroyFramebuffer(device, fb, nullptr);
@@ -1489,9 +1525,41 @@ extern "C" int moon_vk_render_open(SDL_Window *window)
         return 0;
     }
 }
+extern "C" void moon_vk_render_stats_report(void)
+{
+    if (!getenv("MOON_VK_STATS") || !moon::active)
+        return;
+    static bool printed;
+    if (printed)
+        return;
+    printed = true;
+    const moon_vk_render_stats &v = moon::active->statistics;
+    double f = v.stat_frames ? (double)v.stat_frames : 1.0;
+    fprintf(stderr,
+            "vk stats: frames=%llu per_frame: submit=%.2f wait_fence=%.2f "
+            "wait_fence_ms=%.3f wait_idle=%.2f wait_idle_ms=%.3f bind_pipeline=%.1f "
+            "bind_desc=%.1f desc_update=%.1f desc_write=%.1f desc_alloc=%.2f alloc=%.2f "
+            "free=%.2f draw=%.1f transitions=%.1f barriers=%.1f passes=%.1f "
+            "bind_vertices=%.1f set_viewport=%.1f set_scissor=%.1f maps=%.3f "
+            "readbacks=%.3f submit_ms=%.3f present_ms=%.3f\n",
+            (unsigned long long)v.stat_frames, (double)v.submissions / f,
+            (double)v.stat_fence_waits / f, (double)v.fence_wait_ns / 1e6 / f,
+            (double)v.stat_idle_waits / f, (double)v.stat_idle_ns / 1e6 / f,
+            (double)v.stat_bind_pipeline / f, (double)v.stat_bind_descriptors / f,
+            (double)v.descriptor_updates / f, (double)v.stat_descriptor_writes / f,
+            (double)v.stat_descriptor_alloc / f, (double)v.stat_alloc / f,
+            (double)v.stat_free / f, (double)v.stat_cmd_draw / f,
+            (double)v.stat_transitions / f,
+            (double)(v.stat_memory_barriers + v.stat_pipeline_barriers) / f,
+            (double)v.passes / f, (double)v.stat_bind_vertices / f,
+            (double)v.stat_set_viewport / f, (double)v.stat_set_scissor / f,
+            (double)v.stat_maps / f, (double)v.readbacks / f, (double)v.stat_submit_ns / 1e6 / f,
+            (double)v.stat_present_ns / 1e6 / f);
+}
 extern "C" void moon_vk_render_close(void)
 {
     if (moon::active) {
+        moon_vk_render_stats_report();
         moon::active->close();
         moon::active.reset();
     }

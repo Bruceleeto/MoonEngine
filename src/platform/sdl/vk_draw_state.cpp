@@ -9,6 +9,7 @@ void Context::bind_draw_state(VkPipeline selected, const VkViewport &viewport, c
     if (repeat_commands || emitted.pipeline != selected) {
         vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, selected);
         statistics.vk_bind_pipeline++;
+        statistics.stat_bind_pipeline++;
         emitted.pipeline = selected;
         statistics.pipeline_binds++;
     }
@@ -16,12 +17,14 @@ void Context::bind_draw_state(VkPipeline selected, const VkViewport &viewport, c
         memcmp(&emitted.viewport, &viewport, sizeof viewport)) {
         vkCmdSetViewport(command, 0, 1, &viewport);
         statistics.vk_set_viewport++;
+        statistics.stat_set_viewport++;
         emitted.viewport = viewport;
         statistics.dynamic_sets++;
     }
     if (repeat_commands || !emitted.dynamic_valid || memcmp(&emitted.scissor, &clip, sizeof clip)) {
         vkCmdSetScissor(command, 0, 1, &clip);
         statistics.vk_set_scissor++;
+        statistics.stat_set_scissor++;
         emitted.scissor = clip;
         statistics.dynamic_sets++;
     }
@@ -38,6 +41,7 @@ void Context::bind_draw_state(VkPipeline selected, const VkViewport &viewport, c
          !std::equal(offsets.begin(), offsets.begin() + bindings, emitted.offsets.begin()))) {
         vkCmdBindVertexBuffers(command, 0, bindings, vertices.data(), offsets.data());
         statistics.vk_bind_vertices++;
+        statistics.stat_bind_vertices++;
         emitted.vertices = vertices;
         emitted.offsets = offsets;
         emitted.bindings = bindings;

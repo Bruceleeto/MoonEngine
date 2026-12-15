@@ -117,3 +117,67 @@ Files: `src/app/main.c`, `src/app/discord_presence.c`, `src/platform/sdl/gl_base
 `src/platform/sdl/vk_commands.cpp`, `docs/PORT-APPLE-SILICON.md`.
 Not verified: Windows/Switch/Android builds (not built in this environment; changes are platform-guarded),
 live audio/gamepad, and the captain's own launcher route on Tofu.
+
+## R2 — Vulkan per-frame counters, and why 26 ms is not CPU per-draw (2026-12-15)
+
+Added `MOON_VK_STATS=1`: at shutdown (after the `bench:` line) one `vk stats:` block prints per-frame
+averages of: `submit` (vkQueueSubmit), `wait_fence`/`wait_fence_ms` (vkWaitForFences count and time),
+`wait_idle`/`wait_idle_ms` (vkDeviceWaitIdle), `bind_pipeline` (vkCmdBindPipeline), `bind_desc`,
+`desc_update`/`desc_write`/`desc_alloc`, `alloc`/`free` (`vkAllocate*`/`vkFree*`), `draw` (vkCmdDraw),
+`transitions` (image layout transitions), `barriers` (memory + pipeline barriers), `passes`,
+`bind_vertices`, `set_viewport`/`set_scissor`, `maps` (vkMapMemory calls), `readbacks`, `submit_ms` and
+`present_ms` (CPU time in submit/present).
+
+### Before (bench 400, 2560x1440, Enhanced, Vulkan)
+
+`--bench-frames 400 --drive --ai-lab --ai-lab-all vanilla --race-course tsukuba --race-car
+r34_skyline_gtr_m_nur_02 --field-size 6 --window 2560x1440 --renderer vulkan`:
+`bench: frames=400 p10=25.786 median=25.914 p90=26.087 min=25.605 max=26.295 draws=534`
+(38.6 fps; OpenGL same shape `median=34.409` -> 29.1 fps).
+
+`MOON_VK_STATS=1` (455 presented frames, per frame):
+```
+submit=1.96 wait_fence=1.96 wait_fence_ms=23.469 wait_idle=0.00 wait_idle_ms=0.000
+bind_pipeline=501.0 bind_desc=1432.2 desc_update=455.9 desc_write=2434.2 desc_alloc=455.86
+alloc=466.78 free=10.54 draw=1432.2 transitions=137.4 barriers=208.1 passes=26.5
+bind_vertices=65.6 set_viewport=9.5 set_scissor=8.6 maps=0.004 readbacks=0.000
+submit_ms=0.867 present_ms=0.002
+```
+One command buffer per frame, no per-draw waits, no per-draw readbacks or maps (`maps=0.004`,
+`readbacks=0`), CPU `submit_ms=0.867`, and the draw/build cost is ~1 ms. **23.47 ms/frame is
+`vkWaitForFences` waiting for the GPU**, not CPU per-draw work (the old `gpu_finish=0.65` was only the
+deferred `vkQueueSubmit`; `frame span begin->end` from `MOON_GPU_PROFILE` is 25.0 ms).
+
+### Where the GPU time is (ablations, 2560x1440, 60-90 frames)
+
+| variant | median ms | note |
+|---|---|---|
+| default Enhanced | 25.9 | full modern material + soft shadow |
+| `MOON_FLAT_MATERIAL=1` | 7.18 | replaces the whole material fragment shader with sample+write |
+| `graphics.modern_lighting=0` (config-file) | 7.88 | realistic lighting family off |
+| `graphics.shadow_filter=1` (Fast 4-tap) | 16.55 | saves ~9.4 ms vs the 16-tap soft shadow |
+| `MOON_SHADER_PROBE=3` | 8.66 | drops the lighting/shadow/output block |
+| `MOON_MEASURE_GGX_SAMPLES=0` | 24.86 | GGX environment loop ~1 ms |
+| `MOON_MEASURE_NO_ENV=1` | 24.77 | env sampling ~1.1 ms |
+| `graphics.reflection_quality=3` (Off) | 24.42 | 6-face reflection ~1.5 ms |
+
+Pass profile (`MOON_VK_PASS_TIMES=1`, 2560x1440): main 404-draw pass `pass f97 d130` 12.91 ms,
+21-draw pass 1.75 ms, 20x `p52` passes 3.31 ms, 20x `blit 2560x1440 f97->2240x1440` 1.44 ms,
+`pass f37 p5285` 1.32 ms, 6x 256x256 reflection faces ~0.8 ms, shadow 433 draws 0.19 ms.
+
+### Gate result: FAILED (< 8 ms not reachable with unchanged visuals)
+
+The hot item is **GPU fragment shading**, dominated by the modern-lighting material shader (~18 ms over
+the flat-material floor): soft 16-tap shadow visibility (~9.4 ms) and modern/daylight shading (~8 ms).
+The flat-material floor alone is **7.18 ms**, so <8 ms at 2560x1440 leaves <0.8 ms for all lighting and
+shadow. The recipe's suspects (command-buffer batching, descriptor churn, per-draw waits/allocations/
+readbacks) are not the cost: there is already one command buffer per frame and no per-draw sync/readback;
+456 descriptor allocations/updates per frame cost CPU time only (~1 ms total draw recording).
+
+No visual-changing "optimization" was landed. Reaching the target needs a shader-side project: compile
+specialised fragment variants (dead-code-eliminate the cloud/atmosphere/night/lamp branches that are
+runtime-disabled), reduce the soft-shadow texel fetches while keeping the same weights, or lower the
+shadow/lighting quality preset (which changes pixels).
+
+Verified intact: OpenGL bench `median=34.409 ms`; Vulkan pre-race shot exit 0 (377,650 B); Linux
+`MoonEngine` build exit 0.
