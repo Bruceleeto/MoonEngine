@@ -6,6 +6,7 @@
  * written to a WAV. Centre pan, no reverb, group volume 0x3fff.
  */
 #include "sound_lab.h"
+#include "sound_turbo.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@
 #define SL_RATE 48000
 #define SL_TICK 800 /* 60 Hz */
 #define SL_FULL 0x0600 /* bench level: the engine alone, ~-12 dBFS, no clipping */
+#define SL_TURBO_GAIN 9000.f /* the synthesized turbo layer, under the engine */
 
 static void put16(FILE *f, unsigned v)
 {
@@ -107,6 +109,8 @@ int sound_lab_bench(const char *disc, unsigned id, int variant, int rpm0, int rp
     int shifts = 0;
     if (mode && !strcmp(mode, "auto"))
         gear_mode = 1;
+    else if (mode && !strcmp(mode, "turbo"))
+        gear_mode = 3;
     else if (mode && !strncmp(mode, "shift=", 6)) {
         gear_mode = 2;
         const char *p = mode + 6;
@@ -118,6 +122,10 @@ int sound_lab_bench(const char *disc, unsigned id, int variant, int rpm0, int rp
             p = c + 1;
         }
     }
+    gt4_turbo_synth turbo;
+    int turbo_on = variant >= 4; /* turbo banks: 4..7 */
+    if (turbo_on)
+        gt4_turbo_init(&turbo, variant - 3, 21609u * 7u + (unsigned)variant, (float)SL_RATE);
     float rpmf = (float)rpm0;
     /* GT4's own auto rule (gearbox.c auto_gear): shift when the engine reaches the
        shift rpm for the throttle, and the engine falls to the next gear's rpm over a
@@ -139,7 +147,20 @@ int sound_lab_bench(const char *disc, unsigned id, int variant, int rpm0, int rp
         float time = (float)t / 60.f;
         int rpm = (int)(rpm0 + (rpm1 - rpm0) * u);
         float throttle = 1.f;
-        if (gear_mode) {
+        if (gear_mode == 3) { /* the turbo test: hold, lift, hold */
+            float dur = seconds > 0.1f ? seconds : 7.f;
+            if (time < dur * 0.45f) {
+                throttle = 1.f;
+                rpmf = rpm0 + (rpm1 - rpm0) * (time / (dur * 0.45f));
+            } else if (time < dur * 0.62f) {
+                throttle = 0.f;
+                rpmf = rpm0 + (rpm1 - rpm0) * 0.78f;
+            } else {
+                throttle = 1.f;
+                rpmf = rpm0 + (rpm1 - rpm0) * (0.78f + 0.22f * (time - dur * 0.62f) / (dur * 0.38f));
+            }
+            rpm = (int)rpmf;
+        } else if (gear_mode) {
             /* a full-throttle pull. A shift is a real clutch event, not a cut: the
                throttle drops (the engine goes quiet and the intake shuts), the revs fall
                to the next gear's rpm over the clutch time, then the throttle comes back. */
@@ -236,8 +257,12 @@ int sound_lab_bench(const char *disc, unsigned id, int variant, int rpm0, int rp
         for (int s = 0; s < 2; s++)
             if (act[s].layer >= 0)
                 gt4_spu_voice_render(&act[s].v, dry, wet, (int)n);
+        float tmono[SL_TICK] = {0};
+        if (turbo_on)
+            gt4_turbo_mix(&turbo, throttle, rpm, tmono, (int)n);
         for (size_t i = 0; i < n * 2; i++) {
             int32_t v = dry[i];
+            v += (int32_t)(tmono[i >> 1] * SL_TURBO_GAIN);
             if (clunk_left > 0 && (i & 1) == 0) { /* one clunk sample per frame */
                 float tt = (float)(CLUNK_LEN - clunk_left) / SL_RATE;
                 float env = expf(-tt * 42.f);
