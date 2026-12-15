@@ -35,9 +35,9 @@ void gt4_turbo_init(gt4_turbo_synth *t, int stage, unsigned kit_hash, float samp
     t->rng = kit_hash ? kit_hash : 0x1234567u;
     t->s_q = 0.45f;
     t->g_q = 0.55f;
-    /* the "tsu" of a chuff is airy, not a click: wide band around 1.4x the vowel,
-       lower Q than the suction so it never reads as a rock in the engine */
-    t->c_f = t->formant * 1.45f;
+    /* the "tsu" of a chuff is a bright airy chirp, not a click: 2.8x the vowel
+       (4 kHz on stage 1) so the train reads "sututut", not "tukutuku" */
+    t->c_f = t->formant * 2.8f;
     t->g_q = 1.05f;
 }
 
@@ -61,15 +61,17 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
         if (t->valve == 0) {
             t->surge_left = 0.30f + 0.35f * (t->boost / t->bmax);
             t->surge_rate = 6.f + 8.f * (t->boost / t->bmax);
-            t->surge_amp = 0.9f;
+            t->surge_amp = 7.5f;
+            t->surge_bf = t->boost / t->bmax;
             t->chuff_phase = 0.f;
             t->chuff_env = 1.f;
         } else if (t->valve == 1) {
             t->surge_left = 0.22f + 0.12f * (t->boost / t->bmax);
             t->surge_rate = 8.f + 6.f * (t->boost / t->bmax);
-            t->surge_amp = 0.35f;
+            t->surge_amp = 1.0f;
+            t->surge_bf = t->boost / t->bmax;
             t->chuff_phase = 0.f;
-            t->chuff_env = 0.8f;
+            t->chuff_env = 0.9f;
             t->bov_left = t->bov_len = 0.16f;
             t->bov_env = 0.55f;
         } else {
@@ -127,7 +129,7 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
             t->chuff_env *= expf(-dt / 0.022f);
             /* soft 5 ms attack so the chuff is "tsu" not a click */
             float ca = t->chuff_phase < 0.12f ? t->chuff_phase / 0.12f : 1.f;
-            v += t->c_band * t->chuff_env * ca * t->surge_amp * (0.6f + 0.4f * bf) * 0.85f;
+            v += t->c_band * t->chuff_env * ca * t->surge_amp * (0.6f + 0.4f * t->surge_bf) * 0.85f;
         }
         /* PUSHH */
         if (t->bov_left > 0.f) {
