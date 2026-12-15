@@ -2,6 +2,7 @@
 #include "sound_turbo.h"
 #include <math.h>
 #include <string.h>
+#include <stdlib.h>
 
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 
@@ -33,6 +34,24 @@ void gt4_turbo_init(gt4_turbo_synth *t, int stage, unsigned kit_hash, float samp
     t->formant = formant[t->stage - 1] * (0.92f + 0.16f * j);
     t->whistle_hz = whistle[t->stage - 1] * (0.90f + 0.20f * k);
     t->rng = kit_hash ? kit_hash : 0x1234567u;
+    /* flutter flavors (MOON_TURBO_FLAVOR=1..5) - rate0->rate1 Hz, pitch0->pitch1 Hz,
+       tone/noise mix, train tau, burst decay */
+    static const float FL[5][8] = {
+        { 9.f, 13.f, 1500.f, 900.f, 1.00f, 0.35f, 0.45f, 0.012f}, /* 1 WattGrowl: rising rate, falling note */
+        {24.f, 11.f, 1500.f, 900.f, 1.00f, 0.50f, 0.45f, 0.012f}, /* 2 SpartanEngine: up to 34 then slew to 11 */
+        {12.f, 16.f, 1400.f, 800.f, 1.00f, 0.00f, 0.45f, 0.010f}, /* 3 pure tone chops */
+        {16.f, 22.f, 1800.f,1100.f, 0.80f, 0.70f, 0.40f, 0.010f}, /* 4 tone + more air */
+        {20.f, 30.f, 2200.f,1400.f, 1.00f, 0.30f, 0.40f, 0.008f}, /* 5 high and fast */
+    };
+    int fl = 1;
+    const char *e = getenv("MOON_TURBO_FLAVOR");
+    if (e) fl = atoi(e);
+    if (fl < 1) fl = 1;
+    if (fl > 5) fl = 5;
+    t->s_rate0 = FL[fl-1][0]; t->s_rate1 = FL[fl-1][1];
+    t->s_pitch0 = FL[fl-1][2]; t->s_pitch1 = FL[fl-1][3];
+    t->s_tone = FL[fl-1][4]; t->s_noise = FL[fl-1][5];
+    t->s_tau = FL[fl-1][6]; t->s_burst = FL[fl-1][7];
     t->s_q = 0.45f;
     t->g_q = 0.55f;
     /* the "tsu" of a chuff is a bright airy chirp, not a click: 2.8x the vowel
@@ -60,7 +79,9 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
     if (t->th_prev > 0.30f && throttle < 0.05f && t->boost > 0.30f) {
         if (t->valve == 0) {
             t->surge_left = 1.2f;
-            t->surge_rate = 50.f;
+            t->surge_rate = t->s_rate0;
+            t->chirp_f = t->s_pitch0;
+            t->chuff_burst = 1.f;
             t->surge_amp = 1.0f;
             t->surge_att = 0.f;
             t->surge_bf = t->boost / t->bmax;
@@ -119,23 +140,27 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
             t->w_phase -= 6.2831853f;
         v += sinf(t->w_phase) * (0.06f * bf) * (0.3f + 0.7f * throttle);
 
-        /* SUTUTUTUTU — the prior-art recipe (rawcommit-dev/engine-sound-synth):
-           bandpass 2.5 kHz Q1.3 + HP 500, a gate that is 45 % on / 12 % off,
-           rate 22 Hz falling to 9 Hz, envelope tau 0.25-0.55 s, 6 ms attack. */
+        /* SUTUTUTUTU: a train of short PITCHED notes (the wheel's own tone, falling),
+           noise on top, rate slewing as the pipe empties - see
+           sounds/ENGINE-SOUND-RESEARCH.md (SpartanEngine, WattGrowl). */
         if (t->surge_left > 0.f) {
             t->surge_left -= dt;
             if (t->surge_att < 1.f)
                 t->surge_att += dt / 0.006f;
             t->chuff_phase += t->surge_rate * dt;
-            if (t->chuff_phase >= 1.f)
+            if (t->chuff_phase >= 1.f) {
                 t->chuff_phase -= 1.f;
-            t->surge_rate = fmaxf(38.f, t->surge_rate - 20.f * dt);
-            float am = t->chuff_phase < 0.45f ? 1.f : 0.10f;
-            t->chuff_env *= expf(-dt / (0.25f + 0.3f * t->surge_bf));
-            float hp = 0.9365f * (t->chp_y + t->c_band - t->chp_x);
-            t->chp_x = t->c_band;
-            t->chp_y = hp;
-            v += hp * t->surge_att * am * t->chuff_env * t->surge_amp * 1.6f * 1.2f;
+                t->chuff_burst = 0.7f + 0.3f * turbo_rand(t);
+            }
+            t->surge_rate += (t->s_rate1 - t->surge_rate) * (dt / 0.25f);
+            t->chirp_f += (t->s_pitch1 - t->chirp_f) * (dt / 0.25f);
+            t->chirp_phase += 6.2831853f * t->chirp_f * dt;
+            if (t->chirp_phase > 6.2831853f)
+                t->chirp_phase -= 6.2831853f;
+            t->chuff_burst *= expf(-dt / t->s_burst);
+            t->chuff_env *= expf(-dt / t->s_tau);
+            float note = sinf(t->chirp_phase) * t->s_tone + t->c_band * t->s_noise;
+            v += note * t->chuff_burst * t->chuff_env * t->surge_att * t->surge_amp * 1.2f;
         }
         /* PUSHH */
         if (t->bov_left > 0.f) {
