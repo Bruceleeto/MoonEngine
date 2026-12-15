@@ -37,7 +37,17 @@ Switch / Android builds.
    9,670,648 B, `Mach-O 64-bit executable arm64`, links only system frameworks (libSystem, libcurl,
    OpenGL, CoreVideo, Cocoa, IOKit, ForceFeedback, Carbon, CoreAudio, AudioToolbox, AVFoundation).
    ld warnings: duplicate `-lm`/miniz/moon_core/moon_physics/moon_platform_common (harmless).
-6. **Next: run it.** Tofu has no GT4 ISO yet → copy from Cortex
+6. **FIRST RUN ON TOFU (2026-12-15 13:34): IT RUNS.** `./MoonEngine ../gt4.iso --sound-bench 21609 4 1200 3000 1 /tmp/mac_bench.wav`
+   → EXIT=0, read the ISO, 2560x1440 display, `renderer=opengl`, wrote a 192 KB WAV.
+   `arcade TopRoot --pre-race --race-course tsukuba --race-car ka_01 --field-size 12 --no-config --window 640x480
+   --shot /tmp/tofu1.png --shot-delay 6` → EXIT=0, 350,980 B PNG; the screen is the real GT4 Single Race
+   pre-race grid (6 cars, Ford Ka selected, Tsukuba background) — verified by eye on the copied PNG
+   (/mnt/ssd/studio/r19/tofu_apple_silicon_prerace.png). One console line:
+   `UNSUPPORTED (log once): POSSIBLE ISSUE: unit 2 GLD_TEXTURE_INDEX_2D is unloadable...` (texture-unit warning,
+   frame is intact).
+   Paths: macOS user root = `~/.local/share/MoonEngine/MoonEngine/`, saves + Music in
+   `~/Library/Application Support/MoonEngine/MoonEngine/`.
+7. **Next: drive a race on Tofu.** Tofu has no GT4 ISO yet → copy from Cortex
    `/mnt/ssd/gt4/Gran Turismo 4 (USA) (v2.00).iso` to `~/moonengine/` (in progress), then launch:
    no-arg → studio launcher; `--drive --race-course tsukuba --race-car ...` etc. Then check the GPU
    (MoltenVK vs OpenGL), audio (CoreAudio via SDL), and take the first real screenshot on Tofu.
