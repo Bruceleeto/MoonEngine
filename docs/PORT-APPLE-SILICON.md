@@ -181,3 +181,56 @@ shadow/lighting quality preset (which changes pixels).
 
 Verified intact: OpenGL bench `median=34.409 ms`; Vulkan pre-race shot exit 0 (377,650 B); Linux
 `MoonEngine` build exit 0.
+
+## R3 — fragment cost cut with the same picture (2026-12-15)
+
+Measured at 2560x1440, bench 400. **Before (R2):** `median=25.914 ms` (38.6 fps), `wait_fence_ms=23.469`.
+**After (R3):** `median=20.241 ms p10=20.163 p90=20.316 min=19.988 max=20.481` (**49.4 fps**,
+**-5.67 ms / -21.9%**). OpenGL unchanged (`34.342 ms`, was `34.409 ms`).
+
+`MOON_VK_STATS=1` before -> after (per frame, 455 frames):
+```
+submit        1.96 -> 1.96      wait_fence      1.96 -> 1.96
+wait_fence_ms 23.469 -> 18.130  wait_idle       0.00 -> 0.00
+bind_pipeline 501.0 -> 501.0    bind_desc       1432.2 -> 1432.2
+desc_update   455.9 -> 455.9    desc_write      2434.2 -> 2434.2
+desc_alloc    455.86 -> 455.86  alloc/free      466.78/10.54 -> 466.78/10.54
+draw          1432.2 -> 1432.2  transitions     137.4 -> 135.5
+barriers      208.1 -> 205.3    passes          26.5 -> 26.5
+maps          0.004 -> 0.004    readbacks       0 -> 0
+submit_ms     0.867 -> 0.878    present_ms      0.002 -> 0.003
+```
+
+### Candidates measured (kept only what won and kept the picture)
+
+| candidate | result |
+|---|---|
+| early fragment tests (overdraw) | no win (26.08 ms) and 7,768 px changed (discard/depth-write order) — reverted |
+| shadow Gaussian weights hoisted to constants | pixel-identical but no measurable win — reverted |
+| branch-free shadow compare (`max(gap,0)`) | pixel-identical, slower (26.02 ms; exp always ran) — reverted |
+| scene_fbo -> scene_tex colour blit skipped on Vulkan HDR single-sample (`scene_direct`) | pixel-identical, ~0.15 ms (25.914 -> 25.765) — kept |
+| **packed R32UI shadow map + `textureGather`** | **-5.67 ms**, pixel-identical (below) — kept |
+
+The big win: on macOS Vulkan the mapped car-shadow map is stored as one `R32_UINT` texel
+(`depth24 | opacity8`, same 4 bytes/texel) and the 4x4 soft filter's four bilinear corners per tap are
+fetched with one `textureGather` instead of four `texelFetch` + 3-channel `floor/dot` decodes
+(64 fetches -> 16 gathers per fragment). The decode is bit-identical: `float(d)/16777215` and
+`float(a)/255` reproduce the old normalized-channel values. Scope: `r3d_shadow_packed()` is
+`MOON_PC_VULKAN && __APPLE__` only, so Linux/Windows/Android Vulkan and the OpenGL path keep the
+original RGBA8 shader; the lamp-shadow atlas (1536x1024) stays RGBA8. `vk_pipeline` accepts
+`usampler2D`, `vk_commands` maps internal format `0x8236` to `VK_FORMAT_R32_UINT` and clears it with
+`0x00ffffff`. The `video_volume_shader` path (`sun_rays=2`, off by default) disables its shadow term
+when the mapped shadow is packed rather than mis-sampling `R32UI` as float.
+
+### Pixel compare
+
+Deterministic frozen race frame: `MOON_RACE_FREEZE_AT=1234 MOON_RACE_SIM_FRAME_AT=1234
+MOON_RACE_SIM_FRAME_SHOT=... --drive --race-course tsukuba --race-car r34_skyline_gtr_m_nur_02
+--field-size 6 --window 1280x720 --no-config --renderer vulkan` (the shadow pass is live in that frame:
+554 shadow draws). Decoded RGB compare before vs after: **865 differing pixels out of 921,600**, all in
+the mini-map player point (bbox x=319..350, y=144..174) which is driven by the time-based `map_blink`
+(0.5 s duty); two runs of the *same* new binary differ by 829 px in that same box. **Outside the minimap
+region: 0 differing pixels across the whole frame.** Pre-race Vulkan shot exit 0 (377,571 B).
+
+Not verified: Windows runtime, other race frames/fields, `sun_rays=2` volume shadows on packed.
+Linux `MoonEngine` build exit 0; Linux Vulkan (llvmpipe) pre-race shot exit 0 with the legacy path.

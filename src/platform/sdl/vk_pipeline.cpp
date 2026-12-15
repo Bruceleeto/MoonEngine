@@ -89,13 +89,13 @@ bool compile(Program &p)
         std::string block = "layout(std140,set=0,binding=0) uniform MoonUniforms {\n";
         std::string textures, fragment_inputs;
         for (auto &u : p.uniforms) {
-            if (u.type == "sampler2D") {
+            if (u.type == "sampler2D" || u.type == "usampler2D") {
                 if (sampler >= 8)
                     throw std::runtime_error("Vulkan sampler limit exceeded");
                 p.sampler_uniforms[sampler] = (unsigned)(&u - p.uniforms.data());
                 u.sampler = sampler++;
                 textures += "layout(set=0,binding=" + std::to_string(u.sampler + 1) +
-                            ") uniform sampler2D " + u.name + ";\n";
+                            ") uniform " + u.type + " " + u.name + ";\n";
                 continue;
             }
             /* DATE framebuffer fetch: a subpass input backed by the colour

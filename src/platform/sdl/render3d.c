@@ -887,6 +887,14 @@ static GLuint material_novarying_program(void)
 
 #endif
 
+int r3d_shadow_packed(void)
+{
+#if defined(MOON_PC_VULKAN) && defined(__APPLE__)
+    return moon_vk_render_active();
+#else
+    return 0;
+#endif
+}
 int r3d_available(void)
 {
     if (program)
@@ -910,6 +918,41 @@ int r3d_available(void)
             date_fetch = 0;
     }
     date_barrier = !date_fetch && force_barrier;
+#endif
+    {
+        const char *from = "MOON_SHADOW_SAMPLER";
+        const char *to = r3d_shadow_packed() ? "usampler2D" : "sampler2D";
+        const char *at = strstr(fragment, from);
+        if (at) {
+            size_t head = (size_t)(at - fragment), fl = strlen(from), tl = strlen(to);
+            char *src = malloc(strlen(fragment) - fl + tl + 1);
+            if (src) {
+                memcpy(src, fragment, head);
+                memcpy(src + head, to, tl);
+                strcpy(src + head + tl, at + fl);
+                if (fragment != fs)
+                    free((void *)fragment);
+                fragment = src;
+            }
+        }
+    }
+#if defined(MOON_PC_VULKAN)
+    if (r3d_shadow_packed()) {
+        static const char ver[] = "#version 330 core\n";
+        static const char def[] = "#define MOON_SHADOW_PACKED 1\n";
+        if (strncmp(fragment, ver, sizeof ver - 1) == 0) {
+            size_t a = sizeof ver - 1, b = strlen(fragment) - a, d = sizeof def - 1;
+            char *src = malloc(a + d + b + 1);
+            if (src) {
+                memcpy(src, ver, a);
+                memcpy(src + a, def, d);
+                memcpy(src + a + d, fragment + a, b + 1);
+                if (fragment != fs)
+                    free((void *)fragment);
+                fragment = src;
+            }
+        }
+    }
 #endif
     /* MOON_FLAT_MATERIAL=1 is a MEASUREMENT switch: it swaps the material
        fragment shader for a two-instruction one (sample, write) so a bench can

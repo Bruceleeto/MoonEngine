@@ -62,6 +62,7 @@ static void APIENTRY vkglTexImage2D(GLenum, GLint level, GLint internal, GLsizei
     if (type != GL_UNSIGNED_BYTE && !packed_depth_target)
         throw std::runtime_error("Unsupported Vulkan texture input type");
     VkFormat desired=internal==0x881A ? VK_FORMAT_R16G16B16A16_SFLOAT :
+                     internal==0x8236 ? VK_FORMAT_R32_UINT :
                      (internal==0x8CAC || internal==0x8CAD) ? VK_FORMAT_D32_SFLOAT_S8_UINT :
                      internal==GL_DEPTH24_STENCIL8 ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_R8G8B8A8_UNORM;
     if (!im || (level == 0 && (im->width != w || im->height != h || im->format!=desired))) {
@@ -456,8 +457,11 @@ static void APIENTRY vkglClear(GLbitfield mask)
             if (mask & GL_COLOR_BUFFER_BIT) {
                 clears[1].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
                 clears[1].colorAttachment = 0;
-                memcpy(clears[1].clearValue.color.float32, s().clear_color,
-                       sizeof s().clear_color);
+                if (color->format == VK_FORMAT_R32_UINT)
+                    clears[1].clearValue.color.uint32[0] = 0x00ffffffu;
+                else
+                    memcpy(clears[1].clearValue.color.float32, s().clear_color,
+                           sizeof s().clear_color);
                 clear_count = 2;
                 color_cleared = true;
             }

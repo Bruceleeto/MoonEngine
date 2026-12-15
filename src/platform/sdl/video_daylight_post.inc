@@ -137,8 +137,9 @@ static GLuint daylight_post_resolve(GLuint source, GLuint scene, int width, int 
     const video_light_volume *view = &daylight_post.world;
     glUniform1i(daylight_post.world_on, view->valid);
     glUniform1i(daylight_post.ao_on, daylight_post.ambient_occlusion);
+    int packed_shadow = r3d_shadow_packed();
     glUniform1i(daylight_post.volume_on, daylight_post.rays == 2 && view->valid);
-    glUniform1i(daylight_post.light_on, view->shadow != 0);
+    glUniform1i(daylight_post.light_on, view->shadow != 0 && !packed_shadow);
     glUniform3fv(daylight_post.camera, 1, view->camera);
     glUniform3fv(daylight_post.right_axis, 1, view->right);
     glUniform3fv(daylight_post.up_axis, 1, view->up);
@@ -149,7 +150,7 @@ static GLuint daylight_post_resolve(GLuint source, GLuint scene, int width, int 
     glUniformMatrix4fv(daylight_post.light_projection, 1, GL_FALSE, view->shadow_projection);
     glUniform1i(daylight_post.light_depth, 2);
     glActiveTexture(GL_TEXTURE2);
-    glBindTexture(GL_TEXTURE_2D, view->shadow);
+    glBindTexture(GL_TEXTURE_2D, (view->shadow != 0 && !packed_shadow) ? view->shadow : 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, source);
     glActiveTexture(GL_TEXTURE1);

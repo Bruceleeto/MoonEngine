@@ -134,6 +134,8 @@ void r3d_car_shadow_end(r3d_car_shadow *shadow, float opacity, const float rgb[3
 
 
 int r3d_available(void);
+/* 1 when the desktop Vulkan backend uses the packed R32UI shadow map. */
+int r3d_shadow_packed(void);
 #if defined(__SWITCH__) || defined(MOON_SWITCH_RENDER_TEST) || defined(MOON_PC_VULKAN)
 /* P: initialize and exercise lazy GPU passes before interactive screens. */
 int r3d_warmup(void);

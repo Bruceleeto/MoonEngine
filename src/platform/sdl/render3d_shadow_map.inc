@@ -7,7 +7,7 @@ struct r3d_shadow_map {
         alpha_test, perspective_uniform;
     GLint wrap_uniform, region_uniform, size_uniform;
     int size, height, perspective, batch, target, viewport[4], casters, scissor[4], clipped,
-        dithered;
+        dithered, packed;
     float projection[16];
 };
 void r3d_shadow_map_bind(r3d_shadow_map *s)
@@ -26,18 +26,54 @@ void r3d_shadow_map_destroy(r3d_shadow_map *s)
     glDeleteRenderbuffers(1, &s->depth);
     free(s);
 }
-static r3d_shadow_map *shadow_map_create(void)
+static char *shadow_replace(const char *src, const char *from, const char *to)
+{
+    const char *at = strstr(src, from);
+    if (!at)
+        return NULL;
+    size_t head = (size_t)(at - src), fl = strlen(from), tl = strlen(to);
+    char *out = malloc(strlen(src) - fl + tl + 1);
+    if (!out)
+        return NULL;
+    memcpy(out, src, head);
+    memcpy(out + head, to, tl);
+    strcpy(out + head + tl, at + fl);
+    return out;
+}
+static const char *sm_vs =
+"#version 330 core\nlayout(location=0) in vec3 p;layout(location=2)in vec2 uv;layout(location=6)in vec2 shine_alpha;out vec2 coords;out float alpha; uniform mat4 projection;uniform mat3 rot;uniform vec3 pos;uniform float reverse;uniform int perspective;out float depth;"
+        "void main(){coords=uv;alpha=shine_alpha.y;vec4 q=projection*vec4(rot*p+pos,1.);depth=q.z;gl_Position=perspective==1?vec4(q.xy*2.-q.ww,reverse>0.?.05:q.w-.1,q.w):vec4(q.xy*2.-1.,reverse>0.?1.-q.z:q.z*2.-1.,1.);}\n";
+static const char *sm_fs_base =
+        "#version 330 core\nin float depth;out vec4 o;uniform float opacity;in vec2 coords;in float alpha;uniform sampler2D image;uniform vec2 texsize;uniform ivec4 texmode;uniform ivec4 alpha_test;uniform ivec2 wrap,size;uniform ivec4 region;"
+        "int addr(int at,int size,int mode,int mn,int mx){if(mode==0)return at-size*int(floor(float(at)/float(size)));if(mode==3)return clamp((at&mn)|mx,0,size-1);if(mode==2)return clamp(at,mn,mx);return clamp(at,0,size-1);}"
+        "vec4 alphaTexel(){ivec2 p=ivec2(floor(coords*texsize));p=ivec2(addr(p.x,size.x,wrap.x,region.x,region.y),addr(p.y,size.y,wrap.y,region.z,region.w));return texelFetch(image,p,0);}"
+        "void main(){if(depth<0.||depth>1.)discard;float a=alpha;if(texmode.w==1&&texmode.x==1){float ta=texmode.z==1?alphaTexel().a*255.:128.;a=ta/128.;if(texmode.y==0)a*=alpha;else if(texmode.y==2)a+=alpha;}a=floor(clamp(a*128.,0.,255.)+.5);if(alpha_test.x==1){int f=alpha_test.y;float r=float(alpha_test.z);bool pass=f==1||(f==2&&a<r)||(f==3&&a<=r)||(f==4&&a==r)||(f==5&&a>=r)||(f==6&&a>r)||(f==7&&a!=r);if(!pass)discard;}if(a<1.)discard;float d=floor(clamp(depth,0.,1.)*16777215.+.5);vec3 bytes=vec3(floor(d/65536.),mod(floor(d/256.),256.),mod(d,256.));o=vec4(bytes/255.,opacity);}\n";
+static r3d_shadow_map *shadow_map_create(int packed)
 {
     r3d_shadow_map *s = calloc(1, sizeof *s);
     if (!s)
         return NULL;
-    s->program = gl_program(
-        "#version 330 core\nlayout(location=0) in vec3 p;layout(location=2)in vec2 uv;layout(location=6)in vec2 shine_alpha;out vec2 coords;out float alpha; uniform mat4 projection;uniform mat3 rot;uniform vec3 pos;uniform float reverse;uniform int perspective;out float depth;"
-        "void main(){coords=uv;alpha=shine_alpha.y;vec4 q=projection*vec4(rot*p+pos,1.);depth=q.z;gl_Position=perspective==1?vec4(q.xy*2.-q.ww,reverse>0.?.05:q.w-.1,q.w):vec4(q.xy*2.-1.,reverse>0.?1.-q.z:q.z*2.-1.,1.);}\n",
-        "#version 330 core\nin float depth;out vec4 o;uniform float opacity;in vec2 coords;in float alpha;uniform sampler2D image;uniform vec2 texsize;uniform ivec4 texmode;uniform ivec4 alpha_test;uniform ivec2 wrap,size;uniform ivec4 region;"
-        "int addr(int at,int size,int mode,int mn,int mx){if(mode==0)return at-size*int(floor(float(at)/float(size)));if(mode==3)return clamp((at&mn)|mx,0,size-1);if(mode==2)return clamp(at,mn,mx);return clamp(at,0,size-1);}"
-        "vec4 alphaTexel(){ivec2 p=ivec2(floor(coords*texsize));p=ivec2(addr(p.x,size.x,wrap.x,region.x,region.y),addr(p.y,size.y,wrap.y,region.z,region.w));return texelFetch(image,p,0);}"
-        "void main(){if(depth<0.||depth>1.)discard;float a=alpha;if(texmode.w==1&&texmode.x==1){float ta=texmode.z==1?alphaTexel().a*255.:128.;a=ta/128.;if(texmode.y==0)a*=alpha;else if(texmode.y==2)a+=alpha;}a=floor(clamp(a*128.,0.,255.)+.5);if(alpha_test.x==1){int f=alpha_test.y;float r=float(alpha_test.z);bool pass=f==1||(f==2&&a<r)||(f==3&&a<=r)||(f==4&&a==r)||(f==5&&a>=r)||(f==6&&a>r)||(f==7&&a!=r);if(!pass)discard;}if(a<1.)discard;float d=floor(clamp(depth,0.,1.)*16777215.+.5);vec3 bytes=vec3(floor(d/65536.),mod(floor(d/256.),256.),mod(d,256.));o=vec4(bytes/255.,opacity);}\n");
+    s->packed = packed;
+    const char *frag = sm_fs_base;
+    char *owned = NULL;
+    if (packed) {
+        char *p1 = shadow_replace(sm_fs_base, "out vec4 o;", "out uint o;");
+        char *p2 = p1 ? shadow_replace(
+                            p1,
+                            "vec3 bytes=vec3(floor(d/65536.),mod(floor(d/256.),256.),mod(d,256.));",
+                            "")
+                      : NULL;
+        owned = p2 ? shadow_replace(
+                         p2, "o=vec4(bytes/255.,opacity);}",
+                         "o=uint(d)|(uint(floor(clamp(opacity,0.,1.)*255.+.5))<<24u);}")
+                   : NULL;
+        free(p1);
+        free(p2);
+        if (owned)
+            frag = owned;
+    }
+    s->program = gl_program(sm_vs, frag);
+    free(owned);
     if (!s->program) {
         free(s);
         return NULL;
@@ -86,9 +122,12 @@ static int shadow_map_begin_target(r3d_shadow_map **owner, const float centre[3]
                          direction[2] * direction[2]);
     if (length < 1e-6f)
         return 0;
+    int want_packed = r3d_shadow_packed() && size == height;
     if (!*owner)
-        *owner = shadow_map_create();
+        *owner = shadow_map_create(want_packed);
     r3d_shadow_map *s = *owner;
+    if (s)
+        s->packed = want_packed;
     if (!s)
         return 0;
     pc_submission.shadow_map = NULL;
@@ -106,7 +145,8 @@ static int shadow_map_begin_target(r3d_shadow_map **owner, const float centre[3]
     glBindTexture(GL_TEXTURE_2D, s->image);
     glBindFramebuffer(GL_FRAMEBUFFER, s->fbo);
     if (s->size != size || s->height != height) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexImage2D(GL_TEXTURE_2D, 0, s->packed ? 0x8236 : GL_RGBA8, size, height, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, NULL);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -276,6 +316,18 @@ void r3d_shadow_map_end(r3d_shadow_map *s)
     if (s->dithered)
         glEnable(GL_DITHER);
 }
+static GLuint shadow_dummy_ui;
+static GLuint shadow_ui_dummy(void)
+{
+    if (!shadow_dummy_ui) {
+        glGenTextures(1, &shadow_dummy_ui);
+        glBindTexture(GL_TEXTURE_2D, shadow_dummy_ui);
+        glTexImage2D(GL_TEXTURE_2D, 0, 0x8236, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    }
+    return shadow_dummy_ui;
+}
 static void shadow_map_receiver(const r3d_view *view)
 {
     r3d_shadow_map *s = pc_submission.shadow_map;
@@ -283,7 +335,10 @@ static void shadow_map_receiver(const r3d_view *view)
     glUniform1i(U.shadow_on, on ? 1 + pc_submission.shadow_filter : 0);
     glUniform1i(U.shadow_map, 3);
     glActiveTexture(GL_TEXTURE3);
-    glBindTexture(GL_TEXTURE_2D, on ? s->image : 0);
+    if (on)
+        glBindTexture(GL_TEXTURE_2D, s->image);
+    else
+        glBindTexture(GL_TEXTURE_2D, r3d_shadow_packed() ? shadow_ui_dummy() : 0);
     glActiveTexture(GL_TEXTURE0);
     if (on)
         glUniformMatrix4fv(U.shadow_projection, 1, GL_FALSE, s->projection);

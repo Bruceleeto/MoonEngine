@@ -33,6 +33,7 @@
 #include <string.h>
 
 void plat_audio_shutdown(void);
+int r3d_shadow_packed(void);
 
 static SDL_Window *window;
 static SDL_GLContext context;
@@ -143,6 +144,9 @@ static GLuint fbo, color_rb, depth_rb;
 static int fb_w, fb_h;
 static GLuint scene_fbo, scene_color, scene_depth, scene_tex, scene_resolve;
 static int scene_w, scene_h, scene_samples, scene_active, output_w, output_h;
+/* R3: on Vulkan with HDR single-sample, render straight into scene_tex so the
+   scene_fbo -> scene_resolve colour blit is not needed. */
+static int scene_direct;
 static int scene_scale_percent = 100, scene_quality_antialiasing, scene_quality_render_scale;
 static int speed_blur, speed_blur_amount, speed_vignette, speed_post_warned;
 static int speed_lab; /* --ai-lab: kill the sense-of-speed post pass, lab only */
@@ -1277,21 +1281,30 @@ void video_begin_scene(void)
             glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples,
                                              gl_reversed_z ? 0x8CAD : GL_DEPTH24_STENCIL8, w, h);
 #endif
-        glBindFramebuffer(GL_FRAMEBUFFER, scene_fbo);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
-                                  scene_color);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
-                                  scene_depth);
-        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-            return;
-        }
         glBindTexture(GL_TEXTURE_2D, scene_tex);
         glTexImage2D(GL_TEXTURE_2D, 0, color_format, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        scene_direct = 0;
+#ifdef MOON_PC_VULKAN
+        if (moon_vk_render_active() && samples == 1 && hdr)
+            scene_direct = 1;
+#endif
+        glBindFramebuffer(GL_FRAMEBUFFER, scene_fbo);
+        if (scene_direct)
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                                   scene_tex, 0);
+        else
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER,
+                                      scene_color);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
+                                  scene_depth);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            return;
+        }
         scene_w = w;
         scene_h = h;
         scene_samples = samples;
@@ -1440,11 +1453,14 @@ void video_end_scene(void)
         return;
     video_flush2d();
     glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, scene_resolve);
-    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, scene_tex, 0);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, scene_fbo);
-    glBlitFramebuffer(0, 0, scene_w, scene_h, 0, 0, scene_w, scene_h, GL_COLOR_BUFFER_BIT,
-                      GL_NEAREST);
+    if (!scene_direct) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, scene_resolve);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, scene_tex,
+                               0);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, scene_fbo);
+        glBlitFramebuffer(0, 0, scene_w, scene_h, 0, 0, scene_w, scene_h, GL_COLOR_BUFFER_BIT,
+                          GL_NEAREST);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     GLuint resolved = scene_tex;
 #if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST) && !defined(__ANDROID__)
