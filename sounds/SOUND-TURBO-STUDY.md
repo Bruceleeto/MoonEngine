@@ -85,11 +85,10 @@ the synthesized breathing should key off. Bigger turbo = slower, deeper breath:
 
 Same shape as a breath: stage 1 is a quick shallow one, stage 3 is a big deep inhale and a heavy exhale.
 
-**Design rule (captain, 2026-12-14):** flutter must **not** be a stage-1 exclusive. Weak turbos flutter most
-in real life, but if only stage 1 sutututs, people pick stage 1 on purpose just for the sound (a known
-player behaviour). So every kit without a blow-off valve flutters — stage 1 fast/light, stage 2 mid,
-stage 3 slow/heavy — the stage changes the *character*, never the presence. PUSHH belongs to the valve,
-which is a kit trait, not a stage.
+**Stages and sound (captain, 2026-12-14):** keep stage 1 flutter-heavy — that's the truth for a weak turbo.
+On the higher stages the PUSHH is canonically stronger: more boost = more air vented = a bigger, sharper
+burst. So PUSHH level scales with stage (1: flutter almost only · 2: PUSHH + short flutter · 3: big
+PUSHH), and the flutter that remains on the big kits sits lower and heavier.
 
 ## 4. The flutter layer (the thing the captain asked for)
 
