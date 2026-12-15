@@ -33,7 +33,14 @@ Switch / Android builds.
    - Fix in `CMakeLists.txt`: split the `MOON_CORE_STACK` / `MOON_SDL_STACK` block into
      `if(WIN32) … elseif(APPLE) plain list … else() --start-group … end` so the GNU flags are only used
      on GNU ld.
-   - Rebuild pending at the time of writing (also checks whether plain list order resolves cyclically).
+5. **Third build (2026-12-15 13:32 on Tofu): LINKS.** `BUILD_EXIT=0` → `build-mac/MoonEngine`,
+   9,670,648 B, `Mach-O 64-bit executable arm64`, links only system frameworks (libSystem, libcurl,
+   OpenGL, CoreVideo, Cocoa, IOKit, ForceFeedback, Carbon, CoreAudio, AudioToolbox, AVFoundation).
+   ld warnings: duplicate `-lm`/miniz/moon_core/moon_physics/moon_platform_common (harmless).
+6. **Next: run it.** Tofu has no GT4 ISO yet → copy from Cortex
+   `/mnt/ssd/gt4/Gran Turismo 4 (USA) (v2.00).iso` to `~/moonengine/` (in progress), then launch:
+   no-arg → studio launcher; `--drive --race-course tsukuba --race-car ...` etc. Then check the GPU
+   (MoltenVK vs OpenGL), audio (CoreAudio via SDL), and take the first real screenshot on Tofu.
 
 ## Known pitfalls (keep adding)
 
