@@ -78,7 +78,23 @@ static void lab_fps_report(void)
             (double)p50 / 1e6, (double)p95 / 1e6, (double)p99 / 1e6, (double)mx / 1e6,
             lab_fps_n);
 }
-static void lab_crash(int sig)
+static const char *fatal_signal_name(int sig)
+{
+    switch (sig) {
+    case SIGSEGV: return "SIGSEGV";
+#ifdef SIGBUS
+    case SIGBUS: return "SIGBUS";
+#endif
+    case SIGABRT: return "SIGABRT";
+#ifdef SIGILL
+    case SIGILL: return "SIGILL";
+#endif
+    default: return "signal";
+    }
+}
+
+/* The lab's crash record: signal, ring, backtrace. */
+static void lab_crash_file(int sig)
 {
     char path[1200];
     const char *root = getenv("XDG_DATA_HOME");
@@ -94,7 +110,7 @@ static void lab_crash(int sig)
              (long)time(NULL));
     FILE *f = fopen(path, "w");
     if (!f)
-        _exit(128 + sig);
+        return;
     fprintf(f, "signal=%d frame=unknown mode=unknown\n", sig);
     gt4_lab_ring_dump(f);
     fflush(f);
@@ -110,8 +126,41 @@ static void lab_crash(int sig)
     fprintf(f, "backtrace: unavailable on this platform (build has no execinfo)\n");
 #endif
     fclose(f);
+}
+
+static void lab_crash(int sig)
+{
+    lab_crash_file(sig);
     _exit(128 + sig);
 }
+
+/* R1 fatal-signal logger: write a backtrace to MOON_CRASH_LOG (or stderr),
+   then let the signal kill the process with its real status. */
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(__ANDROID__)
+static void moon_fatal_signal(int sig)
+{
+    lab_crash_file(sig);
+    const char *path = getenv("MOON_CRASH_LOG");
+    FILE *f = path && *path ? fopen(path, "a") : NULL;
+    if (!f)
+        f = stderr;
+    fprintf(f, "moonengine fatal signal=%d (%s) pid=%ld\n", sig, fatal_signal_name(sig),
+            (long)getpid());
+    fflush(f);
+    {
+        void *bt[64];
+        int n = backtrace(bt, 64);
+        fprintf(f, "backtrace:\n");
+        fflush(f);
+        backtrace_symbols_fd(bt, n, fileno(f));
+    }
+    if (f != stderr)
+        fclose(f);
+    signal(sig, SIG_DFL);
+    raise(sig);
+    _exit(128 + sig);
+}
+#endif
 
 #include "car.h"
 #include "boot_notice.h"
@@ -5270,9 +5319,25 @@ int main(int argc, char **argv)
             fprintf(stderr, "seed: request '%s'\n", seed_car_label);
         }
     }
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(__ANDROID__)
+    {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = moon_fatal_signal;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESETHAND;
+        sigaction(SIGSEGV, &sa, NULL);
+#ifdef SIGBUS
+        sigaction(SIGBUS, &sa, NULL);
+#endif
+        sigaction(SIGABRT, &sa, NULL);
+        sigaction(SIGILL, &sa, NULL);
+    }
+#else
     signal(SIGSEGV, lab_crash);
     signal(SIGABRT, lab_crash);
     signal(SIGILL, lab_crash);
+#endif
     studio_argv = argv;
     menu_set_accept_hook(mlj_wall_media_accept);
 #ifdef __ANDROID__

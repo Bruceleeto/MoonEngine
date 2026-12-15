@@ -23,6 +23,7 @@ typedef void(APIENTRYP MOON_PFN_glFrontFace)(GLenum mode);
 typedef void(APIENTRYP MOON_PFN_glGenTextures)(GLsizei n, GLuint *textures);
 typedef GLenum(APIENTRYP MOON_PFN_glGetError)(void);
 typedef void(APIENTRYP MOON_PFN_glGetFloatv)(GLenum pname, GLfloat *params);
+typedef void(APIENTRYP MOON_PFN_glGetBooleanv)(GLenum pname, GLboolean *params);
 typedef void(APIENTRYP MOON_PFN_glGetIntegerv)(GLenum pname, GLint *params);
 typedef const GLubyte *(APIENTRYP MOON_PFN_glGetString)(GLenum name);
 typedef void(APIENTRYP MOON_PFN_glGetTexImage)(GLenum target, GLint level, GLenum format,
@@ -66,6 +67,7 @@ typedef void(APIENTRYP MOON_PFN_glEnable)(GLenum cap);
     X(MOON_PFN_glGenTextures, moon_glGenTextures)                                               \
     X(MOON_PFN_glGetError, moon_glGetError)                                                     \
     X(MOON_PFN_glGetFloatv, moon_glGetFloatv)                                                   \
+    X(MOON_PFN_glGetBooleanv, moon_glGetBooleanv)                                               \
     X(MOON_PFN_glGetIntegerv, moon_glGetIntegerv)                                               \
     X(MOON_PFN_glGetString, moon_glGetString)                                                   \
     X(MOON_PFN_glGetTexImage, moon_glGetTexImage)                                               \
@@ -102,6 +104,7 @@ MOON_GL_BASE_FUNCS(MOON_GL_BASE_DECLARE)
 #define glGenTextures moon_glGenTextures
 #define glGetError moon_glGetError
 #define glGetFloatv moon_glGetFloatv
+#define glGetBooleanv moon_glGetBooleanv
 #define glGetIntegerv moon_glGetIntegerv
 #define glGetString moon_glGetString
 #define glGetTexImage moon_glGetTexImage

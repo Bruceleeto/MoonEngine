@@ -74,3 +74,46 @@ Switch / Android builds.
 - Same numbers at `--window 2560x1440` and `--window 1280x720`, gpu_finish ~1 ms -> **not GPU-bound**; steady ~34 ms/frame = present/vsync cadence (30 Hz display mode / swapchain), not render work.
 - `--renderer vulkan` -> `cannot open a window: Failed to load Vulkan Portability library` - SDL wants `libvulkan.dylib`; brew molten-vk gives `libMoltenVK.dylib` (+ ICD json). Next: link/symlink + `VK_ICD_FILENAMES` to try the Vulkan path on Metal.
 - Console noise (harmless): `UNSUPPORTED (log once): POSSIBLE ISSUE: unit 2 GLD_TEXTURE_INDEX_2D is unloadable and bound to sampler type (Float)`.
+
+## R1 — MoltenVK first-frame crash fixed (2026-12-15)
+
+Crash logger added (`main.c`): `moon_fatal_signal` handles SIGSEGV/SIGBUS/SIGABRT/SIGILL on Linux/macOS
+POSIX, writes `backtrace_symbols_fd()` to `MOON_CRASH_LOG` (or stderr), keeps the lab crash ring file,
+then re-raises the signal. On non-POSIX platforms the old `lab_crash` wiring is unchanged.
+
+Backtrace from Tofu (pre-race, Vulkan):
+`draw_mesh -> draw_scene_box -> race_game_draw_pregrid -> ...`, faulting instruction inside inlined
+`environment_cache_prepare` at `render3d_environment_cache.inc:39`.
+
+**Root cause:** `environment_cache_prepare` (and `cloud_cache_prepare`) call `glGetBooleanv`, which was
+never added to the wrapped GL entry points (`MOON_GL_BASE_FUNCS`). On macOS it resolved to the real
+`OpenGL.framework` function; with a MoltenVK/Vulkan context there is no GL dispatch table, so the call
+segfaulted. Nothing to do with swapchain/semaphores — it was one unwrapped GL call.
+
+**Fix:** added `glGetBooleanv` to `gl_base.h` (`moon_glGetBooleanv`) and implemented `vkglGetBooleanv`
+in `vk_commands.cpp` (returns `State.color_write` for `GL_COLOR_WRITEMASK`, the enable flags for
+`GL_DEPTH_TEST`/`GL_BLEND`/`GL_CULL_FACE`/`GL_SCISSOR_TEST`, otherwise converts `vkglGetIntegerv`),
+registered with `ENTRY(glGetBooleanv)`. The OpenGL loader picks it up from the shared macro list, so the
+GL path is unchanged.
+
+Also fixed the pre-existing Linux build break from the port's `discord_presence.c` edit: Darwin's
+`MSG_DONTWAIT`/`MSG_NOSIGNAL`/`SO_NOSIGPIPE` fallbacks are now `__APPLE__`-only, placed after the socket
+headers (`_DARWIN_C_SOURCE`), and the socket sets `SO_NOSIGPIPE` on Apple. Linux `MoonEngine` builds again.
+
+**Measured on Tofu:**
+- Pre-race Vulkan: `--renderer vulkan --shot /tmp/vk1.png --shot-delay 5` -> EXIT=0, PNG 332,154 B (real
+  grid screen, copied to `/mnt/ssd/studio/r1/vk1.png`).
+- Race Vulkan: `--drive --race-course tsukuba --race-car r34_skyline_gtr_m_nur_02 --field-size 6
+  --renderer vulkan --shot /tmp/vkrace.png --shot-delay 5` -> EXIT=0, PNG 403,766 B
+  (`/mnt/ssd/studio/r1/vkrace.png`).
+- Bench (`--bench-frames 400 --drive --ai-lab --ai-lab-all vanilla --race-course tsukuba --race-car
+  r34_skyline_gtr_m_nur_02 --field-size 6 --window 2560x1440`):
+  - Vulkan: `median=25.992 ms` p10=25.867 p90=26.145 → **38.5 fps** (swapchain present mode IMMEDIATE,
+    3 images), gpu_finish=0.634 ms.
+  - OpenGL: `median=34.492 ms` → **29.0 fps** (same binary, same run shape).
+  - Vulkan is **8.5 ms / +9.5 fps** faster than OpenGL here.
+
+Files: `src/app/main.c`, `src/app/discord_presence.c`, `src/platform/sdl/gl_base.h`,
+`src/platform/sdl/vk_commands.cpp`, `docs/PORT-APPLE-SILICON.md`.
+Not verified: Windows/Switch/Android builds (not built in this environment; changes are platform-guarded),
+live audio/gamepad, and the captain's own launcher route on Tofu.

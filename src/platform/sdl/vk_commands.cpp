@@ -660,6 +660,22 @@ static void APIENTRY vkglGetIntegerv(GLenum name, GLint *out)
         break;
     }
 }
+static void APIENTRY vkglGetBooleanv(GLenum name, GLboolean *out)
+{
+    if (name == GL_COLOR_WRITEMASK) {
+        for (int i = 0; i < 4; i++)
+            out[i] = s().color_write[i] ? GL_TRUE : GL_FALSE;
+        return;
+    }
+    if (name == GL_DEPTH_TEST || name == GL_BLEND || name == GL_CULL_FACE ||
+        name == GL_SCISSOR_TEST) {
+        out[0] = vkglIsEnabled(name);
+        return;
+    }
+    GLint v = 0;
+    vkglGetIntegerv(name, &v);
+    out[0] = v != 0;
+}
 static GLuint APIENTRY vkglCreateShader(GLenum kind)
 {
     auto &c = context();
@@ -904,7 +920,8 @@ extern "C" void *moon_vk_render_proc(const char *name)
                                                     glDisable) ENTRY(glDrawArrays) ENTRY(glEnable)
                                                     ENTRY(glFinish) ENTRY(glFrontFace) ENTRY(
                                                         glGenTextures) ENTRY(glGetError)
-                                                        ENTRY(glGetFloatv) ENTRY(
+                                                        ENTRY(                                                        glGetFloatv) ENTRY(
+                                                            glGetBooleanv) ENTRY(
                                                             glGetIntegerv) ENTRY(glGetString)
                                                             ENTRY(glGetTexImage) ENTRY(
                                                                 glGetTexLevelParameteriv)

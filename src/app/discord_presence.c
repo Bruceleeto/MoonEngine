@@ -1,6 +1,9 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE 1 /* SO_NOSIGPIPE is non-POSIX */
+#endif
 #include "discord_presence.h"
 
 #include <stdarg.h>
@@ -46,15 +49,22 @@ typedef HANDLE dp_fd_t;
 #else
 #include <errno.h>
 #include <fcntl.h>
-#ifndef MSG_DONTWAIT
-/* macOS has no MSG_DONTWAIT; the Discord socket is set O_NONBLOCK at open */
-#define MSG_DONTWAIT 0
-#endif
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#ifdef __APPLE__
+/* Darwin has no MSG_DONTWAIT/MSG_NOSIGNAL macros (Linux exposes them as
+   enum values in sys/socket.h, so only Apple needs these fallbacks): the
+   socket is set O_NONBLOCK and SO_NOSIGPIPE below. */
+#ifndef MSG_DONTWAIT
+#define MSG_DONTWAIT 0
+#endif
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+#endif
 #define DP_INVALID_FD (-1)
 typedef int dp_fd_t;
 #endif
@@ -540,6 +550,12 @@ static int dp_connect_unix(void)
             if (flags >= 0)
                 fcntl(fd, F_SETFL, flags | O_NONBLOCK);
             fcntl(fd, F_SETFD, FD_CLOEXEC);
+#ifdef __APPLE__
+            {
+                int on = 1;
+                setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+            }
+#endif
             struct sockaddr_un addr;
             size_t plen = strlen(path);
             if (plen >= sizeof addr.sun_path) {
