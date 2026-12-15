@@ -36,7 +36,7 @@ void gt4_turbo_init(gt4_turbo_synth *t, int stage, unsigned kit_hash, float samp
     t->rng = kit_hash ? kit_hash : 0x1234567u;
     /* flutter flavors (MOON_TURBO_FLAVOR=1..5) - rate0->rate1 Hz, pitch0->pitch1 Hz,
        tone/noise mix, train tau, burst decay */
-    static const float FL[9][8] = {
+    static const float FL[11][8] = {
         { 9.f, 13.f, 1500.f, 900.f, 1.00f, 0.35f, 0.45f, 0.012f}, /* 1 WattGrowl: rising rate, falling note */
         {24.f, 11.f, 1500.f, 900.f, 1.00f, 0.50f, 0.45f, 0.012f}, /* 2 SpartanEngine: up to 34 then slew to 11 */
         {12.f, 16.f, 1400.f, 800.f, 1.00f, 0.00f, 0.45f, 0.010f}, /* 3 pure tone chops */
@@ -46,6 +46,8 @@ void gt4_turbo_init(gt4_turbo_synth *t, int stage, unsigned kit_hash, float samp
         {18.f, 24.f, 2600.f,2200.f, 0.00f, 1.00f, 0.35f, 0.012f}, /* 7 brighter, faster noise chops */
         {11.f, 13.f, 4200.f,4000.f, 0.00f, 1.00f, 0.45f, 0.040f}, /* 8 SIBILANT: long airy "su" hiss, hard cut, gap */
         {14.f, 16.f, 6000.f,5600.f, 0.00f, 1.00f, 0.40f, 0.030f}, /* 9 brighter/faster "su" */
+        {16.f, 16.f, 2800.f,2000.f, 0.65f, 1.00f, 0.80f, 0.020f}, /* 10 guide: Q5 bandpass 2.8k, 16 Hz, -30% gain/pulse, tone drops */
+        {16.f, 16.f, 3200.f,2200.f, 0.35f, 1.00f, 0.80f, 0.020f}, /* 11 guide, less tone */
     };
     int fl = 1;
     const char *e = getenv("MOON_TURBO_FLAVOR");
@@ -86,7 +88,7 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
             t->surge_rate = t->s_rate0;
             t->chirp_f = t->s_pitch0;
             t->chuff_burst = 1.f;
-            t->surge_amp = 1.0f;
+            t->surge_amp = 0.45f;
             t->surge_att = 0.f;
             t->surge_bf = t->boost / t->bmax;
             t->chuff_phase = 0.f;
@@ -94,7 +96,7 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
         } else if (t->valve == 1) {
             t->surge_left = 1.0f;
             t->surge_rate = 18.f + 8.f * (t->boost / t->bmax);
-            t->surge_amp = 1.0f;
+            t->surge_amp = 0.45f;
             t->surge_bf = t->boost / t->bmax;
             t->chuff_phase = 0.f;
             t->chuff_env = 0.9f;
@@ -154,7 +156,12 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
             t->chuff_phase += t->surge_rate * dt;
             if (t->chuff_phase >= 1.f) {
                 t->chuff_phase -= 1.f;
-                t->chuff_burst = 0.7f + 0.3f * turbo_rand(t);
+                if (t->flavor >= 10) { /* guide: each pulse -30 % and the rate slows 4 % */
+                    t->chuff_burst *= 0.7f;
+                    t->surge_rate *= 0.96f;
+                } else {
+                    t->chuff_burst = 0.7f + 0.3f * turbo_rand(t);
+                }
             }
             t->surge_rate += (t->s_rate1 - t->surge_rate) * (dt / 0.25f);
             t->chirp_f += (t->s_pitch1 - t->chirp_f) * (dt / 0.25f);
@@ -173,7 +180,8 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
                 v += t->c_band * g * t->chuff_env * t->surge_att * 0.10f;
             } else {
                 float note = sinf(t->chirp_phase) * t->s_tone + t->c_band * t->s_noise;
-                v += note * t->chuff_burst * t->chuff_env * t->surge_att * t->surge_amp * 1.2f;
+                float gs = t->flavor >= 10 ? 0.18f : 1.0f;
+                v += note * gs * t->chuff_burst * t->chuff_env * t->surge_att * t->surge_amp * 1.2f;
             }
         }
         /* PUSHH */
