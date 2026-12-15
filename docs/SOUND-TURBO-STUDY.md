@@ -25,6 +25,27 @@ turbine-housing rumble in the exhaust, and heat-shield rattle. Those are ambienc
 - **valve type** — BOV (one sharp "pshh") vs surge (flutter train). A kit either has a venting valve or it
   doesn't; **a turbo with a strong BOV doesn't flutter** — the air is vented before it can stall the wheel.
 
+## 1b. The intake is the source (captain's model, 2026-12-14)
+
+The turbo layer is **intake-driven**, in two phases with different physics:
+
+- **Hold the throttle → "VRIUUUUUUU"**: the wheel spools and the compressor scoops a ton of air. That's
+  the *intake* sucking: a broad suction body (band noise ~400–1500 Hz, centred on the airbox/plenum
+  resonance) with the whistle riding on top as boost builds — continuous, rising, stays as long as the
+  throttle is held.
+- **Let go → "SUTUTUTUTU"**: throttle shuts, the column of air has nowhere to go, it goes back through
+  the compressor — the choppy surge train.
+
+So the per-turbo signature is **intake geometry**, not just wheel size:
+- plenum/airbox volume + pipe length → Helmholtz formant `f = (c/2π)·√(A/(V·L))` → the "vowel" of the
+  VRIUUU (what it sounds like *sucking through*).
+- filter type (stock box vs cone) → how much hiss/howl leaks out.
+- pipe diameter → turbulence whistle (tighter pipe = brighter).
+- kit tier → spool time + peak boost (how fast VRIUUU rises, how loud SUTUTUTU is).
+
+The surge (SUTUTUTU) is the same wheel, same pipe — so the vowel of the pull and the vowel of the stutter
+must match: same formant filter, just chopped into 8–15 ms chuffs.
+
 ## 2. What GT4 actually gives us (measured)
 
 - TURBINEKIT is SpecDB table **0xE**, the setup holds it at **setup+0xB0**; `race_audio.c` reads
@@ -52,8 +73,15 @@ car gets its own centre frequency** — same tier on two cars is not the same so
 
 ## 4. The flutter layer (the thing the captain asked for)
 
-Trigger (already half-built): **throttle drops below 5 % while `boost > 0.5` and `rpm > 3000`**.
-The lift edge exists in `gt4_car_backfire_step`; we hang the flutter there.
+**Layer A — the VRIUUUUUUU (pull, throttle held):** continuous intake suction. Band noise 400–1500 Hz
+through the car's intake formant (params from §1b), amplitude `∝ throttle × flow(rpm)`, rising with
+boost as the wheel spools (`spool_ms` tells you how fast); a narrow whistle (blade-pass, 2–9 kHz) rides
+on top at `−8 dB` under the suction body. Fades out as boost caps. This is the "scooping a ton of air"
+part and it must be there before the throttle is ever lifted.
+
+**Layer B — the SUTUTUTUTU (lift):** the surge train. Trigger: **throttle drops below 5 % while
+`boost > 0.5` and `rpm > 3000`** (the lift edge already exists in `gt4_car_backfire_step`).
+Same formant filter as Layer A, chopped:
 
 ```
 while (flutter_left > 0)
