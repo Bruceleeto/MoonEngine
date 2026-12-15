@@ -53,7 +53,20 @@ void gt4_turbo_init(gt4_turbo_synth *t, int stage, unsigned kit_hash, float samp
     const char *e = getenv("MOON_TURBO_FLAVOR");
     if (e) fl = atoi(e);
     if (fl < 1) fl = 1;
-    if (fl > 5) fl = 5;
+    if (fl > 11)
+        fl = 11;
+    t->flavor = fl;
+    t->c_q = 0.77f;
+    if (fl >= 8) {
+        t->c_f = FL[fl - 1][2];
+        t->c_q = 1.35f;
+    }
+    if (fl >= 10) {
+        t->c_f = 2500.f;
+        t->c_q = 0.20f;
+    }
+    if (fl == 11)
+        t->c_f = 3200.f;
     t->s_rate0 = FL[fl-1][0]; t->s_rate1 = FL[fl-1][1];
     t->s_pitch0 = FL[fl-1][2]; t->s_pitch1 = FL[fl-1][3];
     t->s_tone = FL[fl-1][4]; t->s_noise = FL[fl-1][5];
@@ -170,7 +183,7 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
                 t->chirp_phase -= 6.2831853f;
             t->chuff_burst *= expf(-dt / t->s_burst);
             t->chuff_env *= expf(-dt / t->s_tau);
-            if (t->flavor >= 8) {
+            if (t->flavor == 8 || t->flavor == 9) {
                 /* the "su": hiss ramps in over 15 ms, holds, then stops dead; gap after */
                 float ph = t->chuff_phase, g;
                 if (ph < 0.15f) g = ph / 0.15f;
@@ -180,7 +193,7 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
                 v += t->c_band * g * t->chuff_env * t->surge_att * 0.10f;
             } else {
                 float note = sinf(t->chirp_phase) * t->s_tone + t->c_band * t->s_noise;
-                float gs = t->flavor >= 10 ? 0.18f : 1.0f;
+                float gs = t->flavor >= 10 ? 0.45f : 1.0f;
                 v += note * gs * t->chuff_burst * t->chuff_env * t->surge_att * t->surge_amp * 1.2f;
             }
         }
