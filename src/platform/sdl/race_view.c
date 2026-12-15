@@ -3470,8 +3470,12 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
     r3d_shadow_map_bind(NULL);
     if (!pregrid) {
         moon_vk_gpu_mark("shadow");
+        moon_vk_gpu_mark("lamp_shadow");
         prepare_lamp_shadow(v, &car);
+        moon_vk_gpu_mark("lamp_shadow_end");
+        moon_vk_gpu_mark("car_shadow");
         prepare_shadow_map(v, &car, split_entry);
+        moon_vk_gpu_mark("car_shadow_end");
         moon_vk_gpu_mark("shadow_end");
     }
 #endif
@@ -3529,6 +3533,7 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
         }
     }
 #endif
+    moon_vk_gpu_mark("sky");
     if (v->sky_mesh) {
         /* A sky centred on the eye keeps its authored angular size and
            orientation while the camera travels through the course. */
@@ -3549,6 +3554,7 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
            doing it is not read yet; the picture is the captures'. */
         r3d_clear_depth();
     }
+    moon_vk_gpu_mark("sky_end");
     if (!rv_env("MOON_SKIP_FAR"))
         r3d_draw(v->far, &world);
     r3d_view selected = world;
@@ -3559,6 +3565,7 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
 #endif
     if (!rv_env("MOON_SKIP_WORLD"))
         r3d_draw(v->world, &selected);
+    moon_vk_gpu_mark("sheen");
 #ifndef MOON_DEKO3D
     road_sheen(v, &world);
 #endif /* P: native Switch forward shading replaces the road reflection passes. */
@@ -3570,6 +3577,7 @@ static int draw_scene_box(race_view *v, int pregrid, int menu, int photo, float 
         r3d_draw(v->best_line_mesh ? v->best_line_mesh : v->assist_mesh, &line);
     }
     trail_draw(v, &world);
+    moon_vk_gpu_mark("sheen_end");
     /* 003E5338 / 003E4A28: paired shadow and normal GDGT models in the object frame,
        Env0 lighting from the original per-object RNW4 light bytes.
        Geometry/textures stay resident; each draw changes only its pose. */

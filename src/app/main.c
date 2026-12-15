@@ -8801,6 +8801,9 @@ int main(int argc, char **argv)
         video_set_menu_projection(!race_active && driving != 2);
         if ((bench_frames > 0 || bench_throughput_seconds > 0) && !bench_started && driving == 2) {
             bench_started = 1;
+#ifdef MOON_PC_VULKAN
+            moon_vk_render_stats_reset();
+#endif
             /* --bench-freeze only moves the player: the whole-update hold is
                for the plain bench. Without the flag nothing changes here. */
             bench_freeze = (bench_frames > 0 && bench_freeze_flag) ? 0 : 1;

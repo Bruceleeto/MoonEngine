@@ -251,8 +251,48 @@ void Context::begin()
         vkCmdResetQueryPool(command, pass_queries, 0, 4096);
         pass_labels.clear();
         pass_draws.clear();
+        pass_cats.clear();
         pass_mark("start");
     }
+}
+enum PassCat {
+    PCAT_OTHER = 0, PCAT_SKY, PCAT_SCENE, PCAT_SHEEN, PCAT_CAR, PCAT_CAR_SHADOW,
+    PCAT_LAMP_SHADOW, PCAT_HUD, PCAT_BLIT, PCAT_REFLECT, PCAT_POST, PCAT_PRESENT
+};
+static unsigned char pass_category(const std::string &label, int draw_source)
+{
+    if (label == "present") return PCAT_PRESENT;
+    if (label.compare(0, 5, "pass ") == 0) {
+        int w = 0, h = 0, f = 0;
+        if (sscanf(label.c_str(), "pass %dx%d f%d", &w, &h, &f) == 3) {
+            if (w == 256 && h == 256) return PCAT_REFLECT;
+            if (w == 1536) return PCAT_LAMP_SHADOW;
+        }
+        if (draw_source == 5) return PCAT_SKY;
+        if (draw_source == 6) return PCAT_SHEEN;
+        if (draw_source == 7) return PCAT_LAMP_SHADOW;
+        if (draw_source == 8) return PCAT_POST;
+        if (draw_source == 4) return PCAT_HUD;
+        if (draw_source == 3) return PCAT_CAR_SHADOW;
+        if (draw_source == 2) return PCAT_CAR;
+        return PCAT_SCENE;
+    }
+    if (label == "present") return PCAT_PRESENT;
+    if (label == "sky" || label == "sky_end") return PCAT_SKY;
+    if (label == "sheen" || label == "sheen_end") return PCAT_SHEEN;
+    if (label == "shadow" || label == "shadow_end" || label == "car_shadow" ||
+        label == "car_shadow_end")
+        return PCAT_CAR_SHADOW;
+    if (label == "lamp_shadow" || label == "lamp_shadow_end") return PCAT_LAMP_SHADOW;
+    if (label == "post" || label == "post_end") return PCAT_POST;
+    if (label == "ui" || label == "ui_end") return PCAT_HUD;
+    if (label == "car" || label == "car_end") return PCAT_CAR;
+    if (label == "track" || label == "track_end") return PCAT_SCENE;
+    if (label.compare(0, 4, "blit") == 0) {
+        if (label.find("256x256") != std::string::npos) return PCAT_REFLECT;
+        return PCAT_BLIT;
+    }
+    return PCAT_OTHER;
 }
 void Context::pass_mark(const std::string &label)
 {
@@ -262,6 +302,7 @@ void Context::pass_mark(const std::string &label)
                         (uint32_t)pass_labels.size());
     pass_labels.push_back(label);
     pass_draws.push_back(0);
+    pass_cats.push_back(pass_category(label, draw_source));
 }
 void Context::trace_pass(unsigned target, int width, int height)
 {
@@ -346,6 +387,7 @@ void Context::flush()
         SDL_GetPerformanceFrequency();
     statistics.submissions++;
     pending = true;
+    pending_present = false;
     recording = false;
     /* Deferred: leave this submission in flight and reuse the spare next.
        NO_DEFER (or a profiling build) keeps the original immediate wait. */
@@ -369,12 +411,15 @@ void Context::reset_submission()
         if (vkGetQueryPoolResults(device, queries, 0, 2, sizeof values, values,
                                   sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
             uint64_t mask = timestamp_bits == 64 ? UINT64_MAX : ((1ull << timestamp_bits) - 1);
-            statistics.gpu_ns += (uint64_t)(((values[1] - values[0]) & mask) *
+            uint64_t gpu_delta = (uint64_t)(((values[1] - values[0]) & mask) *
                                             (double)properties.limits.timestampPeriod);
+            statistics.gpu_ns += gpu_delta;
             statistics.gpu_samples++;
+            if (pending_present)
+                statistics.stat_gpu_present_ns += gpu_delta;
         }
     }
-    if (pending && pass_queries && pass_labels.size() >= 2) {
+    if (pending && pass_queries && !pending_present && pass_labels.size() >= 2) {
         std::vector<uint64_t> values(pass_labels.size());
         if (vkGetQueryPoolResults(device, pass_queries, 0, (uint32_t)values.size(),
                                   values.size() * 8, values.data(), 8,
@@ -388,9 +433,25 @@ void Context::reset_submission()
                 double pass_ms = ((values[i + 1] - values[i]) & mask) *
                                  (double)properties.limits.timestampPeriod / 1e6;
                 auto &t = pass_totals[pass_labels[i]];
-                t.first += ((values[i + 1] - values[i]) & mask) *
-                           (double)properties.limits.timestampPeriod;
+                uint64_t pns = ((values[i + 1] - values[i]) & mask) *
+                               (uint64_t)properties.limits.timestampPeriod;
+                t.first += pns;
                 t.second += pass_draws[i];
+                unsigned char pc = i < pass_cats.size() ? pass_cats[i] : 0;
+                switch (pc) {
+                case PCAT_SKY: statistics.stat_gpu_sky_ns += pns; break;
+                case PCAT_SCENE: statistics.stat_gpu_scene_ns += pns; break;
+                case PCAT_SHEEN: statistics.stat_gpu_sheen_ns += pns; break;
+                case PCAT_CAR: statistics.stat_gpu_car_ns += pns; break;
+                case PCAT_CAR_SHADOW: statistics.stat_gpu_car_shadow_ns += pns; break;
+                case PCAT_LAMP_SHADOW: statistics.stat_gpu_lamp_shadow_ns += pns; break;
+                case PCAT_HUD: statistics.stat_gpu_hud_ns += pns; break;
+                case PCAT_BLIT: statistics.stat_gpu_blit_ns += pns; break;
+                case PCAT_REFLECT: statistics.stat_gpu_reflect_ns += pns; break;
+                case PCAT_POST: statistics.stat_gpu_post_ns += pns; break;
+                case PCAT_PRESENT: statistics.stat_gpu_present_ns += pns; break;
+                default: statistics.stat_gpu_other_ns += pns; break;
+                }
                 if (print_pass_times)
                     fprintf(stderr, "pass: %8.3f ms %5u draws  %s\n",
                             pass_ms, pass_draws[i], pass_labels[i].c_str());
@@ -462,6 +523,7 @@ void Context::reset_submission()
         }
         pass_labels.clear();
         pass_draws.clear();
+        pass_cats.clear();
     }
     if (profile_draws) {
         uint64_t total_cpu = statistics.cpu_prepare_ns + statistics.cpu_descriptors_ns +
@@ -1116,6 +1178,7 @@ void Context::present()
     statistics.stat_submit_ns += statistics.last_submit_ns;
     statistics.submissions++;
     pending = true;
+    pending_present = true;
     recording = false;
     if (fp_blit_start)
         moon_frame_profile_add(MOON_FP_BLIT, (SDL_GetPerformanceCounter() - fp_blit_start) *
@@ -1496,7 +1559,7 @@ extern "C" int moon_vk_render_open(SDL_Window *window)
               "vkCreateDescriptorSetLayout");
         c.open_pipeline_cache();
         if ((getenv("MOON_VK_PROFILE_PASSES") || getenv("MOON_GPU_PROFILE") ||
-             getenv("MOON_VK_PASS_TIMES")) && c.timestamp_bits) {
+             getenv("MOON_VK_PASS_TIMES") || getenv("MOON_VK_STATS")) && c.timestamp_bits) {
             VkQueryPoolCreateInfo query{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             query.queryType = VK_QUERY_TYPE_TIMESTAMP;
             query.queryCount = 4096;
@@ -1524,6 +1587,53 @@ extern "C" int moon_vk_render_open(SDL_Window *window)
         active.reset();
         return 0;
     }
+}
+extern "C" void moon_vk_render_stats_reset(void)
+{
+    if (!moon::active)
+        return;
+    moon_vk_render_stats &v = moon::active->statistics;
+    moon_vk_render_stats zero{};
+    v.stat_frames = zero.stat_frames;
+    v.stat_fence_waits = zero.stat_fence_waits;
+    v.stat_idle_waits = zero.stat_idle_waits;
+    v.stat_idle_ns = zero.stat_idle_ns;
+    v.stat_bind_pipeline = zero.stat_bind_pipeline;
+    v.stat_bind_descriptors = zero.stat_bind_descriptors;
+    v.stat_bind_vertices = zero.stat_bind_vertices;
+    v.stat_set_viewport = zero.stat_set_viewport;
+    v.stat_set_scissor = zero.stat_set_scissor;
+    v.stat_cmd_draw = zero.stat_cmd_draw;
+    v.stat_pipeline_barriers = zero.stat_pipeline_barriers;
+    v.stat_memory_barriers = zero.stat_memory_barriers;
+    v.stat_transitions = zero.stat_transitions;
+    v.stat_descriptor_writes = zero.stat_descriptor_writes;
+    v.stat_descriptor_alloc = zero.stat_descriptor_alloc;
+    v.stat_alloc = zero.stat_alloc;
+    v.stat_free = zero.stat_free;
+    v.stat_maps = zero.stat_maps;
+    v.stat_presents = zero.stat_presents;
+    v.stat_submit_ns = zero.stat_submit_ns;
+    v.stat_present_ns = zero.stat_present_ns;
+    v.stat_gpu_present_ns = zero.stat_gpu_present_ns;
+    v.stat_gpu_sky_ns = zero.stat_gpu_sky_ns;
+    v.stat_gpu_scene_ns = zero.stat_gpu_scene_ns;
+    v.stat_gpu_sheen_ns = zero.stat_gpu_sheen_ns;
+    v.stat_gpu_car_ns = zero.stat_gpu_car_ns;
+    v.stat_gpu_car_shadow_ns = zero.stat_gpu_car_shadow_ns;
+    v.stat_gpu_lamp_shadow_ns = zero.stat_gpu_lamp_shadow_ns;
+    v.stat_gpu_hud_ns = zero.stat_gpu_hud_ns;
+    v.stat_gpu_blit_ns = zero.stat_gpu_blit_ns;
+    v.stat_gpu_reflect_ns = zero.stat_gpu_reflect_ns;
+    v.stat_gpu_post_ns = zero.stat_gpu_post_ns;
+    v.stat_gpu_other_ns = zero.stat_gpu_other_ns;
+    v.fence_wait_ns = zero.fence_wait_ns;
+    v.descriptor_updates = zero.descriptor_updates;
+    v.readbacks = zero.readbacks;
+    v.passes = zero.passes;
+    v.pipeline_binds = zero.pipeline_binds;
+    moon::active->pass_totals.clear();
+    moon::active->pass_frames = 0;
 }
 extern "C" void moon_vk_render_stats_report(void)
 {
@@ -1555,6 +1665,21 @@ extern "C" void moon_vk_render_stats_report(void)
             (double)v.stat_set_viewport / f, (double)v.stat_set_scissor / f,
             (double)v.stat_maps / f, (double)v.readbacks / f, (double)v.stat_submit_ns / 1e6 / f,
             (double)v.stat_present_ns / 1e6 / f);
+    fprintf(stderr,
+            "vk pass: gpu_ms_per_frame: scene=%.3f sky=%.3f sheen=%.3f car=%.3f "
+            "car_shadow=%.3f lamp_shadow=%.3f reflect=%.3f post=%.3f hud=%.3f blits=%.3f "
+            "present=%.3f other=%.3f sum=%.3f\n",
+            v.stat_gpu_scene_ns / 1e6 / f, v.stat_gpu_sky_ns / 1e6 / f,
+            v.stat_gpu_sheen_ns / 1e6 / f, v.stat_gpu_car_ns / 1e6 / f,
+            v.stat_gpu_car_shadow_ns / 1e6 / f, v.stat_gpu_lamp_shadow_ns / 1e6 / f,
+            v.stat_gpu_reflect_ns / 1e6 / f, v.stat_gpu_post_ns / 1e6 / f,
+            v.stat_gpu_hud_ns / 1e6 / f, v.stat_gpu_blit_ns / 1e6 / f,
+            v.stat_gpu_present_ns / 1e6 / f, v.stat_gpu_other_ns / 1e6 / f,
+            (v.stat_gpu_scene_ns + v.stat_gpu_sky_ns + v.stat_gpu_sheen_ns + v.stat_gpu_car_ns +
+             v.stat_gpu_car_shadow_ns + v.stat_gpu_lamp_shadow_ns + v.stat_gpu_reflect_ns +
+             v.stat_gpu_post_ns + v.stat_gpu_hud_ns + v.stat_gpu_blit_ns +
+             v.stat_gpu_present_ns + v.stat_gpu_other_ns) /
+                1e6 / f);
 }
 extern "C" void moon_vk_render_close(void)
 {

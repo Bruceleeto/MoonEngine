@@ -100,7 +100,7 @@ struct FrameResources {
     std::vector<std::shared_ptr<Image>> retired_images;
     std::vector<Buffer> retired_buffers;
     std::map<std::array<uint64_t, 19>, VkDescriptorSet> draw_sets;
-    bool pending = false, timing_written = false;
+    bool pending = false, timing_written = false, pending_present = false;
 };
 using PipelineRecipe = std::array<uint64_t, 117>;
 uint64_t shader_fingerprint(const Program &program);
@@ -138,7 +138,7 @@ struct Context {
     std::vector<VkSemaphore> present_ready;
     VkQueryPool queries = VK_NULL_HANDLE;
     unsigned timestamp_bits = 0;
-    bool pending = false, timing_written = false, low_latency = false;
+    bool pending = false, timing_written = false, pending_present = false, low_latency = false;
     /* Overlap present with the next frame: flush()/present() submit without
        waiting and rotate at present end, so the next begin() reuses the buffer
        whose (older) fence it waits, while the latest present stays in flight. */
@@ -180,6 +180,7 @@ struct Context {
     VkQueryPool pass_queries = VK_NULL_HANDLE;
     std::vector<std::string> pass_labels;
     std::vector<unsigned> pass_draws;
+    std::vector<unsigned char> pass_cats;
     std::map<std::string, std::pair<double, uint64_t>> pass_totals;
     uint64_t pass_frames = 0;
     /* MOON_PASS_TRACE: one line per frame naming the render-target passes and

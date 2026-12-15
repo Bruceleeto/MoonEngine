@@ -1463,19 +1463,19 @@ void video_end_scene(void)
     }
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     GLuint resolved = scene_tex;
+    moon_vk_gpu_mark("post");
 #if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST) && !defined(__ANDROID__)
     if(daylight_post.allocated_hdr)resolved=daylight_post_resolve(scene_tex,scene_fbo,scene_w,scene_h);
     if(scene_antialiasing==4)resolved=edge_aa_resolve(resolved,scene_w,scene_h);
 #endif
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
     if (!speed_lab && (speed_blur || speed_vignette) && speed_level > 0.0001f) {
-        moon_vk_gpu_mark("post");
         GLuint posted = speed_post_apply(resolved, scene_w, scene_h);
         if (posted)
             resolved = posted;
-        moon_vk_gpu_mark("post_end");
     }
 #endif
+    moon_vk_gpu_mark("post_end");
     int source_w = scene_w, source_h = scene_h;
 #if !defined(__SWITCH__) && !defined(MOON_SWITCH_RENDER_TEST)
     if (scene_upscale && (scene_w < output_w || scene_h < output_h)) {

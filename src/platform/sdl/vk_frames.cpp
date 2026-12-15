@@ -54,6 +54,7 @@ void Context::swap_submission()
     last_set = VK_NULL_HANDLE;
     std::swap(pending, spare.pending);
     std::swap(timing_written, spare.timing_written);
+    std::swap(pending_present, spare.pending_present);
 }
 void Context::write_timestamp_end()
 {
@@ -134,11 +135,18 @@ extern "C" void moon_vk_gpu_mark(const char *label)
         auto &c = moon::context();
         if (!strcmp(label, "track")) c.draw_source = 1;
         else if (!strcmp(label, "car")) c.draw_source = 2;
-        else if (!strcmp(label, "shadow")) c.draw_source = 3;
+        else if (!strcmp(label, "shadow") || !strcmp(label, "car_shadow")) c.draw_source = 3;
         else if (!strcmp(label, "ui")) c.draw_source = 4;
+        else if (!strcmp(label, "sky")) c.draw_source = 5;
+        else if (!strcmp(label, "sheen")) c.draw_source = 6;
+        else if (!strcmp(label, "lamp_shadow")) c.draw_source = 7;
+        else if (!strcmp(label, "post")) c.draw_source = 8;
+        else if (!strcmp(label, "post_end")) c.draw_source = 0;
+        else if (!strcmp(label, "sky_end") || !strcmp(label, "sheen_end")) c.draw_source = 1;
+        else if (!strcmp(label, "lamp_shadow_end") || !strcmp(label, "car_shadow_end"))
+            c.draw_source = 0;
         else if (!strcmp(label, "track_end") || !strcmp(label, "car_end") ||
                  !strcmp(label, "shadow_end") || !strcmp(label, "ui_end") ||
-                 !strcmp(label, "post") || !strcmp(label, "post_end") ||
                  !strcmp(label, "blit") || !strcmp(label, "blit_end"))
             c.draw_source = 0;
         if (!strcmp(label, "frame_begin"))

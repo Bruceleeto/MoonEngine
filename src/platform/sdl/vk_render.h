@@ -60,10 +60,17 @@ typedef struct {
     uint64_t stat_pipeline_barriers, stat_memory_barriers, stat_transitions;
     uint64_t stat_descriptor_writes, stat_descriptor_alloc, stat_alloc, stat_free, stat_maps;
     uint64_t stat_presents, stat_submit_ns, stat_present_ns;
+    /* R4 per-pass GPU time (MOON_VK_STATS enables the pass timestamp pool). */
+    uint64_t stat_gpu_present_ns, stat_gpu_sky_ns, stat_gpu_scene_ns, stat_gpu_sheen_ns;
+    uint64_t stat_gpu_car_ns, stat_gpu_car_shadow_ns, stat_gpu_lamp_shadow_ns;
+    uint64_t stat_gpu_hud_ns, stat_gpu_blit_ns, stat_gpu_reflect_ns, stat_gpu_post_ns;
+    uint64_t stat_gpu_other_ns;
 } moon_vk_render_stats;
 moon_vk_render_stats moon_vk_render_statistics(void);
 /* MOON_VK_STATS=1: one per-frame counter block at shutdown. */
 void moon_vk_render_stats_report(void);
+/* Zero the MOON_VK_STATS per-frame counters at bench start. */
+void moon_vk_render_stats_reset(void);
 #ifdef __cplusplus
 }
 #endif

@@ -234,3 +234,90 @@ region: 0 differing pixels across the whole frame.** Pre-race Vulkan shot exit 0
 
 Not verified: Windows runtime, other race frames/fields, `sun_rays=2` volume shadows on packed.
 Linux `MoonEngine` build exit 0; Linux Vulkan (llvmpipe) pre-race shot exit 0 with the legacy path.
+
+## R4 — per-pass GPU table and the remaining 19.1 ms (2026-12-15)
+
+`MOON_VK_STATS=1` now also enables the GPU timestamp pool and prints a `vk pass:` line with per-frame
+GPU ms per pass bucket (the counters reset when the bench starts, so they cover the bench frames only):
+
+```
+vk pass: gpu_ms_per_frame: scene=7.616 sky=1.611 sheen=0.674 car=2.843 car_shadow=0.192
+lamp_shadow=0.323 reflect=0.933 post=1.821 hud=0.332 blits=0.841 present=0.056 other=0.165
+sum=17.408
+```
+(430 frames, 400-frame bench; `MOON_VK_STATS=1` turns the pass timestamp pool on, which forces
+single-submission ordering and adds ~0.9 ms to the bench: `median=20.252` with stats vs `19.140`
+without. Buckets: `scene` = far+world draw passes (opaque and transparent/glass/particles are interleaved
+in authored order inside that pass, so there is no separate transparent pass to time; `sheen` is the
+road-sheen/line/trail/gadgets pass; `car` = car material passes including the 20 DATE groups; `reflect`
+= 6 reflection faces+blits; `post` = HDR tone-map/AO/bloom + edge AA; `hud` = 2D UI batches; `blits` =
+DATE copies + final blits; `present` = present submission timestamp; shadows split into `car_shadow`
+1040px mapped map and `lamp_shadow` 1536x1024 atlas.)
+
+`MOON_VK_STATS=1` counters after R4 (per frame): `submit=2.08 wait_fence=2.00 wait_fence_ms=18.189
+bind_pipeline=530.0 bind_desc=1509.0 desc_update=482.0 desc_write=2575.0 desc_alloc=482.00
+alloc=482.05 free=0.00 draw=1509.0 transitions=117.0 barriers=169.1 passes=28.0 bind_vertices=63.0
+set_viewport=10.0 set_scissor=9.0 maps=0.000 readbacks=0.000 submit_ms=0.964 present_ms=0.002`
+(R3: `submit=1.96 wait_fence=1.96 wait_fence_ms=23.469 draw=1432.2 desc_alloc=455.86
+submit_ms=0.867` — the R3 run was unreset over 455 frames and had no pass table.)
+
+### New median (race bench 2560x1440, Vulkan, 400 frames)
+
+**R3: 20.241 ms (49.4 fps). R4: 19.140 ms p10=19.072 p90=19.252 min=18.961 max=19.390 → 52.2 fps.**
+OpenGL unchanged: `34.477 ms` (R3 `34.342`, earlier `34.409`). Linux `MoonEngine` build exit 0.
+
+### Accepted (visual-identical)
+
+- Shadow soft filter interior fast path: when the whole 16-tap footprint is inside the shadow map
+  (one conservative test per fragment with margin), the 64 corner bounds checks are skipped
+  (`shadowCompareNB`/`shadowTapNB`); edge fragments keep the checked path. Per-pixel `1/size`,
+  `1/16777215`, `1/255` reciprocals hoisted out of the 64 corners. **-1.10 ms**, frozen-race pixel
+  diff 0 outside the mini-map blink dot.
+- GPU pass marks added around sky, road sheen, lamp-shadow atlas and mapped car-shadow map so the
+  table separates them; stats reset at bench start.
+
+### Rejected after measurement (kept no pixel-changing change)
+
+| candidate | result |
+|---|---|
+| early fragment tests (overdraw) | no win (26.08 ms) + 7,768 px changed — rejected |
+| vectorized 4-corner shadow math | 5 px changed outside minimap (max diff 100) — rejected |
+| constant Gaussian tap weights | no speed win; 1-LSB pixel diffs in minimap — rejected |
+| branch-free shadow compare | slower (26.02 ms in R3) — rejected |
+| zero-alpha early-out per tap/corner | slower (21.29 ms, branches) — rejected |
+| DATE destination texture RGBA16F (same-format blit) | pixel-identical, no speed change — rejected |
+| post bloom `texelFetch` instead of linear `texture()` | pixel-identical, no speed change — rejected |
+| skip scene color clear | pixel-identical on race, no measurable change, unsafe without sky — rejected |
+| sky depth-mask off + skip depth clear | 222,694 px changed — rejected |
+| `MOON_DATE_NOCOPY` (measurement) | saves 2.18 ms but 57,976 px changed outside minimap; all 20 DATE draws blend + write alpha, so copies cannot be batched — not usable |
+
+### Where the remaining 19.1 ms lives (report)
+
+The largest pass is `scene` (7.62 ms), still dominated by the 4x4 soft shadow filter: an ablation with
+`shadowVisibility` returning `(1,0)` put the whole frame at **12.606 ms** before the interior fast path
+(vs 20.26 baseline, i.e. ~7.65 ms of shadow math across scene+car), and the interior fast path above
+removed 1.1 ms of it. The rest of the 19.1 ms is: `car` 2.84 ms (plus DATE copies/alpha groups measured at
+2.18 ms by the `MOON_DATE_NOCOPY` ablation, split across the car/blits buckets), `post` 1.82 ms (HDR tone-map + 25-tap bloom + 16-tap AO),
+`sky` 1.61 ms (atmosphere below-horizon + cloud sample), `reflect` 0.93 ms (6 faces), `sheen` 0.67 ms,
+`hud` 0.33 ms, `lamp_shadow` 0.32 ms (RGBA8, not float), `car_shadow` 0.19 ms, `present` 0.06 ms, CPU
+submit ~0.96 ms.
+
+Reaching <=16.6 ms needs ~2.6 ms more. The two concrete next steps are: (1) DATE without framebuffer
+copies via `VK_KHR_dynamic_rendering` + `VK_KHR_dynamic_rendering_local_read` (extension present on
+MoltenVK: `dynamic_local_read=1`; `VK_EXT_rasterization_order_attachment_access` is absent, and the
+backend is built on `VkRenderPass`), worth 2.18 ms; (2) a further exact reduction of the soft-shadow
+filter (still ~6.5 ms across scene+car after the 1.1 ms fast path) — its 16 `textureGather` taps and
+64 corner compares/`exp` are the remaining large lever, so only a pixel-exact regrouping (shared
+corner cache / unique-texel reuse) can move it.
+
+### Pixel compare
+
+Frozen race frame (`MOON_RACE_FREEZE_AT=1234 MOON_RACE_SIM_FRAME_AT=1234`, 1280x720, `--no-config`,
+Vulkan; shadow pass live with 554 draws): R4 vs R3 = **862 px differ, all in the mini-map player dot**
+(bbox x=319..350, y=144..174, driven by the time-based `map_blink`; same binary differs ~829 px there
+run-to-run); **0 differing pixels outside the minimap across the frame**. Pre-race shot exits 0
+(383,556 B PNG) but the pre-grid scene is time-driven: same-binary run-to-run diff is 101,483 px
+(33%), so it is not a deterministic pixel gate. Linux Vulkan (llvmpipe) still produces a pre-race shot
+but is very slow in software (65 s, asset timeout warnings); Linux `MoonEngine` builds clean.
+
+Not verified: Windows/Switch/Android runtime, other fields/frames, `sun_rays=2`.
