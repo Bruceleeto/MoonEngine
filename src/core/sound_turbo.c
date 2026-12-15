@@ -60,14 +60,14 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
     if (t->th_prev > 0.30f && throttle < 0.05f && t->boost > 0.30f) {
         if (t->valve == 0) {
             t->surge_left = 0.30f + 0.35f * (t->boost / t->bmax);
-            t->surge_rate = 6.f + 8.f * (t->boost / t->bmax);
-            t->surge_amp = 7.5f;
+            t->surge_rate = 16.f + 10.f * (t->boost / t->bmax);
+            t->surge_amp = 4.5f;
             t->surge_bf = t->boost / t->bmax;
             t->chuff_phase = 0.f;
             t->chuff_env = 1.f;
         } else if (t->valve == 1) {
             t->surge_left = 0.22f + 0.12f * (t->boost / t->bmax);
-            t->surge_rate = 8.f + 6.f * (t->boost / t->bmax);
+            t->surge_rate = 18.f + 8.f * (t->boost / t->bmax);
             t->surge_amp = 1.0f;
             t->surge_bf = t->boost / t->bmax;
             t->chuff_phase = 0.f;
@@ -126,10 +126,14 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
                 t->chuff_phase -= 1.f;
                 t->chuff_env = 0.55f + 0.6f * turbo_rand(t);
             }
-            t->chuff_env *= expf(-dt / 0.022f);
+            t->chuff_env *= expf(-dt / 0.007f);
             /* soft 5 ms attack so the chuff is "tsu" not a click */
-            float ca = t->chuff_phase < 0.12f ? t->chuff_phase / 0.12f : 1.f;
-            v += t->c_band * t->chuff_env * ca * t->surge_amp * (0.6f + 0.4f * t->surge_bf) * 0.85f;
+            float ca = t->chuff_phase < 0.06f ? t->chuff_phase / 0.06f : 1.f;
+            /* high-pass the chuff at 1.6 kHz: the "tu" body was the drum, the "su" is the air */
+            float hp = 0.80f * (t->chp_y + t->c_band - t->chp_x);
+            t->chp_x = t->c_band;
+            t->chp_y = hp;
+            v += hp * t->chuff_env * ca * t->surge_amp * (0.6f + 0.4f * t->surge_bf) * 0.85f;
         }
         /* PUSHH */
         if (t->bov_left > 0.f) {

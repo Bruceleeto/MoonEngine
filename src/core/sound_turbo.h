@@ -26,6 +26,7 @@ typedef struct gt4_turbo_synth {
     float th_prev;
     float s_low, s_band, s_q;   /* suction SVF */
     float c_low, c_band;        /* chuff SVF (surge) */
+    float chp_x, chp_y;         /* chuff high-pass (kills the drum body) */
     float c_f;                  /* chuff centre Hz */
     float g_low, g_band, g_q;   /* event SVF (surge / BOV) */
     float w_phase;
