@@ -37,7 +37,7 @@ void gt4_turbo_init(gt4_turbo_synth *t, int stage, unsigned kit_hash, float samp
     t->g_q = 0.55f;
     /* the "tsu" of a chuff is a bright airy chirp, not a click: 2.8x the vowel
        (4 kHz on stage 1) so the train reads "sututut", not "tukutuku" */
-    t->c_f = 2500.f;
+    t->c_f = 3800.f;
     t->g_q = 1.05f;
 }
 
@@ -60,7 +60,7 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
     if (t->th_prev > 0.30f && throttle < 0.05f && t->boost > 0.30f) {
         if (t->valve == 0) {
             t->surge_left = 1.2f;
-            t->surge_rate = 22.f;
+            t->surge_rate = 50.f;
             t->surge_amp = 1.0f;
             t->surge_att = 0.f;
             t->surge_bf = t->boost / t->bmax;
@@ -129,8 +129,8 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
             t->chuff_phase += t->surge_rate * dt;
             if (t->chuff_phase >= 1.f)
                 t->chuff_phase -= 1.f;
-            t->surge_rate = fmaxf(9.f, t->surge_rate - 9.f * dt);
-            float am = t->chuff_phase < 0.45f ? 1.f : 0.12f;
+            t->surge_rate = fmaxf(38.f, t->surge_rate - 20.f * dt);
+            float am = t->chuff_phase < 0.45f ? 1.f : 0.10f;
             t->chuff_env *= expf(-dt / (0.25f + 0.3f * t->surge_bf));
             float hp = 0.9365f * (t->chp_y + t->c_band - t->chp_x);
             t->chp_x = t->c_band;
