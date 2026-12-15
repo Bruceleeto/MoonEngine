@@ -35,6 +35,10 @@ void gt4_turbo_init(gt4_turbo_synth *t, int stage, unsigned kit_hash, float samp
     t->rng = kit_hash ? kit_hash : 0x1234567u;
     t->s_q = 0.45f;
     t->g_q = 0.55f;
+    /* the "tsu" of a chuff is airy, not a click: wide band around 1.4x the vowel,
+       lower Q than the suction so it never reads as a rock in the engine */
+    t->c_f = t->formant * 1.45f;
+    t->g_q = 1.05f;
 }
 
 void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int n)
@@ -55,27 +59,28 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
     /* lift edge: surge (no valve) or PUSHH (valve fitted) */
     if (t->th_prev > 0.30f && throttle < 0.05f && t->boost > 0.30f) {
         if (t->valve == 0) {
-            t->surge_left = 0.28f + 0.40f * (t->boost / t->bmax);
-            t->surge_rate = 12.f + 18.f * (t->boost / t->bmax);
+            t->surge_left = 0.30f + 0.35f * (t->boost / t->bmax);
+            t->surge_rate = 6.f + 8.f * (t->boost / t->bmax);
             t->surge_amp = 0.9f;
             t->chuff_phase = 0.f;
             t->chuff_env = 1.f;
         } else if (t->valve == 1) {
-            t->surge_left = 0.20f + 0.15f * (t->boost / t->bmax);
-            t->surge_rate = 18.f + 12.f * (t->boost / t->bmax);
+            t->surge_left = 0.22f + 0.12f * (t->boost / t->bmax);
+            t->surge_rate = 8.f + 6.f * (t->boost / t->bmax);
             t->surge_amp = 0.35f;
             t->chuff_phase = 0.f;
             t->chuff_env = 0.8f;
-            t->bov_left = t->bov_len = 0.075f;
+            t->bov_left = t->bov_len = 0.16f;
             t->bov_env = 0.55f;
         } else {
-            t->bov_left = t->bov_len = 0.120f;
+            t->bov_left = t->bov_len = 0.30f;
             t->bov_env = 1.0f;
         }
     }
     t->th_prev = throttle;
 
     float sf = 2.f * sinf(3.14159265f * clampf(t->formant, 80.f, t->sr * 0.2f) / t->sr);
+    float cf = 2.f * sinf(3.14159265f * clampf(t->c_f, 80.f, t->sr * 0.2f) / t->sr);
     float gf = 2.f * sinf(3.14159265f * clampf(t->formant * 1.15f, 80.f, t->sr * 0.2f) / t->sr);
     float bf = clampf(t->boost / t->bmax, 0.f, 1.f);
 
@@ -86,11 +91,22 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
         float high = noise - low - t->s_q * t->s_band;
         t->s_low = low;
         t->s_band += sf * high;
-        /* event SVF */
-        float glow = t->g_low + gf * t->g_band;
+        /* chuff SVF (surge) */
+        float clow = t->c_low + cf * t->c_band;
+        float chigh = noise - clow - 1.4f * t->c_band;
+        t->c_low = clow;
+        t->c_band += cf * chigh;
+        /* event SVF — BOV sweep: 6 kHz down to 1.8 kHz across the burst */
+        float gf2 = gf;
+        if (t->bov_left > 0.f) {
+            float bu = 1.f - clampf(t->bov_left / t->bov_len, 0.f, 1.f);
+            float bf_hz = 6000.f + (1800.f - 6000.f) * bu;
+            gf2 = 2.f * sinf(3.14159265f * clampf(bf_hz, 80.f, t->sr * 0.2f) / t->sr);
+        }
+        float glow = t->g_low + gf2 * t->g_band;
         float ghigh = noise - glow - t->g_q * t->g_band;
         t->g_low = glow;
-        t->g_band += gf * ghigh;
+        t->g_band += gf2 * ghigh;
 
         float v = 0.f;
         /* VRIUUUUUU: suction body + whistle */
@@ -108,15 +124,17 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
                 t->chuff_phase -= 1.f;
                 t->chuff_env = 0.55f + 0.6f * turbo_rand(t);
             }
-            t->chuff_env *= expf(-dt / 0.010f);
-            v += t->g_band * t->chuff_env * t->surge_amp * (0.6f + 0.4f * bf) * 0.9f;
+            t->chuff_env *= expf(-dt / 0.022f);
+            /* soft 5 ms attack so the chuff is "tsu" not a click */
+            float ca = t->chuff_phase < 0.12f ? t->chuff_phase / 0.12f : 1.f;
+            v += t->c_band * t->chuff_env * ca * t->surge_amp * (0.6f + 0.4f * bf) * 0.85f;
         }
         /* PUSHH */
         if (t->bov_left > 0.f) {
             t->bov_left -= dt;
             float u = 1.f - clampf(t->bov_left / t->bov_len, 0.f, 1.f);
-            float env = expf(-u * 4.0f);
-            v += t->g_band * env * t->bov_env * 1.1f;
+            float env = expf(-u * 3.0f) * (u < 0.04f ? u / 0.04f : 1.f);
+            v += t->g_band * env * t->bov_env * 2.4f;
         }
         out[i] += v;
     }
