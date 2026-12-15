@@ -65,3 +65,12 @@ Switch / Android builds.
 - Get `MoonEngine` to link, run `--help`/no-arg launcher, screenshot via a window (Tofu has a real GPU).
 - Then: Vulkan (MoltenVK) renderer on Tofu, audio (CoreAudio via SDL), gamepad, the GT4 ISO on Tofu.
 - Document every new blocker here.
+
+## First race + frame times on Tofu (2026-12-15)
+
+`./MoonEngine ../gt4.iso --drive --ai-lab --ai-lab-all vanilla --race-course tsukuba --race-car r34_skyline_gtr_m_nur_02 --field-size 6 --window 1280x720 --bench-frames 900`
+-> the race ran (`hud map: field=6 dots=6`), `bench: frames=900 p10=33.898 median=34.437 p90=34.720 min=33.522 max=35.073 draws=534 gpu_finish=1.094 gpu_first=0.947 gpu_last=0.894` -> **~29 fps, very steady**.
+
+- Same numbers at `--window 2560x1440` and `--window 1280x720`, gpu_finish ~1 ms -> **not GPU-bound**; steady ~34 ms/frame = present/vsync cadence (30 Hz display mode / swapchain), not render work.
+- `--renderer vulkan` -> `cannot open a window: Failed to load Vulkan Portability library` - SDL wants `libvulkan.dylib`; brew molten-vk gives `libMoltenVK.dylib` (+ ICD json). Next: link/symlink + `VK_ICD_FILENAMES` to try the Vulkan path on Metal.
+- Console noise (harmless): `UNSUPPORTED (log once): POSSIBLE ISSUE: unit 2 GLD_TEXTURE_INDEX_2D is unloadable and bound to sampler type (Float)`.
