@@ -170,7 +170,7 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
                 else if (ph < 0.50f) g = 1.f;
                 else if (ph < 0.55f) g = (0.55f - ph) / 0.05f;
                 else g = 0.f;
-                v += t->c_band * g * t->chuff_env * t->surge_att * 0.42f;
+                v += t->c_band * g * t->chuff_env * t->surge_att * 0.26f;
             } else {
                 float note = sinf(t->chirp_phase) * t->s_tone + t->c_band * t->s_noise;
                 v += note * t->chuff_burst * t->chuff_env * t->surge_att * t->surge_amp * 1.2f;
