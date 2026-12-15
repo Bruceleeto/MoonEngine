@@ -36,12 +36,14 @@ void gt4_turbo_init(gt4_turbo_synth *t, int stage, unsigned kit_hash, float samp
     t->rng = kit_hash ? kit_hash : 0x1234567u;
     /* flutter flavors (MOON_TURBO_FLAVOR=1..5) - rate0->rate1 Hz, pitch0->pitch1 Hz,
        tone/noise mix, train tau, burst decay */
-    static const float FL[5][8] = {
+    static const float FL[7][8] = {
         { 9.f, 13.f, 1500.f, 900.f, 1.00f, 0.35f, 0.45f, 0.012f}, /* 1 WattGrowl: rising rate, falling note */
         {24.f, 11.f, 1500.f, 900.f, 1.00f, 0.50f, 0.45f, 0.012f}, /* 2 SpartanEngine: up to 34 then slew to 11 */
         {12.f, 16.f, 1400.f, 800.f, 1.00f, 0.00f, 0.45f, 0.010f}, /* 3 pure tone chops */
         {16.f, 22.f, 1800.f,1100.f, 0.80f, 0.70f, 0.40f, 0.010f}, /* 4 tone + more air */
         {20.f, 30.f, 2200.f,1400.f, 1.00f, 0.30f, 0.40f, 0.008f}, /* 5 high and fast */
+        {12.f, 16.f, 1800.f,1600.f, 0.00f, 1.00f, 0.40f, 0.020f}, /* 6 pure noise chops, silence between */
+        {18.f, 24.f, 2600.f,2200.f, 0.00f, 1.00f, 0.35f, 0.012f}, /* 7 brighter, faster noise chops */
     };
     int fl = 1;
     const char *e = getenv("MOON_TURBO_FLAVOR");
