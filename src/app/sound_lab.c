@@ -1,4 +1,4 @@
-/* The Sound Lab — bench renderer (docs/SOUND-LAB.md, slice S2).
+/* The Sound Lab — bench renderer (sounds/SOUND-LAB.md, slice S2).
  *
  * No car, no track, no guest memory, no audio device: one engine bank's layers
  * driven at a chosen rpm through the same ENGN control the race uses

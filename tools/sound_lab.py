@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Moon Engine Sound Lab — the panel (docs/SOUND-LAB.md, slice S3).
+"""Moon Engine Sound Lab — the panel (sounds/SOUND-LAB.md, slice S3).
 
 One stdlib HTTP server, no dependencies. The page is a slider board; every Render
 press calls the real binary's `--sound-bench` (offline, headless) and plays the WAV
