@@ -44,6 +44,11 @@ if(WIN32)
   # MSVC keeps libm in the CRT: there is no m.lib to link.
   set(MOON_CORE_STACK moon_core moon_platform_common)
   set(MOON_SDL_STACK  moon_core moon_platform_common moon_platform_sdl)
+elseif(APPLE)
+  # Apple ld64 has no --start-group/--end-group; a plain list is the order the objects need.
+  link_libraries(m)
+  set(MOON_CORE_STACK moon_core moon_platform_common)
+  set(MOON_SDL_STACK  moon_core moon_platform_common moon_platform_sdl)
 else()
   link_libraries(m)
   set(MOON_CORE_STACK -Wl,--start-group moon_core moon_platform_common -Wl,--end-group)

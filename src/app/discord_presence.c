@@ -46,6 +46,10 @@ typedef HANDLE dp_fd_t;
 #else
 #include <errno.h>
 #include <fcntl.h>
+#ifndef MSG_DONTWAIT
+/* macOS has no MSG_DONTWAIT; the Discord socket is set O_NONBLOCK at open */
+#define MSG_DONTWAIT 0
+#endif
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>

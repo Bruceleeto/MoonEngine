@@ -1,0 +1,50 @@
+# Apple Silicon (macOS arm64) port — working log
+
+Goal: MoonEngine builds, launches and races natively on Tofu (Mac mini M4, macOS 26.4, 24 GB), and
+Tofu becomes the testing workspace (hardware GPU instead of software rendering on Cortex).
+Separate build tree: `~/moonengine/build-mac` on Tofu. Nothing here changes the Linux / Windows /
+Switch / Android builds.
+
+## Machine
+
+- Tofu: `ssh orgolan@10.100.102.50`, arm64, macOS 26.4, Apple CommandLineTools clang.
+- Deps installed on Tofu via brew (2026-12-15): `cmake`, `ninja`, `molten-vk`, `vulkan-headers`; python
+  `pycparser==3.0`.
+- Brew is NOT on the non-login PATH: prefix every remote command with
+  `export PATH=/opt/homebrew/bin:$PATH`.
+
+## Steps so far
+
+1. **Sync**: `rsync -a --delete --exclude build-linux --exclude build --exclude build-mac --exclude .git
+   /home/or/moonengine/ orgolan@10.100.102.50:~/moonengine/`
+2. **Configure**: `cmake -S . -B build-mac -G Ninja -DCMAKE_BUILD_TYPE=Release`
+   - First run stopped at `cmake/ReplayMath.cmake:10` — needs `pycparser==3.0` (known fresh-configure
+     requirement on every platform). Installed with
+     `python3 -m pip install --user --break-system-packages pycparser==3.0`.
+   - Second run: **configure OK** — SDL2 2.30.9 (FetchContent, static), MoltenVK/volk found, OpenGL.framework
+     found, ffmpeg external. `CMAKE_EXIT=0`.
+3. **First build** (`cmake --build build-mac --target MoonEngine -j8`): failed on ONE compile error:
+   `src/app/discord_presence.c:484: use of undeclared identifier 'MSG_DONTWAIT'` (macOS has no MSG_DONTWAIT).
+   - Fix: near `#include <fcntl.h>` in `discord_presence.c`:
+     `#ifndef MSG_DONTWAIT / #define MSG_DONTWAIT 0 / #endif` — the socket is already set `O_NONBLOCK` at
+     open (`dp_open`), so the flag is redundant.
+4. **Second build**: all objects compiled; link failed with
+   `ld: unknown options: --start-group --end-group` — Apple ld64 has no GNU rescan groups.
+   - Fix in `CMakeLists.txt`: split the `MOON_CORE_STACK` / `MOON_SDL_STACK` block into
+     `if(WIN32) … elseif(APPLE) plain list … else() --start-group … end` so the GNU flags are only used
+     on GNU ld.
+   - Rebuild pending at the time of writing (also checks whether plain list order resolves cyclically).
+
+## Known pitfalls (keep adding)
+
+- `export PATH=/opt/homebrew/bin:$PATH` for every ssh command (non-login shell).
+- `--exclude build-mac` in rsync or the Tofu build tree is deleted mid-session.
+- Fresh configure dirs always need `pycparser==3.0`; the old Linux `build-linux/` cache doesn't.
+- Apple ld64: no `--start-group/--end-group`, no `MSG_DONTWAIT`.
+- Native macOS arm64 binaries only build **on** macOS (SDK); Tofu is the builder.
+
+## Next
+
+- Get `MoonEngine` to link, run `--help`/no-arg launcher, screenshot via a window (Tofu has a real GPU).
+- Then: Vulkan (MoltenVK) renderer on Tofu, audio (CoreAudio via SDL), gamepad, the GT4 ISO on Tofu.
+- Document every new blocker here.
