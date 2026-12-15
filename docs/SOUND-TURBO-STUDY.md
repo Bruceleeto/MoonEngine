@@ -71,6 +71,20 @@ Deterministic from the kit row + engine, no hand tuning per car:
 `kit_rand` = a stable hash of the TURBINEKIT row id (`hash % 1000 / 1000`), so **every kit row on every
 car gets its own centre frequency** — same tier on two cars is not the same sound.
 
+## 3b. The 3 turbo stages (what changes per level)
+
+Measured in `race_audio.c:485-488`: the TURBINEKIT row's level byte (`row[9]`) is only used as
+"turbo present" (`variant += 4`), so **stages 1/2/3 currently play the same loop**. The stage is what
+the synthesized breathing should key off. Bigger turbo = slower, deeper breath:
+
+| stage | spool (inhale) | boost | formant (vowel) | whistle | SUTUTUTU |
+|---|---|---|---|---|---|
+| **1 — small** | 180 ms, rises fast | 0.55 | high (small plenum) | quiet, high (7–9 k) | fast and light, ~30 Hz, 0.3 s tail |
+| **2 — mid** | 320 ms | 0.85 | mid | present (5–6.5 k) | ~20 Hz, 0.45 s |
+| **3 — big** | 500 ms, long pull | 1.25 | deep (big plenum) | loud, lower (2.5–4 k) | slow heavy chuffs ~12 Hz, 0.6 s; biggest BOV |
+
+Same shape as a breath: stage 1 is a quick shallow one, stage 3 is a big deep inhale and a heavy exhale.
+
 ## 4. The flutter layer (the thing the captain asked for)
 
 **Layer A — the VRIUUUUUUU (pull, throttle held):** continuous intake suction. Band noise 400–1500 Hz
