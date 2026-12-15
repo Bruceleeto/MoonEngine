@@ -33,6 +33,7 @@ typedef struct gt4_turbo_synth {
     unsigned rng;
     float surge_left, surge_rate, chuff_phase, chuff_env, surge_amp;
     float surge_bf; /* boost at trigger: held so the train does not fade on its own */
+    float surge_att;
     float bov_left, bov_len, bov_env;
 } gt4_turbo_synth;
 

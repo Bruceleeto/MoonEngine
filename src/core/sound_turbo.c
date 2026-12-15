@@ -37,7 +37,7 @@ void gt4_turbo_init(gt4_turbo_synth *t, int stage, unsigned kit_hash, float samp
     t->g_q = 0.55f;
     /* the "tsu" of a chuff is a bright airy chirp, not a click: 2.8x the vowel
        (4 kHz on stage 1) so the train reads "sututut", not "tukutuku" */
-    t->c_f = t->formant * 2.8f;
+    t->c_f = 2500.f;
     t->g_q = 1.05f;
 }
 
@@ -59,14 +59,15 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
     /* lift edge: surge (no valve) or PUSHH (valve fitted) */
     if (t->th_prev > 0.30f && throttle < 0.05f && t->boost > 0.30f) {
         if (t->valve == 0) {
-            t->surge_left = 0.30f + 0.35f * (t->boost / t->bmax);
-            t->surge_rate = 14.f + 10.f * (t->boost / t->bmax);
-            t->surge_amp = 6.0f;
+            t->surge_left = 1.2f;
+            t->surge_rate = 22.f;
+            t->surge_amp = 1.0f;
+            t->surge_att = 0.f;
             t->surge_bf = t->boost / t->bmax;
             t->chuff_phase = 0.f;
             t->chuff_env = 1.f;
         } else if (t->valve == 1) {
-            t->surge_left = 0.22f + 0.12f * (t->boost / t->bmax);
+            t->surge_left = 1.0f;
             t->surge_rate = 18.f + 8.f * (t->boost / t->bmax);
             t->surge_amp = 1.0f;
             t->surge_bf = t->boost / t->bmax;
@@ -95,7 +96,7 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
         t->s_band += sf * high;
         /* chuff SVF (surge) */
         float clow = t->c_low + cf * t->c_band;
-        float chigh = noise - clow - 1.4f * t->c_band;
+        float chigh = noise - clow - 0.77f * t->c_band; /* Q ~ 1.3 */
         t->c_low = clow;
         t->c_band += cf * chigh;
         /* event SVF — BOV sweep: 6 kHz down to 1.8 kHz across the burst */
@@ -118,20 +119,23 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
             t->w_phase -= 6.2831853f;
         v += sinf(t->w_phase) * (0.06f * bf) * (0.3f + 0.7f * throttle);
 
-        /* SUTUTUTUTU */
+        /* SUTUTUTUTU — the prior-art recipe (rawcommit-dev/engine-sound-synth):
+           bandpass 2.5 kHz Q1.3 + HP 500, a gate that is 45 % on / 12 % off,
+           rate 22 Hz falling to 9 Hz, envelope tau 0.25-0.55 s, 6 ms attack. */
         if (t->surge_left > 0.f) {
             t->surge_left -= dt;
+            if (t->surge_att < 1.f)
+                t->surge_att += dt / 0.006f;
             t->chuff_phase += t->surge_rate * dt;
-            if (t->chuff_phase >= 1.f) {
+            if (t->chuff_phase >= 1.f)
                 t->chuff_phase -= 1.f;
-                t->chuff_env = 0.55f + 0.6f * turbo_rand(t);
-            }
-            t->chuff_env *= expf(-dt / 0.010f);
-            /* soft 5 ms attack so the chuff is "tsu" not a click */
-            float ca = t->chuff_phase < 0.05f ? t->chuff_phase / 0.05f : (t->chuff_phase > 0.55f ? 0.f : 1.f);
-            /* the surge is the SAME suction air (the VRIUUUU vowel), chopped - not a
-               separate noise: that is what makes it "sututut" instead of a drum/trill */
-            v += t->s_band * t->chuff_env * ca * t->surge_amp * (0.6f + 0.4f * t->surge_bf) * 0.85f;
+            t->surge_rate = fmaxf(9.f, t->surge_rate - 9.f * dt);
+            float am = t->chuff_phase < 0.45f ? 1.f : 0.12f;
+            t->chuff_env *= expf(-dt / (0.25f + 0.3f * t->surge_bf));
+            float hp = 0.9365f * (t->chp_y + t->c_band - t->chp_x);
+            t->chp_x = t->c_band;
+            t->chp_y = hp;
+            v += hp * t->surge_att * am * t->chuff_env * t->surge_amp * 1.6f * 1.2f;
         }
         /* PUSHH */
         if (t->bov_left > 0.f) {
