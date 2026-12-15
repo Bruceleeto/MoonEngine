@@ -36,6 +36,7 @@ typedef struct gt4_turbo_synth {
     float surge_att;
     float chirp_phase, chirp_f, chuff_burst;
     float s_rate0, s_rate1, s_pitch0, s_pitch1, s_tone, s_noise, s_tau, s_burst;
+    int flavor; float c_q;
     float bov_left, bov_len, bov_env;
 } gt4_turbo_synth;
 

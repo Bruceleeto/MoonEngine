@@ -36,7 +36,7 @@ void gt4_turbo_init(gt4_turbo_synth *t, int stage, unsigned kit_hash, float samp
     t->rng = kit_hash ? kit_hash : 0x1234567u;
     /* flutter flavors (MOON_TURBO_FLAVOR=1..5) - rate0->rate1 Hz, pitch0->pitch1 Hz,
        tone/noise mix, train tau, burst decay */
-    static const float FL[7][8] = {
+    static const float FL[9][8] = {
         { 9.f, 13.f, 1500.f, 900.f, 1.00f, 0.35f, 0.45f, 0.012f}, /* 1 WattGrowl: rising rate, falling note */
         {24.f, 11.f, 1500.f, 900.f, 1.00f, 0.50f, 0.45f, 0.012f}, /* 2 SpartanEngine: up to 34 then slew to 11 */
         {12.f, 16.f, 1400.f, 800.f, 1.00f, 0.00f, 0.45f, 0.010f}, /* 3 pure tone chops */
@@ -44,6 +44,8 @@ void gt4_turbo_init(gt4_turbo_synth *t, int stage, unsigned kit_hash, float samp
         {20.f, 30.f, 2200.f,1400.f, 1.00f, 0.30f, 0.40f, 0.008f}, /* 5 high and fast */
         {12.f, 16.f, 1800.f,1600.f, 0.00f, 1.00f, 0.40f, 0.020f}, /* 6 pure noise chops, silence between */
         {18.f, 24.f, 2600.f,2200.f, 0.00f, 1.00f, 0.35f, 0.012f}, /* 7 brighter, faster noise chops */
+        {11.f, 13.f, 4200.f,4000.f, 0.00f, 1.00f, 0.45f, 0.040f}, /* 8 SIBILANT: long airy "su" hiss, hard cut, gap */
+        {14.f, 16.f, 6000.f,5600.f, 0.00f, 1.00f, 0.40f, 0.030f}, /* 9 brighter/faster "su" */
     };
     int fl = 1;
     const char *e = getenv("MOON_TURBO_FLAVOR");
@@ -119,7 +121,7 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
         t->s_band += sf * high;
         /* chuff SVF (surge) */
         float clow = t->c_low + cf * t->c_band;
-        float chigh = noise - clow - 0.77f * t->c_band; /* Q ~ 1.3 */
+        float chigh = noise - clow - t->c_q * t->c_band;
         t->c_low = clow;
         t->c_band += cf * chigh;
         /* event SVF — BOV sweep: 6 kHz down to 1.8 kHz across the burst */
@@ -161,8 +163,18 @@ void gt4_turbo_mix(gt4_turbo_synth *t, float throttle, int rpm, float *out, int 
                 t->chirp_phase -= 6.2831853f;
             t->chuff_burst *= expf(-dt / t->s_burst);
             t->chuff_env *= expf(-dt / t->s_tau);
-            float note = sinf(t->chirp_phase) * t->s_tone + t->c_band * t->s_noise;
-            v += note * t->chuff_burst * t->chuff_env * t->surge_att * t->surge_amp * 1.2f;
+            if (t->flavor >= 8) {
+                /* the "su": hiss ramps in over 15 ms, holds, then stops dead; gap after */
+                float ph = t->chuff_phase, g;
+                if (ph < 0.15f) g = ph / 0.15f;
+                else if (ph < 0.50f) g = 1.f;
+                else if (ph < 0.55f) g = (0.55f - ph) / 0.05f;
+                else g = 0.f;
+                v += t->c_band * g * t->chuff_env * t->surge_att * 0.42f;
+            } else {
+                float note = sinf(t->chirp_phase) * t->s_tone + t->c_band * t->s_noise;
+                v += note * t->chuff_burst * t->chuff_env * t->surge_att * t->surge_amp * 1.2f;
+            }
         }
         /* PUSHH */
         if (t->bov_left > 0.f) {
