@@ -1,6 +1,6 @@
 # Turbo study — what makes each turbo sound like itself (2026-12-14)
 
-For the Sound Lab (docs/SOUND-LAB.md). Two goals from the captain:
+For the Sound Lab (sounds/SOUND-LAB.md). Two goals from the captain:
 1. a **turbo flutter** layer of our own,
 2. **every turbo sounds different** — not one generic whoosh for all kits.
 
@@ -85,6 +85,12 @@ the synthesized breathing should key off. Bigger turbo = slower, deeper breath:
 
 Same shape as a breath: stage 1 is a quick shallow one, stage 3 is a big deep inhale and a heavy exhale.
 
+**Design rule (captain, 2026-12-14):** flutter must **not** be a stage-1 exclusive. Weak turbos flutter most
+in real life, but if only stage 1 sutututs, people pick stage 1 on purpose just for the sound (a known
+player behaviour). So every kit without a blow-off valve flutters — stage 1 fast/light, stage 2 mid,
+stage 3 slow/heavy — the stage changes the *character*, never the presence. PUSHH belongs to the valve,
+which is a kit trait, not a stage.
+
 ## 4. The flutter layer (the thing the captain asked for)
 
 **Layer A — the VRIUUUUUUU (pull, throttle held):** continuous intake suction. Band noise 400–1500 Hz
@@ -109,10 +115,16 @@ while (flutter_left > 0)
 
 Cost: ~40 lines, all in `race_audio.c` next to the engine mixer. No new assets.
 
-## 5. Blow-off (for the kits that have the valve)
+## 5. Blow-off — the "PUSHH" (for the kits that have the valve)
+
+Some turbos don't flutter at all: they vent. On lift the valve dumps the boost to atmosphere — one
+sharp broadband "PUSHH", not a stutter train. That's a different air path from surge (§1b): surge is
+air going back through the compressor (the chuff train), blow-off is air going out sideways through a
+valve. So on a PUSHH kit the SUTUTUTU is **absent** and the VRIUUUU pull simply ends with the burst.
 
 One burst on the same lift edge: white noise → bandpass sweeping 6 kHz → 2 kHz over 90–130 ms,
-exponential decay, peak −12 dB. Only tier 2 (small, quieter, 0.5× ) and tier 3 (big, 1.0×).
+exponential decay, peak −12 dB. Tier 2 (small valve): a modest PUSHH plus a short residual flutter. Tier 3 (big valve): PUSHH only, no
+SUTUTUTU at all. Tier 1: no valve — full flutter.
 This is the "pshh" that replaces the flutter on those kits.
 
 ## 6. Supercharger (same structure, no lag)
