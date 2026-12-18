@@ -89,6 +89,9 @@ void plat_texture_destroy(plat_texture *t);
    the ones not drawn lately. Lost: destroy it and load it again. */
 void plat_texture_reloadable(plat_texture *t);
 int plat_texture_lost(const plat_texture *t);
+/* A menu image converted by make assets (gt4_dcmesh.c, --ui); NULL if it is
+   not one. The image's size goes to w and h. */
+plat_texture *plat_texture_create_packed(const uint8_t *data, size_t size, int *w, int *h);
 #endif
 /* Textured quad (t may be NULL for a solid colour). uv in 0..1 of the texture.
    color multiplies the texture, RGBA 0..255. Alpha-blended. */

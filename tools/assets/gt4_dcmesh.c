@@ -22,6 +22,7 @@
 #include "car_model.h"
 #include "course.h"
 #include "disc_replay.h"
+#include "gpb.h"
 #include "inflate.h"
 #include "miniz.h"
 #include "model.h"
@@ -82,6 +83,14 @@ static void tex_wait_one(void)
             tex_failed++;
     }
 }
+
+static int start_pvrtex(const char *tga, const char *dt, const char *opts);
+static void put32(uint8_t *p, uint32_t v)
+{
+    for (int i = 0; i < 4; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
+}
+static uint32_t rd32(const uint8_t *p);
 
 static int write_tga(const char *path, const uint8_t *rgba, int w, int h)
 {
@@ -236,6 +245,230 @@ static int tex_start(const tex1_image *im, int mode, int func, int ref, float ga
         return 0;
     }
     free(rgba);
+    return start_pvrtex(tga, j->path, w == h ? "-c -m" : "-c");
+}
+
+/* ---- menu images: gt4_dcmesh <data dir> --ui <out dir> --------------------
+
+   <out dir> mirrors the volume: the US menu packages (/projects/x/US/y.gpb)
+   with their Tex1 images converted, other assets as they were, and the
+   /piece images. A converted image is "MUI1", u16 width and height of the
+   image, u16 those of its texture, u32 0, then pvrtex's .dt: VQ but for the
+   smallest, at full size in the next powers of two, its edges repeated. */
+typedef struct {
+    char path[700]; /* the .dt, "" for an asset kept as it is */
+    uint16_t w, h, tw, th;
+} ui_job;
+
+static int ui_convert(const uint8_t *data, size_t size, ui_job *j)
+{
+    tex1_image *im = NULL;
+    j->path[0] = 0;
+    if (size < 4 || memcmp(data, "Tex1", 4))
+        return 0;
+    int count = tex1_decode(data, size, &im);
+    if (count <= 0)
+        return 0;
+    int w = im[0].width, h = im[0].height, tw = 8, th = 8;
+    while (tw < w)
+        tw <<= 1;
+    while (th < h)
+        th <<= 1;
+    uint8_t *rgba = w > 0 && h > 0 && tw <= 1024 && th <= 1024 ? malloc((size_t)tw * th * 4) : NULL;
+    if (rgba) {
+        const char *opts = tw * th > 1024 ? "-c" : "";
+        uint64_t hash = 1469598103934665603ull + (opts[0] != 0);
+        for (int y = 0; y < th; y++)
+            for (int x = 0; x < tw; x++)
+                memcpy(rgba + ((size_t)y * tw + x) * 4,
+                       im[0].rgba + ((size_t)(y < h ? y : h - 1) * w + (x < w ? x : w - 1)) * 4, 4);
+        for (size_t i = 0; i < (size_t)tw * th * 4; i++)
+            hash = (hash ^ rgba[i]) * 1099511628211ull;
+        *j = (ui_job){.w = (uint16_t)w, .h = (uint16_t)h, .tw = (uint16_t)tw, .th = (uint16_t)th};
+        snprintf(j->path, sizeof j->path, "%s/ui_%016llx_%dx%d.dt", tex_dir,
+                 (unsigned long long)hash, tw, th);
+        struct stat st;
+        char tga[720];
+        snprintf(tga, sizeof tga, "%s.%d.tga", j->path, (int)getpid());
+        /* the same image in two packages: its .tga says it is on its way */
+        if ((stat(j->path, &st) || st.st_size <= 32) && stat(tga, &st))
+            if (!write_tga(tga, rgba, tw, th) || !start_pvrtex(tga, j->path, opts))
+                j->path[0] = 0;
+    }
+    free(rgba);
+    tex1_free(im, count);
+    return j->path[0] != 0;
+}
+
+/* The converted image with its header, malloc'd. */
+static uint8_t *ui_result(const ui_job *j, size_t *size)
+{
+    char tga[720];
+    snprintf(tga, sizeof tga, "%s.%d.tga", j->path, (int)getpid());
+    remove(tga);
+    FILE *f = fopen(j->path, "rb");
+    uint8_t *out = NULL;
+    if (f && !fseek(f, 0, SEEK_END)) {
+        long n = ftell(f);
+        rewind(f);
+        if (n > 32 && (out = malloc(16 + (size_t)n)) && fread(out + 16, 1, (size_t)n, f) == (size_t)n) {
+            uint16_t dims[4] = {j->w, j->h, j->tw, j->th};
+            memset(out, 0, 16);
+            memcpy(out, "MUI1", 4);
+            memcpy(out + 4, dims, 8); /* both machines are little-endian */
+            *size = 16 + (size_t)n;
+        } else {
+            free(out);
+            out = NULL;
+        }
+    }
+    if (f)
+        fclose(f);
+    if (!out)
+        fprintf(stderr, "dcmesh: no %s\n", j->path);
+    return out;
+}
+
+typedef struct {
+    char path[200]; /* in the volume */
+    ui_job *jobs;   /* one per asset; a plain image has one */
+    int njobs;      /* 0: a plain image */
+} ui_file;
+typedef struct {
+    gt4_vol *vol;
+    ui_file *f;
+    int n, cap;
+    const char *dir, *end;
+} ui_files;
+
+static void ui_list(void *user, const char *name, int is_dir, uint32_t size)
+{
+    ui_files *l = user;
+    size_t n = strlen(name), e = strlen(l->end);
+    (void)size;
+    if (is_dir != !*l->end || (e && (n < e || strcmp(name + n - e, l->end))))
+        return;
+    if (l->n == l->cap) {
+        l->cap = l->cap ? l->cap * 2 : 1024;
+        l->f = realloc(l->f, (size_t)l->cap * sizeof *l->f);
+        if (!l->f)
+            exit(1);
+    }
+    memset(&l->f[l->n], 0, sizeof *l->f);
+    snprintf(l->f[l->n++].path, sizeof l->f->path, "%s/%s", l->dir, name);
+}
+
+static FILE *ui_create(const char *out, const char *path)
+{
+    char full[900];
+    snprintf(full, sizeof full, "%s%s", out, path);
+    for (char *p = full + 1; *p; p++)
+        if (*p == '/') {
+            *p = 0;
+            mkdir(full, 0755);
+            *p = '/';
+        }
+    return fopen(full, "wb");
+}
+
+static int convert_ui(gt4_vol *vol, const char *out)
+{
+    ui_files dirs = {.vol = vol, .end = ""}, l = {.vol = vol};
+    dirs.dir = "/projects";
+    gt4_vol_list(vol, dirs.dir, ui_list, &dirs);
+    int projects = dirs.n;
+    dirs.dir = "/piece";
+    gt4_vol_list(vol, dirs.dir, ui_list, &dirs);
+    for (int i = 0; i < dirs.n; i++) {
+        char dir[220];
+        snprintf(dir, sizeof dir, "%s%s", dirs.f[i].path, i < projects ? "/US" : "");
+        l.dir = dir;
+        l.end = i < projects ? ".gpb" : ".img";
+        gt4_vol_list(vol, dir, ui_list, &l);
+    }
+    ui_job *plain = calloc((size_t)l.n + 1, sizeof *plain);
+    int images = 0, kept = 0, bad = 0;
+    for (int i = 0; plain && i < l.n; i++) {
+        size_t n = 0;
+        uint8_t *data = gt4_vol_read_disc(vol, l.f[i].path, &n);
+        int count = data ? gpb_count(data, n) : 0;
+        if (data && !count)
+            images += ui_convert(data, n, &plain[i]);
+        if (count && (l.f[i].jobs = calloc((size_t)count, sizeof *l.f[i].jobs))) {
+            l.f[i].njobs = count;
+            for (int k = 0; k < count; k++) {
+                const char *name = gpb_name(data, n, k);
+                size_t size = 0;
+                /* reflection maps are decoded for the 3D, not drawn */
+                uint8_t *asset = name && !strstr(name, "/env") ? gpb_load(data, n, name, &size) : NULL;
+                if (asset && ui_convert(asset, size, &l.f[i].jobs[k]))
+                    images++;
+                else
+                    kept++;
+                free(asset);
+            }
+        }
+        free(data);
+    }
+    while (tex_running > 0)
+        tex_wait_one();
+    unsigned long before = 0, after = 0;
+    for (int i = 0; plain && i < l.n; i++) {
+        size_t n = 0, size = 0;
+        uint8_t *data = gt4_vol_read_disc(vol, l.f[i].path, &n);
+        if (!data)
+            continue;
+        if (!l.f[i].njobs) {
+            uint8_t *image = plain[i].path[0] ? ui_result(&plain[i], &size) : NULL;
+            FILE *f = image ? ui_create(out, l.f[i].path) : NULL;
+            if (plain[i].path[0] && (!f || fwrite(image, size, 1, f) != 1))
+                bad++;
+            if (f && fclose(f))
+                bad++;
+            before += n, after += size;
+            free(image);
+            free(data);
+            continue;
+        }
+        /* the pairs and names as they were, up to the first asset */
+        uint32_t head = (uint32_t)n, at;
+        for (int k = 0; k < l.f[i].njobs; k++)
+            if (rd32(data + 16 + 16 * k + 4) < head)
+                head = rd32(data + 16 + 16 * k + 4);
+        FILE *f = ui_create(out, l.f[i].path);
+        int ok = f && fwrite(data, head, 1, f) == 1;
+        at = head;
+        for (int k = 0; ok && k < l.f[i].njobs; k++) {
+            uint8_t *pair = data + 16 + 16 * k, *image = NULL;
+            const uint8_t *asset = data + rd32(pair + 4);
+            size = rd32(pair + 8);
+            if (l.f[i].jobs[k].path[0]) {
+                asset = image = ui_result(&l.f[i].jobs[k], &size);
+                ok = image != NULL;
+            } else
+                ok = rd32(pair + 4) <= n && size <= n - rd32(pair + 4);
+            static const uint8_t zero[16];
+            size_t pad = (16 - size % 16) % 16;
+            ok = ok && (!size || fwrite(asset, size, 1, f) == 1) && (!pad || fwrite(zero, pad, 1, f) == 1);
+            put32(pair + 4, at);
+            put32(pair + 8, (uint32_t)size);
+            at += (uint32_t)(size + pad);
+            free(image);
+        }
+        ok = ok && !fseek(f, 0, SEEK_SET) && fwrite(data, head, 1, f) == 1;
+        if (f && fclose(f))
+            ok = 0;
+        bad += !ok;
+        before += n, after += at;
+        free(data);
+    }
+    printf("dcmesh: %d files, %d images converted, %d assets kept, %lu -> %lu MB, %d failed\n", l.n,
+           images, kept, before >> 20, after >> 20, bad + tex_failed);
+    return plain && !bad && !tex_failed;
+}
+
+static int start_pvrtex(const char *tga, const char *dt, const char *opts)
+{
     while (tex_running >= TEX_JOBS)
         tex_wait_one();
     const char *tool = getenv("PVRTEX");
@@ -251,9 +484,9 @@ static int tex_start(const tex1_image *im, int mode, int func, int ref, float ga
         /* to a name of its own, renamed when whole: another dcmesh (make -j)
            may be converting the same texture */
         char cmd[3000];
-        snprintf(cmd, sizeof cmd, "\"$0\" -i \"$1\" -o \"$2.$$.dt\" -f AUTO -c %s && mv -f \"$2.$$.dt\" \"$2\"",
-                 w == h ? "-m" : "");
-        execl("/bin/sh", "sh", "-c", cmd, tool, tga, j->path, (char *)NULL);
+        snprintf(cmd, sizeof cmd, "\"$0\" -i \"$1\" -o \"$2.$$.dt\" -f AUTO %s && mv -f \"$2.$$.dt\" \"$2\"",
+                 opts);
+        execl("/bin/sh", "sh", "-c", cmd, tool, tga, dt, (char *)NULL);
         _exit(127);
     }
     if (pid < 0)
@@ -1060,12 +1293,6 @@ static uint8_t *lamp_block(const uint8_t *data, size_t size, const gt4_course *c
     return b;
 }
 
-static void put32(uint8_t *p, uint32_t v)
-{
-    for (int i = 0; i < 4; i++)
-        p[i] = (uint8_t)(v >> (8 * i));
-}
-
 /* CORE.TAB (GT4_CORE_TABLES): the records above the code whole, and the code
    only around what the table loaders check in it. Packed as CORE.GT4 is. */
 static int write_tables(const uint8_t *img, uint32_t size, const char *out)
@@ -1134,6 +1361,16 @@ int main(int argc, char **argv)
                 "       %s <data dir or disc> --car <label|demo> <out dir> [max texture size]\n",
                 argv[0], argv[0]);
         return 2;
+    }
+    if (!strcmp(argv[2], "--ui")) {
+        const char *err = NULL;
+        gt4_vol *vol = gt4_vol_open(argv[1], &err);
+        snprintf(tex_dir, sizeof tex_dir, "%s/../tex", argv[3]);
+        mkdir(argv[3], 0755);
+        mkdir(tex_dir, 0755);
+        int ok = vol && convert_ui(vol, argv[3]);
+        gt4_vol_close(vol);
+        return ok ? 0 : 1;
     }
     int car = !strcmp(argv[2], "--car");
     if (car && argc == 4) {

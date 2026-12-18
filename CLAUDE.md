@@ -57,14 +57,26 @@ renderer, and an offline asset converter.
   VRAM full (textures fall back to average colour until VQ). Physics 2.6 ms. LTO is off (sh-elf GCC 15 dies in
   reload on the physics), `ai_decision.c` is built at -O1 for the same reason,
   `dc_compat.h` gives `fesetround` via FPSCR. KOS's `-ffast-math` is still on.
-- `make dc` builds the real game now (src/app's game files on `platform.h`;
-  launcher/studio/wizard/updater left out with `#ifndef MOON_DC`). It boots
-  to the first menu in Flycast with nothing drawn: the PC platform layer is
-  `src/platform/dc/dc_stubs.c`, generated do-nothing stand-ins.
-  `dc_platform.c` runs main on a 1 MB-stack thread, data `/pc`, prefs
-  `/pc/user/`. Memory already runs out (menu music 3.7 MB). sh-elf GCC ICE:
-  `MOON_DC_NO_OPT` on the functions that hit it. `main_dc.c` (the drawn race
-  stand-in) is no longer built.
+- `make dc` builds the real game (src/app's game files on `platform.h`;
+  launcher/studio/wizard/updater left out with `#ifndef MOON_DC`). The menus
+  work in Flycast (32 MB) from the title to the arcade car select:
+  `dc_video.c` draws 2D on the PVR (one TR list, autosort off, submission
+  order), `dc_input.c` is the pad and clock, `dc_platform.c` runs main on a
+  1 MB-stack thread, data `/pc`, player's files `/pc/user/` (dcload has no
+  mkdir: the Makefile makes the folders). Still do-nothing stubs in
+  `dc_stubs.c`: sound, movies, the showroom (3D cars in menus) and race_view
+  (the race itself). sh-elf GCC ICE: `MOON_DC_NO_OPT` on the functions that
+  hit it. `make dc-race` still builds the drawn race (`main_dc.c`).
+- Dreamcast menu memory: `make assets` writes `pc/dc/ui` (menu images as VQ in
+  copies of their packages, `gt4_dcmesh --ui`), `pc/root/CORE.BIN` (read a
+  page at a time by `guest_ram.c`) and `pc/root/CORE.TAB` (the core's tables,
+  `GT4_CORE_TABLES`). Only package indexes stay in RAM (`gpb_open_index`);
+  menu textures not drawn lately lose their VRAM and load again. Car select
+  uses ~21 MB of heap, and VRAM is nearly full (fonts, screen grabs and flash
+  animations are still 16-bit).
+- Menu tests without a hand on the pad: `pc/shots/menu.txt` with lines
+  `<ms> shot`, `<ms> key <keycode>`, `<ms> quit` (`run_script`, dc_video.c).
+  Shots need `-config config:rend.EmulateFramebuffer=yes`.
 
 ## Build layout (Makefile)
 

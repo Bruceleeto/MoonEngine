@@ -344,7 +344,12 @@ DCMESH := $(BUILD)/gt4_dcmesh
 $(DCMESH): $(OBJ)/tools/assets/gt4_dcmesh.o $(OBJ)/src/platform/sdl/car_model.o $(BENCH_LIB)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) -o $@ $(filter %.o,$^) $(BENCH_LIB) -lm -pthread
-assets: $(DC_COURSES:%=$(PC)/dc/crs/%.dcm) $(PC)/dc/car/.field $(PC)/root/CORE.BIN $(PC)/root/CORE.TAB
+assets: $(DC_COURSES:%=$(PC)/dc/crs/%.dcm) $(PC)/dc/car/.field $(PC)/root/CORE.BIN $(PC)/root/CORE.TAB $(PC)/dc/ui/.done
+# the menus' images as PVR textures, in copies of their packages
+$(PC)/dc/ui/.done: $(PC)/.extracted | $(DCMESH)
+	@mkdir -p $(@D)
+	$(DCMESH) $(PC) --ui $(@D)
+	@touch $@
 # CORE.GT4 unpacked: guest_ram.c reads it page by page instead of keeping 6 MB
 $(PC)/root/CORE.BIN: $(PC)/.extracted | $(DCMESH)
 	$(DCMESH) $(PC) --core $@

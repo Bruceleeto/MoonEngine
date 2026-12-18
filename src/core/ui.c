@@ -331,7 +331,10 @@ static uint8_t *read_package(ui_project *p, const char *path, size_t *size)
 {
 #ifdef MOON_DC
     char file[1400];
-    uint8_t *index = gt4_vol_host_path(p->vol, path, file, sizeof file) ? gpb_open_index(file, size) : NULL;
+    snprintf(file, sizeof file, "%s/dc/ui%s", gt4_vol_source(p->vol), path);
+    uint8_t *index = gpb_open_index(file, size); /* the converted copy */
+    if (!index && gt4_vol_host_path(p->vol, path, file, sizeof file))
+        index = gpb_open_index(file, size);
     if (index)
         return index;
 #endif
@@ -417,6 +420,20 @@ uint8_t *ui_load_asset(ui_project *p, int root, const char *path, size_t *size)
     if (!p || !path)
         return NULL;
     uint8_t *data = NULL;
+#ifdef MOON_DC
+    /* the caller decodes it: from the original package, not the converted */
+    for (int k = -1; k < p->nroots && !data; k++) {
+        char name[256], file[1400];
+        snprintf(name, sizeof name, "/projects/%s/US/%s.gpb", p->name, ui_root_name(p, k < 0 ? root : k));
+        size_t n = 0;
+        uint8_t *index = gt4_vol_host_path(p->vol, name, file, sizeof file) ? gpb_open_index(file, &n) : NULL;
+        if (index)
+            data = gpb_load(index, n, path, size);
+        free(index);
+    }
+    if (data)
+        return data;
+#endif
     for (int k = -1; k < p->nroots && !data; k++) {
         ui_package *pk = package(p, k < 0 ? root : k);
         if (pk->gpb)
@@ -685,6 +702,26 @@ static void disk_icon(uint8_t rgba[30 * 30 * 4])
         }
 }
 
+#ifdef MOON_DC
+/* An image outside the packages as make assets converted it, or NULL. */
+static uint8_t *read_converted(ui_project *p, const char *path, size_t *size)
+{
+    char file[1400];
+    snprintf(file, sizeof file, "%s/dc/ui%s", gt4_vol_source(p->vol), path);
+    plat_file *f = plat_file_open(file);
+    uint64_t n = f ? plat_file_size(f) : 0;
+    uint8_t *data = n && n < (4u << 20) ? malloc((size_t)n) : NULL;
+    if (data && plat_file_read_at(f, 0, data, (size_t)n) != n) {
+        free(data);
+        data = NULL;
+    }
+    if (f)
+        plat_file_close(f);
+    *size = (size_t)n;
+    return data;
+}
+#endif
+
 static ui_image *image(ui_project *p, int root, const char *path)
 {
     ui_image *im = NULL;
@@ -736,9 +773,20 @@ static ui_image *image(ui_project *p, int root, const char *path)
                 strcpy(ext, ".img");
         } else
             snprintf(direct, sizeof direct, "/%s", path[0] == '/' ? path + 1 : path);
+#ifdef MOON_DC
+        owned = read_converted(p, direct, &size);
+        if (!owned)
+#endif
         owned = gt4_vol_read(p->vol, direct, &size);
         data = owned;
     }
+#ifdef MOON_DC
+    if (data && (im->tex = plat_texture_create_packed(data, size, &im->w, &im->h))) {
+        plat_texture_reloadable(im->tex);
+        free(owned);
+        return im;
+    }
+#endif
     tex1_image *ti = NULL;
     int count = data ? tex1_decode(data, size, &ti) : -1;
     /* Some catalog packages contain a non-standalone logo payload. Prefer

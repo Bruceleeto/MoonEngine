@@ -23,6 +23,8 @@ struct plat_texture {
     int tw, th; /* its power-of-two texture */
     int format; /* PVR_TXRFMT_* */
     pvr_ptr_t vram;
+    uint32_t base;  /* where the PVR reads from: before vram with a short VQ codebook */
+    size_t bytes;
     plat_texture *next;
     int used;       /* the frame it was last drawn, or failed to load */
     int reloadable; /* plat_texture_reloadable */
@@ -45,7 +47,7 @@ static void compile(pvr_poly_hdr_t *hdr, const plat_texture *t, int fixed)
     pvr_poly_cxt_t cxt;
     if (t) {
         pvr_poly_cxt_txr(&cxt, PVR_LIST_TR_POLY, t->format | PVR_TXRFMT_TWIDDLED, t->tw, t->th,
-                         t->vram, PVR_FILTER_BILINEAR);
+                         (pvr_ptr_t)t->base, PVR_FILTER_BILINEAR);
         cxt.txr.alpha = fixed ? PVR_TXRALPHA_DISABLE : PVR_TXRALPHA_ENABLE;
         cxt.txr.env = fixed ? PVR_TXRENV_MODULATE : PVR_TXRENV_MODULATEALPHA;
         cxt.txr.uv_clamp = PVR_UVCLAMP_UV;
@@ -357,7 +359,7 @@ static void report(void)
     static int told;
     unsigned used = 0, image = 0, n = 0;
     for (plat_texture *t = live; t; t = t->next) {
-        used += t->tw * t->th * 2;
+        used += t->bytes;
         image += t->w * t->h * 2;
         n++;
     }
@@ -419,6 +421,8 @@ static int place(plat_texture *t)
         report();
         return 0;
     }
+    t->base = (uint32_t)t->vram;
+    t->bytes = bytes;
     t->next = live;
     live = t;
     return 1;
@@ -443,6 +447,43 @@ plat_texture *plat_texture_create(int w, int h, const uint8_t *rgba)
         return t; /* lost: not drawn, and loaded again if it can be */
     if (rgba)
         upload(t, rgba);
+    compile_both(t);
+    return t;
+}
+
+plat_texture *plat_texture_create_packed(const uint8_t *data, size_t size, int *w, int *h)
+{
+    uint16_t dims[4];
+    uint32_t word;
+    if (size < 16 + 64 || memcmp(data, "MUI1", 4) || memcmp(data + 16, "DcTx", 4))
+        return NULL;
+    memcpy(dims, data + 4, sizeof dims);
+    *w = dims[0];
+    *h = dims[1];
+    /* pvrtex's .dt, as dc_render.c reads it */
+    const uint8_t *dt = data + 16;
+    size_t head = ((size_t)dt[9] + 1) * 32;
+    memcpy(&word, dt + 16, 4);
+    plat_texture *t = head < size - 16 && ready ? calloc(1, sizeof *t) : NULL;
+    if (!t)
+        return NULL;
+    t->w = dims[0];
+    t->h = dims[1];
+    t->tw = dims[2];
+    t->th = dims[3];
+    t->format = (int)(word & 0x7c000000u);
+    t->used = frames_presented;
+    t->bytes = size - 16 - head;
+    if (!(t->vram = find_vram(t->bytes))) {
+        printf("video: no VRAM for a %dx%d menu image (%u KB)\n", t->w, t->h, (unsigned)(t->bytes / 1024));
+        return t;
+    }
+    pvr_txr_load(dt + head, t->vram, t->bytes);
+    t->base = (uint32_t)t->vram;
+    if (t->format & PVR_TXRFMT_VQ_ENABLE)
+        t->base = t->base - 2048 + ((uint32_t)dt[10] + 1) * 8;
+    t->next = live;
+    live = t;
     compile_both(t);
     return t;
 }
