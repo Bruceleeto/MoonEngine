@@ -804,6 +804,21 @@ uint8_t *gt4_vol_read(gt4_vol *v, const char *path, size_t *size)
     return mod; /* a file: the mod's copy wins */
 }
 
+uint8_t *gt4_vol_read_course(gt4_vol *v, const char *name, size_t *size)
+{
+    char path[1400];
+#ifdef MOON_DC
+    if (v && v->folder) {
+        snprintf(path, sizeof path, "%s/dc/crs/%s.crs", v->source, name);
+        uint8_t *kept = read_host_file(path, size);
+        if (kept)
+            return kept;
+    }
+#endif
+    snprintf(path, sizeof path, "/crs/%s", name);
+    return gt4_vol_read(v, path, size);
+}
+
 uint8_t *gt4_vol_read_disc(gt4_vol *v, const char *path, size_t *size)
 {
     const vol_entry *e = v ? lookup(v, path, NULL) : NULL;

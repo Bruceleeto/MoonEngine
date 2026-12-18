@@ -102,6 +102,7 @@ static int present_dialog(menu *, const char *, const char *, int, const char *,
 static int present_event(menu *, void *);
 static char *scripted_keys;
 static float scripted_interval;
+static race_game *presentation_race; /* what a menu loaded after a race may free */
 static showroom *presentation_cars;
 static showroom *split_selection_cars[2];
 static const char *presentation_disc;
@@ -887,6 +888,12 @@ static void switch_to(gt4_vol *vol, menu **cache, menu **mn, int *proj, char *ne
             present_wait(*mn, menu_loading_duration(*mn), NULL);
             ui_cursor_hold(menu_ui(*mn), 0);
             ui_cursor_icon(menu_ui(*mn), NULL);
+#ifdef MOON_DC
+            /* left for the menus: the main loop stops the race right after this,
+               but the two do not fit together */
+            if (race_quick_project(*proj) && (i == 0 || i == 1))
+                race_game_drop_view(presentation_race);
+#endif
             if (!cache[i])
                 cache[i] = load(vol, i);
             int arcade_return = -1;

@@ -1462,6 +1462,12 @@ void race_game_stop(race_game *g)
     gt4_phys_pad.write = NULL;
 }
 
+void race_game_drop_view(race_game *g)
+{
+    if (g)
+        race_view_clear(g->view);
+}
+
 void race_game_close(race_game *g)
 {
     if (g) {

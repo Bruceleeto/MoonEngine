@@ -198,6 +198,13 @@ gt4_course_surface *gt4_course_surface_create(const gt4_course *c)
         if (!surface_insert(s, i, 0, 0, 1))
             goto fail;
     }
+    if (s->count) { /* the growth to spare given back */
+        void *p = realloc(s->nodes, (size_t)s->count * sizeof *s->nodes);
+        if (p) {
+            s->nodes = p;
+            s->capacity = s->count;
+        }
+    }
     return s;
 fail:
     gt4_course_surface_free(s);

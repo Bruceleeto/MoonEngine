@@ -193,6 +193,8 @@ int race_game_cinematic_key(race_game *g, int key);
 void race_game_cinematic_mouse(race_game *g, int dx, int dy, int wheel);
 /* the race dropped (back to the menus) */
 void race_game_stop(race_game *g);
+/* Only its course and cars go; nothing may draw it again before race_game_stop. */
+void race_game_drop_view(race_game *g);
 int race_game_active(const race_game *g);
 /* the GENERIC_CAR id of entry i of the race set up (0 the player's), 0
    when there is none */

@@ -6662,6 +6662,7 @@ int main(int argc, char **argv)
     /* the race itself (the physics with the player's controls): driving 1
        while its models load, 2 racing */
     race_game *game = race_game_open(argv[1]);
+    presentation_race = game;
     int driving = 0;
     /* P: Graphics Swap Key - F7 in a race or replay shows Classic graphics until pressed
        again (nothing saved); the label says which, for two seconds */

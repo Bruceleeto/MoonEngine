@@ -108,6 +108,20 @@ typedef struct {
     uint32_t argb;
 } dcm_vert;
 
+/* A course file's sets are packed (magic DCM_PACKED): after the groups and
+   strips come dcm_grid[ngroups], a u32 count, that many ARGB colours, and
+   dcm_pvert[nverts]. A position is the grid's origin + p * step, the same
+   step for every group that fits it so that neighbours meet exactly. */
+#define DCM_PACKED 0x394d4344u /* "DCM9" */
+typedef struct {
+    float origin[3], step, uv_step;
+} dcm_grid;
+typedef struct {
+    uint16_t p[3];
+    int16_t uv[2];
+    uint16_t colour;
+} dcm_pvert;
+
 /* A car's other paints, <label>.pnt beside its .dcm files: dcm_paints, then
    colours offsets of dcm_paint for each of the DCM_ZONES (0: as the .dcm).
    What differs from colour 0 in the world set: textures, all the strips (they

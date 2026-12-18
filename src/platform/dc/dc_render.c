@@ -44,6 +44,9 @@ typedef struct {
     dcm_vert *v;
     int8_t (*nrm)[4]; /* a car's normals and materials */
     dcm_mat *mat;
+    dcm_grid *grid; /* a course: packed, v NULL */
+    uint32_t *colour;
+    dcm_pvert *pv;
 } dc_set;
 
 struct dc_course {
@@ -183,6 +186,9 @@ void dc_course_free(dc_course *c)
         free(c->set[s].s);
         free(c->set[s].v);
         free(c->set[s].nrm);
+        free(c->set[s].grid);
+        free(c->set[s].colour);
+        free(c->set[s].pv);
         free(c->set[s].mat);
     }
     free(c);
@@ -192,7 +198,7 @@ int dc_course_time_zone(const char *path)
 {
     dcm_header h;
     FILE *f = fopen(path, "rb");
-    int ok = f && read_all(f, &h, sizeof h) && h.magic == DCM_MAGIC;
+    int ok = f && read_all(f, &h, sizeof h) && (h.magic == DCM_MAGIC || h.magic == DCM_PACKED);
     if (f)
         fclose(f);
     return ok ? (int)h.light.time_zone : 0;
@@ -298,7 +304,7 @@ static dc_course *load(const char *path, const paint_file *paint)
     FILE *f = fopen(path, "rb");
     dc_course *c = f ? calloc(1, sizeof *c) : NULL;
     dcm_header h;
-    if (!c || !read_all(f, &h, sizeof h) || h.magic != DCM_MAGIC || h.ntex > 65535 ||
+    if (!c || !read_all(f, &h, sizeof h) || (h.magic != DCM_MAGIC && h.magic != DCM_PACKED) || h.ntex > 65535 ||
         h.ncam > DCM_CAM_POINTS)
         goto fail;
     c->lamps = h.lamp_size ? malloc(h.lamp_size) : NULL;
@@ -387,13 +393,25 @@ static dc_course *load(const char *path, const paint_file *paint)
             goto fail;
         d->g = malloc(sizeof *d->g * d->n.ngroups + 1);
         d->s = malloc(sizeof *d->s * d->n.nstrips + 1);
-        d->v = malloc(sizeof *d->v * d->n.nverts + 1);
+        int packed = h.magic == DCM_PACKED;
+        if (!packed)
+            d->v = malloc(sizeof *d->v * d->n.nverts + 1);
         d->pass = calloc(d->n.ngroups + 1, 1);
-        if (!d->g || !d->s || !d->v || !d->pass ||
+        if (!d->g || !d->s || (!packed && !d->v) || !d->pass ||
             !read_all(f, d->g, sizeof *d->g * d->n.ngroups) ||
             !read_all(f, d->s, sizeof *d->s * d->n.nstrips) ||
-            !read_all(f, d->v, sizeof *d->v * d->n.nverts))
+            (!packed && !read_all(f, d->v, sizeof *d->v * d->n.nverts)))
             goto fail;
+        if (packed) {
+            uint32_t n;
+            d->grid = malloc(sizeof *d->grid * d->n.ngroups + 1);
+            if (!d->grid || !read_all(f, d->grid, sizeof *d->grid * d->n.ngroups) ||
+                !read_all(f, &n, 4) || n > 65536 || !(d->colour = malloc(4 * n + 4)) ||
+                !read_all(f, d->colour, 4 * n) ||
+                !(d->pv = malloc(sizeof *d->pv * d->n.nverts + 1)) ||
+                !read_all(f, d->pv, sizeof *d->pv * d->n.nverts))
+                goto fail;
+        }
         if (d->n.nmats) {
             d->nrm = malloc(sizeof *d->nrm * d->n.nverts + 1);
             d->mat = malloc(sizeof *d->mat * d->n.nmats);
@@ -663,19 +681,40 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
             cap = g->nverts;
         }
         /* the group's vertices into camera space, once each */
-        const dcm_vert *v = d->v + g->first_vert;
+        const dcm_vert *v = d->v ? d->v + g->first_vert : NULL;
+        const dcm_pvert *pv = d->pv ? d->pv + g->first_vert : NULL;
+        float pm[12], uv = 0;
+        if (pv) { /* the matrix from the group's grid */
+            const dcm_grid *q = &d->grid[gi];
+            uv = q->uv_step;
+            for (int r = 0; r < 12; r += 4) {
+                pm[r + 3] = m[r] * q->origin[0] + m[r + 1] * q->origin[1] + m[r + 2] * q->origin[2] + m[r + 3];
+                for (int k = 0; k < 3; k++)
+                    pm[r + k] = m[r + k] * q->step;
+            }
+        }
         for (unsigned i = 0; i < g->nverts; i++) {
             cv *o = &buf[i];
-            o->x = m[0] * v[i].x + m[1] * v[i].y + m[2] * v[i].z + m[3];
-            o->y = m[4] * v[i].x + m[5] * v[i].y + m[6] * v[i].z + m[7];
-            o->z = m[8] * v[i].x + m[9] * v[i].y + m[10] * v[i].z + m[11];
-            o->u = v[i].u;
-            o->v = v[i].v;
-            o->argb = v[i].argb;
+            if (pv) {
+                float x = pv[i].p[0], y = pv[i].p[1], z = pv[i].p[2];
+                o->x = pm[0] * x + pm[1] * y + pm[2] * z + pm[3];
+                o->y = pm[4] * x + pm[5] * y + pm[6] * z + pm[7];
+                o->z = pm[8] * x + pm[9] * y + pm[10] * z + pm[11];
+                o->u = pv[i].uv[0] * uv;
+                o->v = pv[i].uv[1] * uv;
+                o->argb = d->colour[pv[i].colour];
+            } else {
+                o->x = m[0] * v[i].x + m[1] * v[i].y + m[2] * v[i].z + m[3];
+                o->y = m[4] * v[i].x + m[5] * v[i].y + m[6] * v[i].z + m[7];
+                o->z = m[8] * v[i].x + m[9] * v[i].y + m[10] * v[i].z + m[11];
+                o->u = v[i].u;
+                o->v = v[i].v;
+                o->argb = v[i].argb;
+            }
             if (shadow) { /* its colour added, its alpha scaled (r3d's shadow mode) */
-                float col[3], a = (float)(v[i].argb >> 24) * shadow[3];
+                float col[3], a = (float)(o->argb >> 24) * shadow[3];
                 for (int k = 0; k < 3; k++)
-                    col[k] = (float)(v[i].argb >> (16 - 8 * k) & 255) / 255.0f + shadow[k];
+                    col[k] = (float)(o->argb >> (16 - 8 * k) & 255) / 255.0f + shadow[k];
                 o->argb = pack(col, (uint32_t)(a > 255.0f ? 255.0f : a) << 24);
             }
             float sx = focal * o->x, sy = focal_y * o->y, z = o->z;

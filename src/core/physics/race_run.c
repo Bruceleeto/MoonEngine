@@ -999,8 +999,7 @@ static int load_course(gt4_race_run *run, gt4_vol *vol, const char *name, char *
     uint8_t *crs, *adf;
     gt4_course co;
     uint32_t size, rw, ad;
-    snprintf(path, sizeof path, "/crs/%s", name);
-    crs = gt4_vol_read(vol, path, &n);
+    crs = gt4_vol_read_course(vol, name, &n);
     snprintf(path, sizeof path, "/crs/%s.ad", name);
     adf = gt4_vol_read(vol, path, &an);
     if (!crs || !adf || an < 24 || !gt4_course_open(&co, crs, n)) {

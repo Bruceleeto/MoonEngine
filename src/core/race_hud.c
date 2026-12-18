@@ -451,7 +451,7 @@ void race_hud_set_course(race_hud *h, const char *course)
     h->suggested_last = 0;
     h->msg = NULL;
     snprintf(path, sizeof path, "/crs/%s", course);
-    d = gt4_vol_read(h->vol, path, &size);
+    d = gt4_vol_read_course(h->vol, course, &size);
     if (!d || size < 0x100) {
         free(d);
         return;

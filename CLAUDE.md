@@ -173,12 +173,16 @@ renderer, and an offline asset converter.
 The user's order: everything in and converted by `make assets` first, then RAM,
 speed, and audio last.
 
-- Courses: all 110 convert. 97 race in 32 MB; 13 run only with DCSIM_MEGS=64,
-  their meshes are too big (13-27 MB files): assisi, grandcanyon, paris_rally,
-  tahiti_maze (and their r_ reverses), nurburgring, sarthe, sarthe24,
-  sarthe_old, sarthe_old24. Vertices are 24 bytes; pack them.
+- Courses: all 110 convert and race in 32 MB (a hard requirement: the PS2 had
+  that; the goal is 16). Their files are packed (`DCM_PACKED`, `dcm.h`): 12-byte
+  vertices on a grid of 1/256 m, colours in a table, groups of at most 250 m,
+  strips remade where that is shorter (`pack_set`). `<course>.crs` beside each
+  is the game's course file without its models, for the HUD and the physics
+  (`gt4_vol_read_course`). Leaving a race frees its course before the menu
+  loads (`race_game_drop_view`). Tightest: nurburgring, 28.0 of 29.4 MB.
 - Textures that do not fit in VRAM: ss_shibuya 134, assisi 55, infineon 28,
-  hongkong 7, montecarlo 4. Grand Valley peaks at 29.3 of 29.4 MB.
+  hongkong 7, montecarlo 4. In any race the HUD's and pause menu's images may
+  not fit either (Tsukuba: 3 KB free).
 - Menus: every project's Root page opened one by one without a crash, GT mode's
   too; setting and photo_shoot need a garage car (the PC refuses as well) and
   are untested, as is a whole career (buy, tune, race, save).

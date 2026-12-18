@@ -642,6 +642,7 @@ static int reflectivity(const gt4_model *m, int t, float out[3])
     return -1;
 }
 
+enum { GROUP_METRES = 250 }; /* a longer group is split: 65536 steps of 1/256 m */
 static int use_material(set_out *o, const gt4_vertex *v, float scale)
 {
     dcm_mat k = {.shine = v->shine, .scale = scale};
@@ -761,7 +762,15 @@ static void build_set(const gt4_model *m, int what, set_out *o)
             memcpy(nrm[2], sn, 4);
         }
         /* a new group where the source model changes */
-        if (tri->source_model != model || !o->ng) {
+        int far = 0; /* too long for its grid */
+        for (int k = 0; k < 3 && o->ng && what == SET_COURSE; k++) {
+            float lo = fminf((&in[0].x)[k], fminf((&in[1].x)[k], (&in[2].x)[k])),
+                  hi = fmaxf((&in[0].x)[k], fmaxf((&in[1].x)[k], (&in[2].x)[k]));
+            const dcm_group *g = &o->g[o->ng - 1];
+            far |= g->hi[k] - g->lo[k] <= GROUP_METRES && hi - lo <= GROUP_METRES &&
+                   fmaxf(hi, g->hi[k]) - fminf(lo, g->lo[k]) > GROUP_METRES;
+        }
+        if (tri->source_model != model || !o->ng || far) {
             model = tri->source_model;
             dcm_group *g = &o->g[o->ng++];
             g->first_strip = o->ns;
@@ -1090,6 +1099,256 @@ static void print_stats(const gt4_model *m, const char *what)
     free(cls);
 }
 
+/* ---- packing a course's sets ------------------------------------------------ */
+
+typedef struct {
+    int v[3], used;
+    int next[3]; /* the next triangle with edge k's hash */
+} strip_tri;
+
+static uint32_t hash_bytes(const void *p, size_t n)
+{
+    uint32_t h = 2166136261u;
+    for (const uint8_t *b = p; n--; b++)
+        h = (h ^ *b) * 16777619u;
+    return h ^ h >> 15;
+}
+
+typedef struct {
+    strip_tri *t;
+    int n, *head, *vert_of; /* vert_of: strip vertices under way */
+    uint32_t mask;
+    int either; /* two-sided: an edge fits both ways */
+} strip_job;
+
+static int edge_slot(const strip_job *j, int a, int b)
+{
+    uint32_t h = (uint32_t)a * 73856093u ^ (uint32_t)b * 19349663u;
+    return (int)((h ^ h >> 16) & j->mask);
+}
+
+/* an unused triangle with the directed edge a, b; its third vertex in *c */
+static int find_tri(const strip_job *j, int a, int b, int mark, int *c)
+{
+    for (int flip = 0; flip <= j->either; flip++) {
+        int x = flip ? b : a, y = flip ? a : b;
+        for (int e = j->head[edge_slot(j, x, y)]; e >= 0; e = j->t[e / 3].next[e % 3]) {
+            const strip_tri *t = &j->t[e / 3];
+            int k = e % 3;
+            if (t->used != 1 && t->used != mark && t->v[k] == x && t->v[(k + 1) % 3] == y) {
+                *c = t->v[(k + 2) % 3];
+                return e / 3;
+            }
+        }
+    }
+    return -1;
+}
+
+/* the strip from triangle t turned by r, its triangles marked; out NULL: only how long */
+static int grow(strip_job *j, int t, int r, int mark, int *out)
+{
+    int a = j->t[t].v[(r + 1) % 3], b = j->t[t].v[(r + 2) % 3], n = 3, c;
+    if (out)
+        out[0] = j->t[t].v[r], out[1] = a, out[2] = b;
+    j->t[t].used = mark;
+    while (n < 4000 && (t = n & 1 ? find_tri(j, b, a, mark, &c) : find_tri(j, a, b, mark, &c)) >= 0) {
+        j->t[t].used = mark;
+        if (out)
+            out[n] = c;
+        n++;
+        a = b;
+        b = c;
+    }
+    return n;
+}
+
+/* Longer strips for the run of strips from..to of one kind: the same triangles in
+   another order. Writes over them; returns how many strips and *nv vertices. */
+static int restrip(dcm_strip *s, int count, dcm_vert *v, int nv, int *out_nv)
+{
+    dcm_strip key = s[0];
+    int max = nv - 2 * count, ns = 0, at = 0, n = 0, slots = 64;
+    while (slots < max * 4)
+        slots <<= 1;
+    dcm_vert *uniq = malloc(sizeof *uniq * (size_t)nv), *made = malloc(sizeof *made * (size_t)max * 3 + 1);
+    int *id = malloc(sizeof *id * (size_t)nv), *table = malloc(sizeof *table * (size_t)slots),
+        *seq = malloc(sizeof *seq * ((size_t)max + 4)), *lens = malloc(sizeof *lens * ((size_t)max + 1)),
+        nu = 0;
+    strip_job j = {.t = calloc((size_t)max + 1, sizeof *j.t), .head = malloc(sizeof *j.head * (size_t)slots),
+                   .mask = (uint32_t)slots - 1, .either = !(key.flags & DCM_STRIP_CULL)};
+    if (!uniq || !made || !id || !table || !seq || !lens || !j.t || !j.head)
+        exit(1);
+    memset(table, -1, sizeof *table * (size_t)slots);
+    memset(j.head, -1, sizeof *j.head * (size_t)slots);
+    for (int i = 0; i < nv; i++) {
+        uint32_t h = hash_bytes(&v[i], sizeof v[i]) & j.mask;
+        while (table[h] >= 0 && memcmp(&uniq[table[h]], &v[i], sizeof v[i]))
+            h = (h + 1) & j.mask;
+        if (table[h] < 0) {
+            table[h] = nu;
+            uniq[nu++] = v[i];
+        }
+        id[i] = table[h];
+    }
+    for (int k = 0, first = 0; k < count; first += s[k++].len)
+        for (int i = 0; i + 2 < s[k].len; i++) {
+            int a = id[first + i + (i & 1)], b = id[first + i + !(i & 1)], c = id[first + i + 2];
+            if (!memcmp(&uniq[a], &uniq[b], 12) || !memcmp(&uniq[b], &uniq[c], 12) ||
+                !memcmp(&uniq[a], &uniq[c], 12))
+                continue; /* no area */
+            j.t[j.n++] = (strip_tri){.v = {a, b, c}};
+        }
+    for (int t = 0; t < j.n; t++)
+        for (int k = 0; k < 3; k++) {
+            int h = edge_slot(&j, j.t[t].v[k], j.t[t].v[(k + 1) % 3]);
+            j.t[t].next[k] = j.head[h];
+            j.head[h] = t * 3 + k;
+        }
+    int mark = 2;
+    for (int round = 0; round < 2; round++) /* from the edges of the surface, then the rest */
+        for (int t = 0; t < j.n; t++) {
+            if (j.t[t].used == 1)
+                continue;
+            int near = 0, c;
+            for (int k = 0; k < 3 && !round; k++) {
+                int e = find_tri(&j, j.t[t].v[(k + 1) % 3], j.t[t].v[k], 1, &c);
+                near += e >= 0 && e != t;
+            }
+            if (!round && near > 1)
+                continue;
+            int best = 0, len = 0;
+            for (int r = 0; r < 3; r++) {
+                int got = grow(&j, t, r, ++mark, NULL);
+                if (got > len)
+                    len = got, best = r;
+            }
+            n = grow(&j, t, best, 1, seq);
+            lens[ns++] = n;
+            for (int i = 0; i < n; i++)
+                made[at++] = uniq[seq[i]];
+        }
+    if (at < nv) {
+        memcpy(v, made, sizeof *made * (size_t)at);
+        for (int i = 0; i < ns; i++) {
+            s[i] = key;
+            s[i].len = (uint16_t)lens[i];
+        }
+    } else /* the game's own were as good */
+        ns = count, at = nv;
+    free(lens);
+    free(uniq), free(made), free(id), free(table), free(seq), free(j.t), free(j.head);
+    *out_nv = at;
+    return ns;
+}
+
+/* Each group onto its grid, its strips made longer, what is not drawn left out. */
+static dcm_grid *pack_set(set_out *o)
+{
+    dcm_grid *grid = calloc(o->ng + 1, sizeof *grid);
+    unsigned ns = 0, nv = 0, ng = 0;
+    /* apart from what is still to be read: a run may come out as more strips */
+    dcm_strip *strips = malloc(sizeof *strips * (o->nv + 1));
+    dcm_vert *verts_out = malloc(sizeof *verts_out * ((size_t)o->nv * 3 + 1));
+    if (!strips || !verts_out)
+        exit(1);
+    for (unsigned gi = 0; grid && gi < o->ng; gi++) {
+        dcm_group g = o->g[gi];
+        dcm_grid *q = &grid[ng];
+        dcm_vert *v = o->v + g.first_vert;
+        float ext = 0, uv = 0;
+        for (int k = 0; k < 3; k++)
+            ext = fmaxf(ext, g.hi[k] - g.lo[k]);
+        for (unsigned i = 0; i < g.nverts; i++)
+            uv = fmaxf(uv, fmaxf(fabsf(v[i].u), fabsf(v[i].v)));
+        q->step = 1 / 256.f;
+        while (ext > q->step * 65000)
+            q->step *= 2;
+        q->uv_step = 1 / 4096.f;
+        while (uv > q->uv_step * 32000)
+            q->uv_step *= 2;
+        for (int k = 0; k < 3; k++)
+            q->origin[k] = floorf(g.lo[k] / q->step) * q->step;
+        for (unsigned i = 0; i < g.nverts; i++) {
+            for (int k = 0; k < 3; k++)
+                (&v[i].x)[k] = q->origin[k] + roundf(((&v[i].x)[k] - q->origin[k]) / q->step) * q->step + 0.f;
+            v[i].u = roundf(v[i].u / q->uv_step) * q->uv_step + 0.f;
+            v[i].v = roundf(v[i].v / q->uv_step) * q->uv_step + 0.f;
+        }
+        unsigned from = ns, vfrom = nv, at = g.first_vert;
+        for (unsigned si = 0; si < g.nstrips;) {
+            const dcm_strip *s = &o->s[g.first_strip + si];
+            unsigned run = 0, verts = 0;
+            while (si + run < g.nstrips && s[run].tex == s->tex && s[run].flags == s->flags &&
+                   s[run].blend == s->blend && s[run].fixed_alpha == s->fixed_alpha)
+                verts += s[run++].len;
+            if (!(s->flags & DCM_STRIP_DEST_ALPHA)) {
+                int made = 0;
+                memcpy(strips + ns, s, run * sizeof *s);
+                memcpy(verts_out + nv, o->v + at, verts * sizeof *o->v);
+                ns += (unsigned)restrip(strips + ns, (int)run, verts_out + nv, (int)verts, &made);
+                nv += (unsigned)made;
+            }
+            at += verts;
+            si += run;
+        }
+        if (ns == from)
+            continue;
+        g.first_strip = from;
+        g.nstrips = ns - from;
+        g.first_vert = vfrom;
+        g.nverts = nv - vfrom;
+        o->g[ng++] = g;
+    }
+    free(o->s);
+    free(o->v);
+    o->s = strips;
+    o->v = verts_out;
+    o->ng = ng;
+    o->ns = ns;
+    o->nv = nv;
+    return grid;
+}
+
+static int write_packed(FILE *f, const set_out *o, const dcm_grid *grid)
+{
+    enum { SLOTS = 1 << 18 };
+    dcm_set ds = {o->ng, o->ns, o->nv, 0};
+    uint32_t *colour = malloc(65536 * 4), n = 0;
+    int *table = malloc(SLOTS * sizeof *table);
+    dcm_pvert *p = malloc(sizeof *p * (o->nv + 1));
+    int ok = colour && table && p;
+    if (ok)
+        memset(table, -1, SLOTS * sizeof *table);
+    for (unsigned gi = 0; ok && gi < o->ng; gi++)
+        for (unsigned i = o->g[gi].first_vert; ok && i < o->g[gi].first_vert + o->g[gi].nverts; i++) {
+            const dcm_vert *v = &o->v[i];
+            uint32_t h = hash_bytes(&v->argb, 4) & (SLOTS - 1);
+            while (table[h] >= 0 && colour[table[h]] != v->argb)
+                h = (h + 1) & (SLOTS - 1);
+            if (table[h] < 0) {
+                if (n == 65536) {
+                    fprintf(stderr, "dcmesh: too many colours\n");
+                    ok = 0;
+                    break;
+                }
+                table[h] = (int)n;
+                colour[n++] = v->argb;
+            }
+            for (int k = 0; k < 3; k++)
+                p[i].p[k] = (uint16_t)lrintf(((&v->x)[k] - grid[gi].origin[k]) / grid[gi].step);
+            p[i].uv[0] = (int16_t)lrintf(v->u / grid[gi].uv_step);
+            p[i].uv[1] = (int16_t)lrintf(v->v / grid[gi].uv_step);
+            p[i].colour = (uint16_t)table[h];
+        }
+    ok = ok && fwrite(&ds, sizeof ds, 1, f) == 1 && fwrite(o->g, sizeof *o->g, o->ng, f) == o->ng &&
+         fwrite(o->s, sizeof *o->s, o->ns, f) == o->ns && fwrite(grid, sizeof *grid, o->ng, f) == o->ng &&
+         fwrite(&n, 4, 1, f) == 1 && fwrite(colour, 4, n, f) == n && fwrite(p, sizeof *p, o->nv, f) == o->nv;
+    free(colour);
+    free(table);
+    free(p);
+    return ok;
+}
+
 static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const char *name,
                      const car_model *car, const dcm_light *light, const tex1_image *env,
                      const uint8_t *lamps, size_t lamp_size, const uint8_t *vision,
@@ -1105,7 +1364,8 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
         fprintf(stderr, "dcmesh: cannot write %s\n", out);
         return 0;
     }
-    dcm_header h = {.magic = DCM_MAGIC};
+    int packed = lamp_size > 0; /* a course */
+    dcm_header h = {.magic = packed ? DCM_PACKED : DCM_MAGIC};
     if (car) {
         h.ncam = (uint32_t)(car->cam_points < DCM_CAM_POINTS ? car->cam_points : DCM_CAM_POINTS);
         memcpy(h.cam_point, car->cam_point, h.ncam * sizeof h.cam_point[0]);
@@ -1149,14 +1409,20 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
     static const char *names[DCM_SETS] = {"world", "far", "sky", "glow"};
     for (int s = 0; s < DCM_SETS && ok; s++) {
         set_out *q = &o[s];
+        unsigned before = q->nv;
+        dcm_grid *grid = packed ? pack_set(q) : NULL;
         dcm_set ds = {q->ng, q->ns, q->nv, q->nm};
-        ok = fwrite(&ds, sizeof ds, 1, f) == 1 && fwrite(q->g, sizeof *q->g, q->ng, f) == q->ng &&
+        if (packed)
+            ok = grid && write_packed(f, q, grid);
+        else
+            ok = fwrite(&ds, sizeof ds, 1, f) == 1 && fwrite(q->g, sizeof *q->g, q->ng, f) == q->ng &&
              fwrite(q->s, sizeof *q->s, q->ns, f) == q->ns && fwrite(q->v, sizeof *q->v, q->nv, f) == q->nv;
         if (ok && q->nm)
             ok = fwrite(q->n, sizeof *q->n, q->nv, f) == q->nv && fwrite(q->m, sizeof *q->m, q->nm, f) == q->nm;
         if (sets[s])
-            fprintf(stderr, "dcmesh: %s %s: %d triangles -> %u strips, %u vertices, %u groups\n",
-                    name, names[s], sets[s]->count, q->ns, q->nv, q->ng);
+            fprintf(stderr, "dcmesh: %s %s: %d triangles -> %u strips, %u vertices (%u before), %u groups\n",
+                    name, names[s], sets[s]->count, q->ns, q->nv, before, q->ng);
+        free(grid);
         free(q->g);
         free(q->s);
         free(q->v);
@@ -1433,18 +1699,18 @@ static int convert_paints(gt4_vol *vol, const char *label, const char *dir)
     return ok;
 }
 
-static uint8_t *lamp_block(const uint8_t *data, size_t size, const gt4_course *c, size_t *n)
+static uint8_t *keep_blocks(const uint8_t *data, size_t size, const gt4_course *c,
+                            const uint32_t slot[5], int needed, size_t *n)
 {
     enum { WORLD = 0x100, FIRST = 0x180, KEPT = 5 };
-    static const uint32_t slot[KEPT] = {0x80, 0xb0, 0xc0, 0xd0, 0xd4};
     uint32_t from[KEPT], bytes[KEPT], to[KEPT], rw = (uint32_t)c->runway, rw_at = FIRST;
     uint32_t rw_size = rd32(data + rw + 8);
     *n = 0;
-    if (!rd32(data + 0x80) || rw_size > size - rw)
+    if ((needed && !rd32(data + 0x80)) || rw_size > size - rw)
         return NULL;
     for (int k = 0; k < KEPT; k++) { /* each to the next block */
         uint32_t end = (uint32_t)size;
-        from[k] = rd32(data + slot[k]);
+        from[k] = slot[k] ? rd32(data + slot[k]) : 0;
         bytes[k] = to[k] = 0;
         if (!from[k] || from[k] >= size)
             continue;
@@ -1458,7 +1724,7 @@ static uint8_t *lamp_block(const uint8_t *data, size_t size, const gt4_course *c
         rw_at = (rw_at + bytes[k] + 31) & ~31u;
         fprintf(stderr, "dcmesh: block +%02x: %u bytes\n", slot[k], bytes[k]);
     }
-    if (!bytes[0])
+    if (needed && !bytes[0])
         return NULL;
     uint8_t *b = calloc(1, rw_at + ((rw_size + 3) & ~3u));
     if (!b)
@@ -1466,6 +1732,8 @@ static uint8_t *lamp_block(const uint8_t *data, size_t size, const gt4_course *c
     uint32_t world = WORLD;
     memcpy(b + 0x04, &world, 4);
     for (int k = 0; k < KEPT; k++) {
+        if (!bytes[k])
+            continue;
         memcpy(b + slot[k], &to[k], 4);
         memcpy(b + to[k], data + from[k], bytes[k]);
     }
@@ -1710,7 +1978,23 @@ int main(int argc, char **argv)
             light.time_zone, light.glow_alpha, light.env_color[0], light.env_color[1], light.fog_distance, light.fog_max,
             light.fog_rgb[0], light.fog_rgb[1], light.fog_rgb[2]);
     size_t lamp_size = 0;
-    uint8_t *lamps = lamp_block(data, size, &course, &lamp_size);
+    static const uint32_t lamp_slots[5] = {0x80, 0xb0, 0xc0, 0xd0, 0xd4},
+                          /* the HUD's map and logo, the cones: gt4_vol_read_course */
+                          race_slots[5] = {0x84, 0xbc, 0xc4};
+    uint8_t *lamps = keep_blocks(data, size, &course, lamp_slots, 1, &lamp_size);
+    size_t race_size = 0;
+    uint8_t *race = keep_blocks(data, size, &course, race_slots, 0, &race_size);
+    char race_path[600];
+    snprintf(race_path, sizeof race_path, "%s", argv[3]);
+    char *dot = strrchr(race_path, '.');
+    if (dot)
+        strcpy(dot, ".crs");
+    FILE *rf = race && dot ? fopen(race_path, "wb") : NULL;
+    if (!rf || fwrite(race, 1, race_size, rf) != race_size || fclose(rf)) {
+        fprintf(stderr, "dcmesh: cannot write %s\n", race_path);
+        return 1;
+    }
+    free(race);
     fprintf(stderr, "dcmesh: lamp block %lu bytes\n", (unsigned long)lamp_size);
     int ok = write_dcm(argv[3], sets, argv[2], NULL, &light, &env, lamps, lamp_size,
                        vision_size ? data + vision_at : NULL, vision_size);

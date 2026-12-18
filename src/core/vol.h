@@ -24,6 +24,9 @@ size_t gt4_vol_count(const gt4_vol *v);
 /* Reads a whole file, e.g. "/advertise/us/main.img". Returns a malloc'd
    buffer (free with free()) and its size, or NULL if not found or broken. */
 uint8_t *gt4_vol_read(gt4_vol *v, const char *path, size_t *size);
+/* /crs/<name>. On the Dreamcast make assets' copy without the models, its
+   blocks moved together: the header, runway, HUD map and logo, and cones. */
+uint8_t *gt4_vol_read_course(gt4_vol *v, const char *name, size_t *size);
 /* The volume's own copy, no mod overlay (make assets). */
 uint8_t *gt4_vol_read_disc(gt4_vol *v, const char *path, size_t *size);
 /* The file the loaders of CORE.GT4's tables unpack. The Dreamcast has not the
