@@ -23,7 +23,7 @@
 #define MOON_DCM_H
 #include <stdint.h>
 
-#define DCM_MAGIC 0x354d4344u /* "DCM5" */
+#define DCM_MAGIC 0x364d4344u /* "DCM6" */
 #define DCM_CAM_POINTS 7 /* views 0 (bumper), 1 (chase) .. 6 (roof) */
 enum { DCM_WORLD, DCM_FAR, DCM_SKY, DCM_SETS };
 /* a car's other sets: the dark patch under it, and the shape that is laid
@@ -58,6 +58,7 @@ typedef struct {
     uint16_t w, h;      /* powers of two, 8..256 */
     uint32_t tint;      /* average colour, ARGB, for when it is not in VRAM */
     uint32_t size;      /* bytes of .dt file that follow (a multiple of 32) */
+    uint32_t clamp;     /* 1: u stops at the edges instead of repeating, 2: v */
 } dcm_texture;
 
 typedef struct {

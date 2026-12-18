@@ -27,7 +27,7 @@ typedef struct {
     pvr_ptr_t vram;      /* NULL: not in VRAM, the tint stands in */
     uint32_t tint;
     uint16_t w, h;
-    uint8_t mip, nvar;
+    uint8_t mip, nvar, clamp;
     uint32_t mode2_size, mode3; /* the .dt's size bits and format word */
     struct {
         uint16_t key;    /* pass | src << 2 | dst << 5 | cull << 8, + 1 */
@@ -117,6 +117,9 @@ static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst,
     if (t->vram) {
         pvr_poly_cxt_txr(&cxt, lists[pass], PVR_TXRFMT_RGB565 | PVR_TXRFMT_TWIDDLED, t->w, t->h,
                          t->vram, PVR_FILTER_BILINEAR);
+        cxt.txr.uv_clamp = t->clamp == 3 ? PVR_UVCLAMP_UV
+                           : t->clamp == 2 ? PVR_UVCLAMP_V
+                           : t->clamp == 1 ? PVR_UVCLAMP_U : PVR_UVCLAMP_NONE;
         if (t->mip) {
             cxt.txr.mipmap = PVR_MIPMAP_ENABLE;
             cxt.txr.mipmap_bias = PVR_MIPBIAS_NORMAL;
@@ -233,6 +236,7 @@ dc_course *dc_course_load(const char *path)
         x->w = t.w;
         x->h = t.h;
         x->mip = (uint8_t)mip;
+        x->clamp = (uint8_t)t.clamp;
         x->mode2_size = pvr_type & 0x3Fu;
         x->mode3 = (pvr_type & 0xFC000000u) | (0x1ffffffu & (uint32_t)(addr >> 3));
     }

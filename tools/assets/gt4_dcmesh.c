@@ -99,6 +99,24 @@ static int write_tga(const char *path, const uint8_t *rgba, int w, int h)
 /* Resample to powers of two, find the tint, start pvrtex unless cached. */
 enum { TEX_SOLID, TEX_CUT, TEX_BLEND };
 
+/* Texture coordinates are of the stored power-of-two texture, of which the
+   image may be a part (its clamp region): of the image, as it is converted. */
+static float image_u(const tex1_image *im, float u)
+{
+    return im->tex_w > 0 && im->width > 0 ? u * (float)im->tex_w / (float)im->width : u;
+}
+static float image_v(const tex1_image *im, float v)
+{
+    return im->tex_h > 0 && im->height > 0 ? v * (float)im->tex_h / (float)im->height : v;
+}
+
+/* The texel a coordinate of the image falls on: wrap 1 and 2 clamp. */
+static int texel_at(float u, int size, int wrap)
+{
+    int x = (int)((wrap == 1 || wrap == 2 ? u : u - floorf(u)) * (float)size);
+    return x < 0 ? 0 : x >= size ? size - 1 : x;
+}
+
 /* How much brighter the texture can be stored: up to 2 (GT4 authors course
    textures at half intensity), letting one texel in 200 clip. */
 static float tex_gain(const tex1_image *im)
@@ -165,6 +183,7 @@ static int tex_start(const tex1_image *im, int mode, int func, int ref, float ga
         }
     j->t.w = (uint16_t)w;
     j->t.h = (uint16_t)h;
+    j->t.clamp = (uint32_t)((im->wrap_u == 1 || im->wrap_u == 2) | (im->wrap_v == 1 || im->wrap_v == 2) << 1);
     j->t.tint = n ? argb((float)(sum[0] / n / 255), (float)(sum[1] / n / 255),
                          (float)(sum[2] / n / 255), 1)
                   : 0xff808080u;
@@ -331,9 +350,8 @@ static int reflectivity(const gt4_model *m, int t, float out[3])
             for (int step = 1; step <= 4; step++) { /* from near the corner toward the middle */
                 float w = step * 0.12f;
                 float u = q->v[at[j]].uv[0] * (1 - w) + cu * w, v = q->v[at[j]].uv[1] * (1 - w) + cv * w;
-                int x = (int)((u - floorf(u)) * (float)im->width), y = (int)((v - floorf(v)) * (float)im->height);
-                x = x >= im->width ? im->width - 1 : x;
-                y = y >= im->height ? im->height - 1 : y;
+                int x = texel_at(image_u(im, u), im->width, im->wrap_u),
+                    y = texel_at(image_v(im, v), im->height, im->wrap_v);
                 int i = y * im->width + x;
                 int a = im->native_alpha ? im->native_alpha[i] : (im->rgba[i * 4 + 3] + 1) / 2;
                 if (r->state.destination_test && (a >> 7) != r->state.destination_bit)
@@ -450,7 +468,8 @@ static void build_set(const gt4_model *m, int what, set_out *o)
                untextured: the PS2 vertex colour as is; a car's flat ones
                are the colour itself */
             float s = what != SET_COURSE ? 1 / gain : textured ? 2.0f / gain : 1.0f;
-            in[j] = (dcm_vert){v->p[0], v->p[1], v->p[2], v->uv[0], v->uv[1],
+            in[j] = (dcm_vert){v->p[0], v->p[1], v->p[2], im ? image_u(im, v->uv[0]) : v->uv[0],
+                               im ? image_v(im, v->uv[1]) : v->uv[1],
                                argb(v->rgb[0] * s, v->rgb[1] * s, v->rgb[2] * s,
                                     env ? shine[j] : v->alpha > 1 ? 1 : v->alpha)};
             float len = sqrtf(v->normal[0] * v->normal[0] + v->normal[1] * v->normal[1] +
@@ -686,9 +705,8 @@ static void shade(const gt4_model *m, const gt4_triangle *t, float u, float v, f
     out[3] = a->alpha * w + b->alpha * u + c->alpha * v;
     if (im && im->rgba) {
         float s = a->uv[0] * w + b->uv[0] * u + c->uv[0] * v, r = a->uv[1] * w + b->uv[1] * u + c->uv[1] * v;
-        int x = (int)((s - floorf(s)) * (float)im->width), y = (int)((r - floorf(r)) * (float)im->height);
-        const uint8_t *p = im->rgba + ((y < im->height ? y : im->height - 1) * im->width +
-                                       (x < im->width ? x : im->width - 1)) * 4;
+        const uint8_t *p = im->rgba + (texel_at(image_v(im, r), im->height, im->wrap_v) * im->width +
+                                       texel_at(image_u(im, s), im->width, im->wrap_u)) * 4;
         for (int k = 0; k < 4; k++)
             out[k] *= p[k] / 255.0f;
     }
