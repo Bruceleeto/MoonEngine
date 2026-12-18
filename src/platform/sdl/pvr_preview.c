@@ -17,17 +17,22 @@
 #define VERTEX_BYTES (8u * 1024 * 1024)
 #define MAX_VERTS (VERTEX_BYTES / sizeof(pvr_vertex_t) - 64)
 
+/* The decoder's triangles joined back into strips: triangle n of a strip
+   is vertices n, n+1, n+2, so it costs one vertex, not three. */
 struct pvr_preview_mesh {
     int count;           /* triangles */
-    float (*p)[3];       /* 3 per triangle */
-    uint32_t *argb;      /* 3 per triangle */
+    int nverts, nstrips;
+    float (*p)[3];       /* strip vertices, strip after strip */
+    uint32_t *argb;
+    int *len;            /* vertices in each strip (>= 3) */
+    int *tex;            /* each strip's texture (for when textures come) */
     float lo[3], hi[3];  /* bounds */
 };
 
 static int state; /* 0 not tried, 1 on, -1 off */
 static int recording; /* inside the main view (pvr_preview_pass) */
 static pvr_vertex_t *verts;
-static unsigned nverts, dropped, draws;
+static unsigned nverts, dropped, draws, strips;
 static pvr_poly_hdr_t header;
 
 /* The preview window must not leave its own context current: the game's GL
@@ -106,6 +111,17 @@ static void texture_average(const tex1_image *t, float out[3])
         out[k] = n ? (float)(sum[k] / n / 255.0) : 1.0f;
 }
 
+/* One vertex as the preview keeps it. */
+typedef struct {
+    float p[3];
+    uint32_t argb;
+} mesh_vert;
+
+static int same_vert(const mesh_vert *a, const mesh_vert *b)
+{
+    return !memcmp(a->p, b->p, sizeof a->p) && a->argb == b->argb;
+}
+
 pvr_preview_mesh *pvr_preview_mesh_create(const gt4_model *m)
 {
     if (!m || m->count <= 0 || !pvr_preview_on())
@@ -114,9 +130,14 @@ pvr_preview_mesh *pvr_preview_mesh_create(const gt4_model *m)
     if (!pm)
         return NULL;
     pm->count = m->count;
+    /* worst case: every triangle its own strip */
     pm->p = malloc(sizeof *pm->p * 3 * (size_t)m->count);
     pm->argb = malloc(sizeof *pm->argb * 3 * (size_t)m->count);
-    if (!pm->p || !pm->argb) {
+    pm->len = malloc(sizeof *pm->len * (size_t)m->count);
+    pm->tex = malloc(sizeof *pm->tex * (size_t)m->count);
+    float (*avg)[3] = calloc((size_t)(m->ntextures > 0 ? m->ntextures : 1), sizeof *avg);
+    if (!pm->p || !pm->argb || !pm->len || !pm->tex || !avg) {
+        free(avg);
         pvr_preview_mesh_free(pm);
         return NULL;
     }
@@ -124,26 +145,66 @@ pvr_preview_mesh *pvr_preview_mesh_create(const gt4_model *m)
         pm->lo[k] = INFINITY;
         pm->hi[k] = -INFINITY;
     }
-    float (*avg)[3] = calloc((size_t)(m->ntextures > 0 ? m->ntextures : 1), sizeof *avg);
-    for (int i = 0; avg && i < m->ntextures; i++)
+    for (int i = 0; i < m->ntextures; i++)
         texture_average(&m->textures[i], avg[i]);
-    for (int t = 0; t < m->count; t++)
+    mesh_vert a = {{0}}, b = {{0}}; /* the open strip's last two vertices */
+    for (int t = 0; t < m->count; t++) {
+        const gt4_triangle *tri = &m->triangles[t];
+        int tex = tri->texture;
+        mesh_vert in[3];
         for (int j = 0; j < 3; j++) {
-            const gt4_triangle *tri = &m->triangles[t];
             const gt4_vertex *v = &tri->v[j];
             float rgb[3];
-            int tex = tri->texture;
-            for (int k = 0; k < 3; k++)
-                rgb[k] = v->rgb[k] * 2.0f *
-                         (avg && tex >= 0 && tex < m->ntextures ? avg[tex][k] : 0.5f);
-            memcpy(pm->p[t * 3 + j], v->p, sizeof v->p);
-            pm->argb[t * 3 + j] = pack(rgb, 1.0f);
             for (int k = 0; k < 3; k++) {
+                rgb[k] = v->rgb[k] * 2.0f * (tex >= 0 && tex < m->ntextures ? avg[tex][k] : 0.5f);
                 pm->lo[k] = v->p[k] < pm->lo[k] ? v->p[k] : pm->lo[k];
                 pm->hi[k] = v->p[k] > pm->hi[k] ? v->p[k] : pm->hi[k];
             }
+            memcpy(in[j].p, v->p, sizeof v->p);
+            in[j].argb = pack(rgb, 1.0f);
         }
+        /* continues the open strip if it holds its last two vertices and one
+           new one (any winding: culling is off) */
+        int fresh = -1;
+        if (pm->nstrips && pm->tex[pm->nstrips - 1] == tex) {
+            int has_a = 0, has_b = 0;
+            for (int j = 0; j < 3; j++) {
+                if (!has_a && same_vert(&in[j], &a))
+                    has_a = 1;
+                else if (!has_b && same_vert(&in[j], &b))
+                    has_b = 1;
+                else
+                    fresh = j;
+            }
+            if (!has_a || !has_b)
+                fresh = -1;
+        }
+        if (fresh >= 0) {
+            memcpy(pm->p[pm->nverts], in[fresh].p, sizeof in[fresh].p);
+            pm->argb[pm->nverts++] = in[fresh].argb;
+            pm->len[pm->nstrips - 1]++;
+            a = b;
+            b = in[fresh];
+            continue;
+        }
+        for (int j = 0; j < 3; j++) {
+            memcpy(pm->p[pm->nverts], in[j].p, sizeof in[j].p);
+            pm->argb[pm->nverts++] = in[j].argb;
+        }
+        pm->len[pm->nstrips] = 3;
+        pm->tex[pm->nstrips++] = tex;
+        a = in[1];
+        b = in[2];
+    }
     free(avg);
+    static unsigned long long all_tris, all_verts;
+    all_tris += (unsigned)m->count;
+    all_verts += (unsigned)pm->nverts;
+    if (getenv("MOON_PVR_TRACE") || m->count > 20000)
+        fprintf(stderr, "pvr preview: mesh %d triangles -> %d strips, %d vertices "
+                        "(%.2f a triangle; all meshes so far %.2f)\n",
+                m->count, pm->nstrips, pm->nverts, (double)pm->nverts / m->count,
+                (double)all_verts / all_tris);
     return pm;
 }
 
@@ -153,6 +214,8 @@ void pvr_preview_mesh_free(pvr_preview_mesh *pm)
         return;
     free(pm->p);
     free(pm->argb);
+    free(pm->len);
+    free(pm->tex);
     free(pm);
 }
 
@@ -312,15 +375,48 @@ void pvr_preview_draw(const pvr_preview_mesh *pm, const void *view_)
             return;
     }
     draws++;
-    float scale = v->unlit && v->color_scale > 0 ? v->color_scale : 1.0f;
-    for (int t = 0; t < pm->count; t++) {
-        cam_vert c[3];
-        for (int j = 0; j < 3; j++) {
-            to_camera(v, pm->p[t * 3 + j], &c[j]);
-            c[j].argb = pm->argb[t * 3 + j];
-            (void)scale;
+    static cam_vert *c;
+    static int cap;
+    const float (*p)[3] = (const float (*)[3])pm->p;
+    const uint32_t *argb = pm->argb;
+    for (int s = 0; s < pm->nstrips; s++) {
+        int n = pm->len[s];
+        if (n > cap) {
+            cam_vert *nc = realloc(c, sizeof *c * (size_t)n);
+            if (!nc)
+                return;
+            c = nc;
+            cap = n;
         }
-        triangle(c, near);
+        /* each vertex transformed once, shared by up to three triangles */
+        int all_in = 1, left = 1, right = 1, top = 1, bottom = 1;
+        for (int j = 0; j < n; j++) {
+            to_camera(v, p[j], &c[j]);
+            c[j].argb = argb[j];
+            float sx = fx_ * c[j].x, sy = fy_ * c[j].y, z = c[j].z;
+            all_in &= z >= near;
+            left &= sx < -320.0f * z;
+            right &= sx > 320.0f * z;
+            top &= sy > 240.0f * z;
+            bottom &= sy < -240.0f * z;
+        }
+        p += n;
+        argb += n;
+        if (left | right | top | bottom)
+            continue;
+        if (all_in) {
+            if (nverts + (unsigned)n > MAX_VERTS) {
+                dropped += (unsigned)n - 2;
+                continue;
+            }
+            strips++;
+            for (int j = 0; j < n; j++)
+                emit(&c[j], j == n - 1);
+            continue;
+        }
+        /* crosses the near plane: triangle by triangle, clipped */
+        for (int j = 0; j + 2 < n; j++)
+            triangle(&c[j], near);
     }
 }
 
@@ -354,9 +450,9 @@ void pvr_preview_frame(void)
         }
     }
     if (++frames % 30 == 0)
-        fprintf(stderr, "pvr preview: %u draws, %u vertices, %u triangles dropped, farthest %.0f\n",
-                draws, nverts, dropped, max_z);
-    nverts = dropped = draws = 0;
+        fprintf(stderr, "pvr preview: %u draws, %u strips, %u vertices, %u triangles dropped, farthest %.0f\n",
+                draws, strips, nverts, dropped, max_z);
+    nverts = dropped = draws = strips = 0;
     max_z = 0;
     depth_scale = 1.0f;
     {
