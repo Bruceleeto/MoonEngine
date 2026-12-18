@@ -8,6 +8,7 @@
  */
 #include "dc_render.h"
 #include "dcm.h"
+#include "race_camera.h"
 
 #include <dc/pvr.h>
 #include <math.h>
@@ -512,29 +513,9 @@ void dc_render_end(void)
 
 void dc_chase_cam(const float pos[3], const float rot[9], dc_cam *cam)
 {
-    /* the car faces -z in its own frame; rot is row-major, world = rot * model */
-    float fwd[3] = {-rot[2], -rot[5], -rot[8]};
-    float flat = sqrtf(fwd[0] * fwd[0] + fwd[2] * fwd[2]);
-    if (flat < 1e-4f)
-        flat = 1;
-    fwd[0] /= flat;
-    fwd[2] /= flat;
-    fwd[1] = 0;
-    float target[3] = {pos[0], pos[1] + 1.0f, pos[2]};
-    cam->eye[0] = pos[0] - fwd[0] * 6.0f;
-    cam->eye[1] = pos[1] + 2.2f;
-    cam->eye[2] = pos[2] - fwd[2] * 6.0f;
-    float f[3] = {target[0] - cam->eye[0], target[1] - cam->eye[1], target[2] - cam->eye[2]};
-    float l = sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
-    for (int k = 0; k < 3; k++)
-        cam->f[k] = f[k] / l;
-    /* right = forward x up(0,1,0), up = right x forward */
-    float r[3] = {-cam->f[2], 0, cam->f[0]};
-    l = sqrtf(r[0] * r[0] + r[2] * r[2]);
-    for (int k = 0; k < 3; k++)
-        cam->r[k] = r[k] / l;
-    cam->u[0] = cam->r[1] * cam->f[2] - cam->r[2] * cam->f[1];
-    cam->u[1] = cam->r[2] * cam->f[0] - cam->r[0] * cam->f[2];
-    cam->u[2] = cam->r[0] * cam->f[1] - cam->r[1] * cam->f[0];
-    cam->focal = 240.0f / tanf(22.5f * 3.14159265f / 180.0f); /* 45 degrees vertical */
+    /* the PC race view's camera and field of view (race_camera.h) */
+    float target[3];
+    race_chase_camera(pos, rot, 0, RACE_CAMERA_DISTANCE, cam->eye, target);
+    race_look_at(cam->eye, target, cam->r, cam->u, cam->f);
+    cam->focal = 240.0f / tanf(RACE_CAMERA_FOV_Y / 2 * 3.14159265f / 180.0f);
 }

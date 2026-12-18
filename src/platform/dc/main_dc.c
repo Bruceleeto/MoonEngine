@@ -20,6 +20,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <string.h>
 
 KOS_INIT_FLAGS(INIT_DEFAULT);
@@ -56,6 +57,45 @@ static int start_pressed(void)
     maple_device_t *dev = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
     cont_state_t *pad = dev ? (cont_state_t *)maple_dev_status(dev) : NULL;
     return pad && (pad->buttons & CONT_START);
+}
+
+#define SHOT_DIR "/pc/shots"
+
+/* Writes the frame just drawn to SHOT_DIR/dc_<frame>.ppm: waits for the
+   PVR to finish it and for the display to show it, then reads the buffer
+   the display is scanning (FB_R_SOF1) as 640x480 RGB565. */
+static void shoot(int frame)
+{
+    pvr_wait_ready();
+    vid_waitvbl();
+    vid_waitvbl();
+    uint32_t sof = *(volatile uint32_t *)0xa05f8050 & 0x00fffffc;
+    const uint16_t *fb = (const uint16_t *)(0xa5000000u | sof);
+    int w = vid_mode->width, h = vid_mode->height;
+    uint8_t *rgb = malloc((size_t)w * 3);
+    char path[64];
+    snprintf(path, sizeof path, SHOT_DIR "/dc_%04d.ppm", frame);
+    FILE *f = fopen(path, "wb");
+    if (!f || !rgb) {
+        printf("shot: cannot write %s\n", path);
+        free(rgb);
+        if (f)
+            fclose(f);
+        return;
+    }
+    fprintf(f, "P6\n%d %d\n255\n", w, h);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            uint16_t p = fb[y * w + x];
+            rgb[x * 3] = (uint8_t)((p >> 11) << 3 | (p >> 13));
+            rgb[x * 3 + 1] = (uint8_t)((p >> 5 & 63) << 2 | (p >> 9 & 3));
+            rgb[x * 3 + 2] = (uint8_t)((p & 31) << 3 | (p >> 2 & 7));
+        }
+        fwrite(rgb, 3, (size_t)w, f);
+    }
+    fclose(f);
+    free(rgb);
+    printf("shot: %s\n", path);
 }
 
 int main(int argc, char **argv)
@@ -115,6 +155,9 @@ int main(int argc, char **argv)
     uint32_t player = gt4_race_run_car(run, 0);
     gt4_phys_pad = (gt4_phys_pads){&player, idle_pad, wheel, vibration};
 
+    /* frame dumps for comparing with the PC: only when /pc/shots exists */
+    struct stat sb;
+    int shots = stat(SHOT_DIR, &sb) == 0;
     uint64_t phys_us = 0, draw_us = 0, last = timer_us_gettime64();
     for (int frame = 0; !frames || frame < frames; frame++) {
         if (start_pressed())
@@ -135,6 +178,8 @@ int main(int argc, char **argv)
                     dc_render_model(car_mesh[i], pos, rot);
             dc_render_end();
         }
+        if (shots && (frame == 30 || frame == 120 || frame == 200))
+            shoot(frame);
         uint64_t c = timer_us_gettime64();
         phys_us += b - a;
         draw_us += c - b;

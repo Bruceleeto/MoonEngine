@@ -5,6 +5,7 @@
  * with a pose, its wheels are drawn apart and turned by their steer,
  * rotation and suspension travel.
  */
+#include "race_camera.h"
 #include "platform/switch_profile.h"
 #include "race_limits.h"
 #include "race_view.h"
@@ -1015,9 +1016,9 @@ static void install(race_view *v, race_asset *a)
         fprintf(stderr, "course objects: %u models, %u placements, %u sections\n",
                 a->gadgets->types, a->gadgets->count, a->gadgets->sections);
     }
-    v->focal = 224 / tanf(20 * 3.14159265f / 180); /* 40 degrees vertical, a native choice */
+    v->focal = 224 / tanf(RACE_CAMERA_FOV_Y / 2 * 3.14159265f / 180); /* a native choice */
     v->orbit = 0;
-    v->distance = 6.5f;
+    v->distance = RACE_CAMERA_DISTANCE;
     gt4_grid g = gt4_course_grid(&a->course, 0);
     v->ground = g.pos[1];
     gt4_course_height(&a->course, g.pos[0], g.pos[2], g.pos[1] + 2, &v->ground);
@@ -1120,7 +1121,7 @@ race_view *race_view_open(const char *disc)
         free(v);
         return NULL;
     }
-    v->distance = 6.5f;
+    v->distance = RACE_CAMERA_DISTANCE;
     return v;
 }
 
@@ -2121,24 +2122,9 @@ int race_view_step_driver(race_view *v, unsigned entry, const int transmission[4
 static void place(const race_view *v, float pos[3], float rot[9], float cam[3], float target[3])
 {
     if (v->pose_on) {
-        /* forward is -z of the model: minus the third column */
-        float fx = -v->pose_rot[2], fz = -v->pose_rot[8], len = sqrtf(fx * fx + fz * fz), h;
-        if (len < 1e-4f) {
-            fx = 0;
-            fz = 1;
-            len = 1;
-        }
-        fx /= len;
-        fz /= len;
-        h = atan2f(fx, fz) + v->orbit;
         memcpy(pos, v->pose_pos, 3 * sizeof *pos);
         memcpy(rot, v->pose_rot, 9 * sizeof *rot);
-        cam[0] = pos[0] - sinf(h) * v->distance;
-        cam[1] = pos[1] + 2.2f;
-        cam[2] = pos[2] - cosf(h) * v->distance;
-        target[0] = pos[0] + fx * 2;
-        target[1] = pos[1] + .8f;
-        target[2] = pos[2] + fz * 2;
+        race_chase_camera(pos, rot, v->orbit, v->distance, cam, target);
         return;
     }
     gt4_grid g = gt4_course_grid(&v->now->course, 0);
@@ -2165,23 +2151,9 @@ static float dot3(const float *a, const float *b)
 
 static void look_at(r3d_view *r, const float cam[3], const float target[3])
 {
-    float f[3], len;
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < 3; k++)
         r->cam[k] = cam[k];
-        f[k] = target[k] - cam[k];
-    }
-    len = sqrtf(dot3(f, f));
-    for (int k = 0; k < 3; k++)
-        r->f[k] = f[k] / len;
-    r->r[0] = -r->f[2];
-    r->r[1] = 0;
-    r->r[2] = r->f[0];
-    len = sqrtf(dot3(r->r, r->r));
-    for (int k = 0; k < 3; k++)
-        r->r[k] /= len;
-    r->u[0] = r->r[1] * r->f[2] - r->r[2] * r->f[1];
-    r->u[1] = r->r[2] * r->f[0] - r->r[0] * r->f[2];
-    r->u[2] = r->r[0] * r->f[1] - r->r[1] * r->f[0];
+    race_look_at(cam, target, r->r, r->u, r->f);
 }
 
 /* A wheel's placement from the car's: turned by its steer about the model's

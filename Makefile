@@ -119,7 +119,7 @@ APP := \
 
 # Disc formats, UI, menus, career, saves, sound (no SDL).
 CORE := \
-  src/core/placeholder.c src/core/inflate.c src/core/vol.c src/core/mod_merge.c \
+  src/core/placeholder.c src/core/race_camera.c src/core/inflate.c src/core/vol.c src/core/mod_merge.c \
   src/core/mod_manifest.c src/core/model_write.c src/core/model.c src/core/driver_model.c \
   src/core/course.c src/core/assist_line.c src/core/specdb.c src/core/favorites.c \
   src/core/spectables.c src/core/tex1.c src/core/gpb.c src/core/mproject.c src/core/ui.c \
