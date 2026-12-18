@@ -49,7 +49,7 @@ namespace pvr {
 // alternative sizes (the physical buffer size is passed in at runtime),
 // but the path interleave is defined in terms of this split.
 constexpr uint32_t VRAM_BANK_SIZE = 0x00400000u;   // 4 MB per bank
-constexpr uint32_t VRAM_TOTAL_SIZE = 0x00800000u;  // 8 MB total
+constexpr uint32_t VRAM_TOTAL_SIZE = 0x00800000u;  // 8 MB on retail units (16 MB on dev units; sizes come from the caller)
 
 // ---------------------------------------------------------------------------
 // Path translation

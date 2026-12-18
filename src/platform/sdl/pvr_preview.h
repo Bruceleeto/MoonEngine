@@ -27,6 +27,8 @@ void pvr_preview_draw(const pvr_preview_mesh *mesh, const void *view);
 void pvr_preview_pass(int main_view);
 /* An off-screen target inside a view: not drawn; pop resumes the view. */
 void pvr_preview_push(void);
+/* The main view's depth buffer cleared: what follows draws over what came before. */
+void pvr_preview_clear_depth(void);
 void pvr_preview_pop(void);
 /* End of frame: the buffered draws go to the PVR and the window. */
 void pvr_preview_frame(void);
@@ -38,6 +40,7 @@ void pvr_preview_frame(void);
 #define pvr_preview_frame() ((void)0)
 #define pvr_preview_pass(m) ((void)0)
 #define pvr_preview_push() ((void)0)
+#define pvr_preview_clear_depth() ((void)0)
 #define pvr_preview_pop() ((void)0)
 #endif
 

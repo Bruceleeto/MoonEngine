@@ -1723,6 +1723,7 @@ void r3d_end_layer_sample(float opacity, int additive, int index, int samples)
 /* Everything drawn so far stays behind what follows (a sky dome). */
 void r3d_clear_depth(void)
 {
+    pvr_preview_clear_depth();
     if (!r3d_available())
         return;
     glDepthMask(GL_TRUE);

@@ -12,9 +12,9 @@
 #include "kos_pvr.h"
 #include "pvr_host.h"
 
-/* The shim's VRAM layout leaves room for about 3 MB of vertices (32 bytes
-   each) next to two 640x480 RGB565 frames. */
-#define VERTEX_BYTES (3u * 1024 * 1024)
+/* 8 MB of the shim's 16 MB VRAM for vertices (32 bytes each, ~260k a
+   frame); the rest after the frame buffers is texture heap. */
+#define VERTEX_BYTES (8u * 1024 * 1024)
 #define MAX_VERTS (VERTEX_BYTES / sizeof(pvr_vertex_t) - 64)
 
 struct pvr_preview_mesh {
@@ -70,7 +70,8 @@ int pvr_preview_on(void)
     cxt.gen.culling = PVR_CULLING_NONE;
     pvr_poly_compile(&header, &cxt);
     state = 1;
-    fprintf(stderr, "pvr preview: on (%u vertices a frame)\n", (unsigned)MAX_VERTS);
+    fprintf(stderr, "pvr preview: on (%u vertices a frame, %u KB VRAM free for textures)\n",
+            (unsigned)MAX_VERTS, (unsigned)(pvr_mem_available() / 1024));
     return 1;
 }
 
@@ -172,16 +173,21 @@ static void to_camera(const r3d_view *v, const float p[3], cam_vert *o)
     o->z = w[0] * v->f[0] + w[1] * v->f[1] + w[2] * v->f[2];
 }
 
-static float fx_, fy_;
+static float fx_, fy_, max_z;
+/* r3d_clear_depth in the main view: what follows must win over what came
+   before (the 40 m sky dome), so its 1/z is scaled up (as iortcw does) */
+static float depth_scale = 1.0f;
 
 static void emit(const cam_vert *c, int eol)
 {
     pvr_vertex_t *o = &verts[nverts++];
     float iz = 1.0f / c->z;
+    if (c->z > max_z)
+        max_z = c->z;
     o->flags = eol ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
     o->x = 320.0f + fx_ * c->x * iz;
     o->y = 240.0f - fy_ * c->y * iz;
-    o->z = iz;
+    o->z = iz * depth_scale;
     o->u = o->v = 0;
     o->argb = c->argb;
     o->oargb = 0;
@@ -239,14 +245,24 @@ static void triangle(const cam_vert *in, float near)
     }
 }
 
+static int saved_recording, depth;
+
 void pvr_preview_pass(int main_view)
 {
     if (getenv("MOON_PVR_TRACE"))
-        fprintf(stderr, "pvr trace: pass %d from %p\n", main_view, __builtin_return_address(0));
+        fprintf(stderr, "pvr trace: pass %d (target depth %d)\n", main_view, depth);
+    /* a full-size view begun inside an off-screen target (the reflection
+       cube's faces) is not the screen */
+    if (depth > 0)
+        return;
     recording = main_view;
 }
+void pvr_preview_clear_depth(void)
+{
+    if (state > 0 && recording && depth == 0)
+        depth_scale *= 256.0f;
+}
 
-static int saved_recording, depth;
 void pvr_preview_push(void)
 {
     if (depth++ == 0)
@@ -283,7 +299,9 @@ void pvr_preview_draw(const pvr_preview_mesh *pm, const void *view_)
                           c & 4 ? pm->hi[2] : pm->lo[2]};
             cam_vert q;
             to_camera(v, p, &q);
-            float z = q.z > near ? q.z : near;
+            /* the frustum's side planes pass through the camera: test them
+               with the true depth, also for corners behind the camera */
+            float z = q.z;
             behind &= q.z < near;
             left &= fx_ * q.x < -320.0f * z;
             right &= fx_ * q.x > 320.0f * z;
@@ -335,10 +353,12 @@ void pvr_preview_frame(void)
             fclose(f);
         }
     }
-    if (++frames % 120 == 0)
-        fprintf(stderr, "pvr preview: %u draws, %u vertices, %u triangles dropped\n", draws,
-                nverts, dropped);
+    if (++frames % 30 == 0)
+        fprintf(stderr, "pvr preview: %u draws, %u vertices, %u triangles dropped, farthest %.0f\n",
+                draws, nverts, dropped, max_z);
     nverts = dropped = draws = 0;
+    max_z = 0;
+    depth_scale = 1.0f;
     {
         static int left = -1;
         if (left < 0)

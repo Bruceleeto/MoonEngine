@@ -23,9 +23,8 @@
  *   0x044000  vertex buffer (TA_ISP_BASE == PARAM_BASE), pvr_init's
  *             vertex_buf_size (768 KiB by default), with the background
  *             poly in the last 64 bytes
- *   SET_END   frame buffers, as 32-bit-path addresses SET_END (bank A)
- *             and 0x400000 + SET_END (bank B); their 64-bit image is
- *             [2 * SET_END, TEX_BASE)
+ *   (MoonEngine: the frame buffers now sit before the vertex buffer, see
+ *   FRAME32 below, so the vertex buffer can use the upper 8 MB.)
  *   TEX_BASE  texture heap to 0x800000 (pvr_mem_malloc)
  *
  * With a 768K vertex buffer these are the numbers KOS ends up with for
@@ -48,7 +47,7 @@
 
 using R = pvr::RegisterName;
 
-#define VRAM_SIZE      0x800000u
+#define VRAM_SIZE      0x1000000u  /* 16 MB: a dev unit's VRAM, the extra 8 MB all texture heap */
 #define VRAM_ALIGN     0x1000000u
 #define SCREEN_W       640
 #define SCREEN_H       480
@@ -67,15 +66,19 @@ static uint32_t next_opb_init;      /* OL_BASE + ol_base_size */
 static uint32_t ol_limit;           /* + OPB_OVERFLOW more of it */
 #define L_REGION_BASE    0x041A00u    /* right after the OPB overflow area */
 #define L_REGION_BYTES   (NTILES * 6 * 4)
-#define ISP_BASE       0x044000u    /* also PARAM_BASE */
+/* MoonEngine layout (16 MB): the two frame buffers come first, right after
+   the region array, since the 32-bit path reaches only the low 8 MB; the
+   vertex buffer follows them and may run into the upper 8 MB, then the
+   texture heap. */
+#define FRAME_BYTES    (SCREEN_W * SCREEN_H * 2)
+#define FRAME32        0x022000u    /* 32-bit-path address; its 64-bit image starts at 0x44000 */
+#define ISP_BASE       (2 * FRAME32 + 2 * FRAME_BYTES)    /* 0x170000; also PARAM_BASE */
 static uint32_t vertex_bytes = 768 * 1024;	/* kos_pvr_set_vertex_bytes */
 #define VERTEX_BYTES   vertex_bytes
 #define BG_OFFSET      (VERTEX_BYTES - 64)
 #define ISP_LIMIT      (ISP_BASE + BG_OFFSET)
-#define SET_END        (ISP_BASE + VERTEX_BYTES)          /* 0x104000 at 768K */
-#define FRAME_BYTES    (SCREEN_W * SCREEN_H * 2)
-static uint32_t frame32[2];        /* { SET_END, 0x400000 + SET_END } */
-#define TEX_BASE       (2 * (SET_END + FRAME_BYTES))     /* 0x334000 at 768K */
+static uint32_t frame32[2];        /* { FRAME32, 0x400000 + FRAME32 } */
+#define TEX_BASE       (ISP_BASE + VERTEX_BYTES)
 
 static uint8_t *vram;
 static pvr::PVR *hw;
@@ -554,9 +557,9 @@ extern "C" int kos_pvr_init(void)
 		ol_base_size += opb_words[l] * 4 * NTILES;
 	next_opb_init = OL_BASE + ol_base_size;
 	ol_limit = OL_BASE + ol_base_size * (1 + OPB_OVERFLOW);
-	frame32[0] = SET_END;
-	frame32[1] = 0x400000u + SET_END;
-	if (SET_END + FRAME_BYTES > 0x400000u || TEX_BASE >= VRAM_SIZE) {
+	frame32[0] = FRAME32;
+	frame32[1] = 0x400000u + FRAME32;
+	if (TEX_BASE >= VRAM_SIZE) {
 		fprintf(stderr, "kos_pvr: a %u byte vertex buffer leaves no room\n", vertex_bytes);
 		return -1;
 	}
