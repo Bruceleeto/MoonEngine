@@ -1,0 +1,398 @@
+/*
+ * The Dreamcast renderer (dc_render.h). Per frame and per set: each group
+ * whose bounding box is in view has its strips transformed on the CPU,
+ * runs of on-screen triangles sent as PVR strips, triangles across the
+ * near plane clipped one by one. All opaque for now (OP list).
+ */
+#include "dc_render.h"
+#include "dcm.h"
+
+#include <dc/pvr.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define NEAR_CLIP 0.2f
+#define FAR_CLIP 4000.0f /* metres: groups wholly beyond are skipped */
+
+typedef struct {
+    pvr_ptr_t vram;      /* NULL: not in VRAM, the tint stands in */
+    uint32_t tint;
+    pvr_poly_hdr_t hdr;
+} dc_tex;
+
+typedef struct {
+    dcm_set n;
+    dcm_group *g;
+    dcm_strip *s;
+    dcm_vert *v;
+} dc_set;
+
+struct dc_course {
+    int ntex;
+    dc_tex *tex;
+    dc_set set[DCM_SETS];
+};
+
+static pvr_poly_hdr_t untextured;
+
+int dc_render_init(void)
+{
+    pvr_init_params_t params = {
+        .opb_sizes = {PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_0, PVR_BINSIZE_0, PVR_BINSIZE_0},
+        .vertex_buf_size = 1024 * 1024,
+        .dma_enabled = 0,
+        .fsaa_enabled = 0,
+        .autosort_disabled = 0,
+        .opb_overflow_count = 3,
+    };
+    if (pvr_init(&params))
+        return 1;
+    pvr_set_bg_color(0.45f, 0.6f, 0.8f);
+    pvr_poly_cxt_t cxt;
+    pvr_poly_cxt_col(&cxt, PVR_LIST_OP_POLY);
+    cxt.gen.culling = PVR_CULLING_NONE;
+    pvr_poly_compile(&untextured, &cxt);
+    return 0;
+}
+
+/* ---- loading -------------------------------------------------------------- */
+
+static int read_all(FILE *f, void *p, size_t n)
+{
+    return !n || fread(p, 1, n, f) == n;
+}
+
+void dc_course_free(dc_course *c)
+{
+    if (!c)
+        return;
+    for (int i = 0; i < c->ntex; i++)
+        if (c->tex[i].vram)
+            pvr_mem_free(c->tex[i].vram);
+    free(c->tex);
+    for (int s = 0; s < DCM_SETS; s++) {
+        free(c->set[s].g);
+        free(c->set[s].s);
+        free(c->set[s].v);
+    }
+    free(c);
+}
+
+dc_course *dc_course_load(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    dc_course *c = f ? calloc(1, sizeof *c) : NULL;
+    dcm_header h;
+    if (!c || !read_all(f, &h, sizeof h) || h.magic != DCM_MAGIC || h.ntex > 65535)
+        goto fail;
+    c->ntex = (int)h.ntex;
+    c->tex = calloc(h.ntex + 1, sizeof *c->tex);
+    uint16_t *texels = malloc(256 * 256 * 2);
+    if (!c->tex || !texels) {
+        free(texels);
+        goto fail;
+    }
+    for (int i = 0; i < c->ntex; i++) {
+        dcm_texture t;
+        size_t bytes;
+        if (!read_all(f, &t, sizeof t) || t.w < 8 || t.h < 8 || t.w > 256 || t.h > 256 ||
+            !read_all(f, texels, bytes = (size_t)t.w * t.h * 2)) {
+            free(texels);
+            goto fail;
+        }
+        dc_tex *x = &c->tex[i];
+        x->tint = t.tint;
+        /* keep some VRAM back for the frame's vertices to grow into */
+        if (pvr_mem_available() > bytes + 256 * 1024 && (x->vram = pvr_mem_malloc(bytes))) {
+            pvr_txr_load(texels, x->vram, bytes);
+            pvr_poly_cxt_t cxt;
+            pvr_poly_cxt_txr(&cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_TWIDDLED, t.w,
+                             t.h, x->vram, PVR_FILTER_BILINEAR);
+            cxt.gen.culling = PVR_CULLING_NONE;
+            pvr_poly_compile(&x->hdr, &cxt);
+        }
+    }
+    free(texels);
+    for (int s = 0; s < DCM_SETS; s++) {
+        dc_set *d = &c->set[s];
+        if (!read_all(f, &d->n, sizeof d->n))
+            goto fail;
+        d->g = malloc(sizeof *d->g * d->n.ngroups + 1);
+        d->s = malloc(sizeof *d->s * d->n.nstrips + 1);
+        d->v = malloc(sizeof *d->v * d->n.nverts + 1);
+        if (!d->g || !d->s || !d->v || !read_all(f, d->g, sizeof *d->g * d->n.ngroups) ||
+            !read_all(f, d->s, sizeof *d->s * d->n.nstrips) ||
+            !read_all(f, d->v, sizeof *d->v * d->n.nverts))
+            goto fail;
+    }
+    fclose(f);
+    return c;
+fail:
+    if (f)
+        fclose(f);
+    dc_course_free(c);
+    return NULL;
+}
+
+/* ---- drawing -------------------------------------------------------------- */
+
+typedef struct {
+    float x, y, z, u, v;
+    uint32_t argb;
+    uint32_t oc; /* outcodes: 1 left, 2 right, 4 top, 8 bottom, 16 near, 32 guard band */
+} cv;
+
+static float depth_scale, focal;
+static dc_stats *st;
+static const pvr_poly_hdr_t *last_hdr;
+
+#define BATCH 64
+static pvr_vertex_t batch[BATCH];
+static int nbatch;
+
+static void flush(void)
+{
+    if (nbatch)
+        pvr_prim(batch, (size_t)nbatch * sizeof *batch);
+    nbatch = 0;
+}
+
+static void header(const pvr_poly_hdr_t *h)
+{
+    if (h == last_hdr)
+        return;
+    flush();
+    pvr_prim(h, sizeof *h);
+    last_hdr = h;
+}
+
+static void emit(const cv *c, int eol)
+{
+    pvr_vertex_t *o = &batch[nbatch++];
+    float iz = 1.0f / c->z;
+    o->flags = eol ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+    o->x = 320.0f + focal * c->x * iz;
+    o->y = 240.0f - focal * c->y * iz;
+    o->z = iz * depth_scale;
+    o->u = c->u;
+    o->v = c->v;
+    o->argb = c->argb;
+    o->oargb = 0;
+    st->verts++;
+    if (nbatch == BATCH)
+        flush();
+}
+
+static cv lerp(const cv *a, const cv *b)
+{
+    float t = (NEAR_CLIP - a->z) / (b->z - a->z);
+    cv o = {a->x + (b->x - a->x) * t, a->y + (b->y - a->y) * t, NEAR_CLIP,
+            a->u + (b->u - a->u) * t, a->v + (b->v - a->v) * t, t < 0.5f ? a->argb : b->argb, 0};
+    return o;
+}
+
+/* A triangle clipped against the near plane, as a 3 or 4 vertex strip. */
+static void triangle(const cv *in)
+{
+    cv poly[4];
+    int n = 0;
+    for (int i = 0; i < 3; i++) {
+        const cv *a = &in[i], *b = &in[(i + 1) % 3];
+        if (a->z >= NEAR_CLIP)
+            poly[n++] = *a;
+        if ((a->z >= NEAR_CLIP) != (b->z >= NEAR_CLIP))
+            poly[n++] = lerp(a, b);
+    }
+    if (n < 3)
+        return;
+    emit(&poly[0], 0);
+    emit(&poly[1], 0);
+    if (n == 4) {
+        emit(&poly[3], 0);
+        emit(&poly[2], 1);
+    } else {
+        emit(&poly[2], 1);
+    }
+}
+
+/* in view: not all eight corners past one plane of the frustum */
+static int box_visible(const dcm_group *g, const float m[12])
+{
+    uint32_t all = 0x7f;
+    for (int c = 0; c < 8; c++) {
+        float p[3] = {c & 1 ? g->hi[0] : g->lo[0], c & 2 ? g->hi[1] : g->lo[1],
+                      c & 4 ? g->hi[2] : g->lo[2]};
+        float x = m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3];
+        float y = m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7];
+        float z = m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11];
+        float sx = focal * x, sy = focal * y;
+        all &= (uint32_t)((sx < -320 * z) | (sx > 320 * z) << 1 | (sy > 240 * z) << 2 |
+                          (sy < -240 * z) << 3 | (z < NEAR_CLIP) << 4 | (z > FAR_CLIP) << 6);
+    }
+    return !all;
+}
+
+static void draw_set(const dc_course *c, const dc_set *d, const float m[12])
+{
+    static cv *buf;
+    static unsigned cap;
+    for (unsigned gi = 0; gi < d->n.ngroups; gi++) {
+        const dcm_group *g = &d->g[gi];
+        if (!box_visible(g, m))
+            continue;
+        st->groups++;
+        if (g->nverts > cap) {
+            cv *nb = realloc(buf, sizeof *buf * g->nverts);
+            if (!nb)
+                return;
+            buf = nb;
+            cap = g->nverts;
+        }
+        /* the group's vertices into camera space, once each */
+        const dcm_vert *v = d->v + g->first_vert;
+        for (unsigned i = 0; i < g->nverts; i++) {
+            cv *o = &buf[i];
+            o->x = m[0] * v[i].x + m[1] * v[i].y + m[2] * v[i].z + m[3];
+            o->y = m[4] * v[i].x + m[5] * v[i].y + m[6] * v[i].z + m[7];
+            o->z = m[8] * v[i].x + m[9] * v[i].y + m[10] * v[i].z + m[11];
+            o->u = v[i].u;
+            o->v = v[i].v;
+            o->argb = v[i].argb;
+            float sx = focal * o->x, sy = focal * o->y, z = o->z;
+            o->oc = (uint32_t)((sx < -320 * z) | (sx > 320 * z) << 1 | (sy > 240 * z) << 2 |
+                               (sy < -240 * z) << 3 | (z < NEAR_CLIP) << 4 |
+                               (fabsf(sx) > 4096 * z || fabsf(sy) > 4096 * z) << 5);
+        }
+        cv *sv = buf;
+        for (unsigned si = 0; si < g->nstrips; si++) {
+            const dcm_strip *s = &d->s[g->first_strip + si];
+            int n = s->len;
+            const dc_tex *t = s->tex >= 0 && s->tex < c->ntex ? &c->tex[s->tex] : NULL;
+            if (t && !t->vram) /* not in VRAM: its average colour, modulated */
+                for (int j = 0; j < n; j++) {
+                    uint32_t a = sv[j].argb, b = t->tint;
+                    sv[j].argb = (a & 0xff000000u) |
+                                 ((a >> 16 & 255) * (b >> 16 & 255) / 255) << 16 |
+                                 ((a >> 8 & 255) * (b >> 8 & 255) / 255) << 8 |
+                                 (a & 255) * (b & 255) / 255;
+                }
+            header(t && t->vram ? &t->hdr : &untextured);
+            for (int j = 0; j + 2 < n;) {
+                uint32_t and3 = sv[j].oc & sv[j + 1].oc & sv[j + 2].oc,
+                         or3 = sv[j].oc | sv[j + 1].oc | sv[j + 2].oc;
+                if (and3 & 15) {
+                    j++;
+                    continue;
+                }
+                if (or3 & 48) {
+                    triangle(&sv[j]);
+                    j++;
+                    continue;
+                }
+                int k = j;
+                while (k + 3 < n && !(sv[k + 1].oc & sv[k + 2].oc & sv[k + 3].oc & 15) &&
+                       !((sv[k + 1].oc | sv[k + 2].oc | sv[k + 3].oc) & 48))
+                    k++;
+                int count = k - j + 3;
+                st->strips++;
+                for (int i = 0; i < count; i++)
+                    emit(&sv[j + i], i == count - 1);
+                j = k + 1;
+            }
+            sv += n;
+        }
+    }
+}
+
+static float cam_m[12], sky_m[12];
+static dc_cam cur_cam;
+
+void dc_render_begin(const dc_cam *cam, dc_stats *stats)
+{
+    static dc_stats dummy;
+    st = stats ? stats : &dummy;
+    memset(st, 0, sizeof *st);
+    focal = cam->focal;
+    cur_cam = *cam;
+    /* world -> camera rows; the sky is centred on the eye */
+    for (int k = 0; k < 3; k++) {
+        const float *a = k == 0 ? cam->r : k == 1 ? cam->u : cam->f;
+        for (int j = 0; j < 3; j++)
+            cam_m[k * 4 + j] = sky_m[k * 4 + j] = a[j];
+        cam_m[k * 4 + 3] = -(a[0] * cam->eye[0] + a[1] * cam->eye[1] + a[2] * cam->eye[2]);
+        sky_m[k * 4 + 3] = 0;
+    }
+    pvr_wait_ready();
+    pvr_scene_begin();
+    pvr_list_begin(PVR_LIST_OP_POLY);
+    last_hdr = NULL;
+}
+
+void dc_render_course(const dc_course *c)
+{
+    if (!c)
+        return;
+    for (int i = 0; i < c->ntex; i++)
+        st->tex_missing += !c->tex[i].vram;
+    /* the sky dome (40 m) behind everything, then the rest with its depth
+       scaled up past it (the GL renderer clears depth) */
+    depth_scale = 1.0f;
+    draw_set(c, &c->set[DCM_SKY], sky_m);
+    depth_scale = 256.0f;
+    draw_set(c, &c->set[DCM_FAR], cam_m);
+    draw_set(c, &c->set[DCM_WORLD], cam_m);
+}
+
+void dc_render_model(const dc_course *mdl, const float pos[3], const float rot[9])
+{
+    if (!mdl)
+        return;
+    /* camera = A (rot p + pos - eye): rows A rot, translation A (pos - eye) */
+    float m[12], d[3] = {pos[0] - cur_cam.eye[0], pos[1] - cur_cam.eye[1], pos[2] - cur_cam.eye[2]};
+    for (int k = 0; k < 3; k++) {
+        const float *a = &cam_m[k * 4];
+        for (int j = 0; j < 3; j++)
+            m[k * 4 + j] = a[0] * rot[j] + a[1] * rot[3 + j] + a[2] * rot[6 + j];
+        m[k * 4 + 3] = a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
+    }
+    depth_scale = 256.0f;
+    draw_set(mdl, &mdl->set[DCM_WORLD], m);
+}
+
+void dc_render_end(void)
+{
+    flush();
+    pvr_list_finish();
+    pvr_scene_finish();
+}
+
+void dc_chase_cam(const float pos[3], const float rot[9], dc_cam *cam)
+{
+    /* the car faces -z in its own frame; rot is row-major, world = rot * model */
+    float fwd[3] = {-rot[2], -rot[5], -rot[8]};
+    float flat = sqrtf(fwd[0] * fwd[0] + fwd[2] * fwd[2]);
+    if (flat < 1e-4f)
+        flat = 1;
+    fwd[0] /= flat;
+    fwd[2] /= flat;
+    fwd[1] = 0;
+    float target[3] = {pos[0], pos[1] + 1.0f, pos[2]};
+    cam->eye[0] = pos[0] - fwd[0] * 6.0f;
+    cam->eye[1] = pos[1] + 2.2f;
+    cam->eye[2] = pos[2] - fwd[2] * 6.0f;
+    float f[3] = {target[0] - cam->eye[0], target[1] - cam->eye[1], target[2] - cam->eye[2]};
+    float l = sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    for (int k = 0; k < 3; k++)
+        cam->f[k] = f[k] / l;
+    /* right = forward x up(0,1,0), up = right x forward */
+    float r[3] = {-cam->f[2], 0, cam->f[0]};
+    l = sqrtf(r[0] * r[0] + r[2] * r[2]);
+    for (int k = 0; k < 3; k++)
+        cam->r[k] = r[k] / l;
+    cam->u[0] = cam->r[1] * cam->f[2] - cam->r[2] * cam->f[1];
+    cam->u[1] = cam->r[2] * cam->f[0] - cam->r[0] * cam->f[2];
+    cam->u[2] = cam->r[0] * cam->f[1] - cam->r[1] * cam->f[0];
+    cam->focal = 240.0f / tanf(22.5f * 3.14159265f / 180.0f); /* 45 degrees vertical */
+}

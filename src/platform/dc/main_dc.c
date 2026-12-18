@@ -1,16 +1,22 @@
 /*
- * Dreamcast entry point (first step): no renderer yet. Opens the extracted
- * game data (make assets) at /pc -- dcload's view of the pc/ folder on the
- * PC -- and runs a headless 6-car race on Tsukuba, printing the physics cost
- * per step, the same measurement as tools/physics_step_cost.c on the PC.
+ * Dreamcast entry point. Opens the extracted game data (make assets) at
+ * /pc -- dcload's view of the pc/ folder on the PC -- and runs a B-spec
+ * race with the PC game's default field (race_default_field.h), drawn
+ * with a chase camera behind car 0 from the converted course and cars
+ * (pc/dc/crs/<course>.dcm, pc/dc/car/<label>.dcm). Start quits. Every 60 frames: frame
+ * rate, physics and render time, what was drawn.
  *
- *   MoonEngine.elf [data dir] [course] [cars] [ticks]
+ *   MoonEngine.elf [data dir] [course] [cars] [frames, 0 = until Start]
  */
 #include <kos.h>
 
+#include "dc_render.h"
+
 #include "car.h"
 #include "disc_replay.h"
+#include "race_default_field.h"
 #include "race_run.h"
+#include "specdb.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,38 +51,62 @@ static int vibration(void *context, uint32_t car, const uint8_t out[16])
     return 1;
 }
 
+static int start_pressed(void)
+{
+    maple_device_t *dev = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
+    cont_state_t *pad = dev ? (cont_state_t *)maple_dev_status(dev) : NULL;
+    return pad && (pad->buttons & CONT_START);
+}
+
 int main(int argc, char **argv)
 {
     const char *data = argc > 1 ? argv[1] : "/pc";
     const char *course = argc > 2 ? argv[2] : "tsukuba";
     int cars = argc > 3 ? atoi(argv[3]) : 6;
-    int ticks = argc > 4 ? atoi(argv[4]) : 600;
-    if (cars < 1 || cars > 6 || ticks < 1)
+    int frames = argc > 4 ? atoi(argv[4]) : 0;
+    if (cars < 1 || cars > 6 || frames < 0)
         return 2;
-    printf("MoonEngine (Dreamcast): data %s, course %s, %d cars, %d ticks\n", data, course, cars,
-           ticks);
-
+    printf("MoonEngine (Dreamcast): data %s, course %s, %d cars\n", data, course, cars);
+    if (dc_render_init()) {
+        printf("pvr_init failed\n");
+        return 1;
+    }
     const char *err = NULL;
     gt4_vol *vol = gt4_vol_open(data, &err);
     if (!vol) {
         printf("cannot open the game data at %s: %s\n", data, err ? err : "?");
         return 1;
     }
-    gt4_disc_replay *reader = gt4_disc_replay_open(vol);
-    gt4_replay_file donor;
     char error[256];
-    if (!reader ||
-        !gt4_disc_replay_read(reader, "/replay/Rdemo0/Rdemo0", &donor, error, sizeof error)) {
-        printf("cannot read the demo replay (its car list is used)\n");
-        return 1;
-    }
-
+    size_t idi_size = 0;
+    uint8_t *idi = gt4_vol_read(vol, "/specdb/GT4_US2560/GENERIC_CAR.idi", &idi_size);
     gt4_race_desc desc = {0};
     snprintf(desc.course, sizeof desc.course, "%s", course);
     desc.cars = cars;
     desc.bspec = 1;
-    for (int car = 0; car < cars; car++)
-        desc.car[car] = donor.car_id[0];
+    /* the cars first (their textures get VRAM first), then the course */
+    char path[256];
+    dc_course *car_mesh[MOON_DEFAULT_FIELD_CARS] = {0};
+    uint64_t t0 = timer_us_gettime64();
+    for (int i = 0; i < cars; i++) {
+        const char *label = moon_default_field[i];
+        if (!idi || !gt4_specdb_label(idi, idi_size, label, &desc.car[i])) {
+            printf("no GENERIC_CAR id for %s\n", label);
+            return 1;
+        }
+        snprintf(path, sizeof path, "%s/dc/car/%s.dcm", data, label);
+        if (!(car_mesh[i] = dc_course_load(path)))
+            printf("no car model %s (make assets): it is not drawn\n", path);
+    }
+    free(idi);
+    snprintf(path, sizeof path, "%s/dc/crs/%s.dcm", data, course);
+    dc_course *crs = dc_course_load(path);
+    if (!crs) {
+        printf("cannot load %s (make assets)\n", path);
+        return 1;
+    }
+    printf("loaded in %.1f s, %u KB VRAM left\n", (timer_us_gettime64() - t0) / 1e6,
+           (unsigned)(pvr_mem_available() / 1024));
     gt4_race_run *run = gt4_race_run_open(data, &desc, error, sizeof error);
     if (!run) {
         printf("race: %s\n", error);
@@ -84,21 +114,46 @@ int main(int argc, char **argv)
     }
     uint32_t player = gt4_race_run_car(run, 0);
     gt4_phys_pad = (gt4_phys_pads){&player, idle_pad, wheel, vibration};
-    for (int warm = 0; warm < 60; warm++)
+
+    uint64_t phys_us = 0, draw_us = 0, last = timer_us_gettime64();
+    for (int frame = 0; !frames || frame < frames; frame++) {
+        if (start_pressed())
+            break;
+        uint64_t a = timer_us_gettime64();
         if (!gt4_race_run_frame(run))
-            return 1;
-    uint64_t start = timer_us_gettime64();
-    for (int tick = 0; tick < ticks; tick++)
-        if (!gt4_race_run_frame(run))
-            return 1;
-    uint64_t us = timer_us_gettime64() - start;
-    printf("course=%s cars=%d ticks=%d us_per_step=%.1f\n", course, cars, ticks,
-           (double)us / ticks);
+            break;
+        uint64_t b = timer_us_gettime64();
+        float pos[3], rot[9], wheels[4][3];
+        dc_cam cam;
+        dc_stats stats;
+        if (gt4_race_run_pose(run, 0, pos, rot, wheels)) {
+            dc_chase_cam(pos, rot, &cam);
+            dc_render_begin(&cam, &stats);
+            dc_render_course(crs);
+            for (int i = 0; i < cars; i++)
+                if (gt4_race_run_pose(run, i, pos, rot, wheels))
+                    dc_render_model(car_mesh[i], pos, rot);
+            dc_render_end();
+        }
+        uint64_t c = timer_us_gettime64();
+        phys_us += b - a;
+        draw_us += c - b;
+        if ((frame + 1) % 60 == 0) {
+            uint64_t now = timer_us_gettime64();
+            printf("%.1f fps | physics %.1f ms, render %.1f ms | %u groups, %u strips, "
+                   "%u vertices | %u textures not in VRAM\n",
+                   60e6 / (double)(now - last), phys_us / 60e3, draw_us / 60e3, stats.groups,
+                   stats.strips, stats.verts, stats.tex_missing);
+            last = now;
+            phys_us = draw_us = 0;
+        }
+    }
 
     gt4_race_run_close(run);
     gt4_phys_pad = (gt4_phys_pads){0};
-    gt4_replay_free(&donor);
-    gt4_disc_replay_close(reader);
     gt4_vol_close(vol);
+    dc_course_free(crs);
+    for (int i = 0; i < MOON_DEFAULT_FIELD_CARS; i++)
+        dc_course_free(car_mesh[i]);
     return 0;
 }

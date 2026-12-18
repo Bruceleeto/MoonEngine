@@ -103,7 +103,7 @@ ifeq ($(CURL_LIBS),)
   CPPFLAGS += -DMOON_NO_CURL
 endif
 ifeq ($(PLATFORM),dc)
-  CPPFLAGS := $(filter-out -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64,$(CPPFLAGS)) -DMOON_DC -include src/platform/dc/dc_compat.h
+  CPPFLAGS := $(filter-out -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64,$(CPPFLAGS)) -DMOON_DC -Isrc/platform/dc -include src/platform/dc/dc_compat.h
   LDLIBS := -lm
 endif
 
@@ -222,7 +222,7 @@ DC_SH4ZAM := third_party/sh4zam/source/shz_version.c \
 DC_ASM := third_party/sh4zam/source/sh4/shz_mem_sh4.s \
   third_party/sh4zam/source/sh4/shz_xmtrx_sh4.s
 DC_SRC := $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) src/platform/common/file_stdio.c \
-  src/platform/dc/main_dc.c
+  src/platform/dc/main_dc.c src/platform/dc/dc_render.c
 DC_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
 DC_ELF := $(BUILD)/MoonEngine.elf
 
@@ -343,6 +343,26 @@ $(PC)/.extracted: $(EXTRACT)
 	$(if $(DISC),,$(error no disc image: put the .iso in disc/ or pass DISC=<iso>))
 	$(EXTRACT) "$(DISC)" $(PC)
 	@touch $@
+
+# Courses converted for the Dreamcast renderer: pc/dc/crs/<course>.dcm
+# (strips, groups, twiddled textures; src/platform/dc/dcm.h).
+DC_COURSES ?= tsukuba
+DC_TEX_MAX ?= 128
+DC_TEX_CAR ?= 64
+DCMESH := $(BUILD)/gt4_dcmesh
+$(DCMESH): $(OBJ)/tools/assets/gt4_dcmesh.o $(OBJ)/src/platform/sdl/car_model.o $(BENCH_LIB)
+	$(call say,LINK,$@)
+	$(Q)$(CC) $(OPT) -o $@ $(filter %.o,$^) $(BENCH_LIB) -lm -pthread
+assets: $(DC_COURSES:%=$(PC)/dc/crs/%.dcm) $(PC)/dc/car/.field
+# the default field's cars (src/core/race_default_field.h, the PC game's
+# --race-course field and the Dreamcast race): pc/dc/car/<label>.dcm
+$(PC)/dc/car/.field: $(DCMESH) $(PC)/.extracted src/core/race_default_field.h
+	@mkdir -p $(@D)
+	$(DCMESH) $(PC) --car field $(@D) $(DC_TEX_CAR)
+	@touch $@
+$(PC)/dc/crs/%.dcm: $(DCMESH) $(PC)/.extracted
+	@mkdir -p $(@D)
+	$(DCMESH) $(PC) $* $@ $(DC_TEX_MAX)
 
 # The extracted folder when there is one, else the disc image.
 GAME_DATA = $(if $(wildcard $(PC)/.extracted),$(PC),$(DISC))

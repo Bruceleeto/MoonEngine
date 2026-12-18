@@ -7,6 +7,7 @@
  *   arrows = focus, Enter = activate, Escape = cancel, F10 = quit.
  *   F1/F2 = debug screen browsing, PageUp/PageDown = debug project browsing.
  */
+#include "race_default_field.h"
 #include "moon_pref.h"
 #ifdef _WIN32
 /* MinGW's CRT has no setenv()/unsetenv(); map them onto _putenv_s(). An empty
@@ -6878,11 +6879,10 @@ int main(int argc, char **argv)
     if (race_preview) {
         const char *car = race_car_option ? race_car_option : menu_selected_car(mn);
         const char *course = race_course_option ? race_course_option : menu_selected_course(mn);
-        snprintf(race_car, sizeof race_car, "%s", car && *car ? car : "ka_01");
+        snprintf(race_car, sizeof race_car, "%s", car && *car ? car : moon_default_field[0]);
         snprintf(race_course, sizeof race_course, "%s", course && *course ? course : "tsukuba");
         if (race_drive) {
-            static const char *const others[] = {"_1100_standard_type11_49", "z_act_70",
-                                                 "today_g_85", "midget2_d_type_98", "s500_63"};
+            const char *const *others = moon_default_field + 1;
             char msg[256];
             int field_size;
             if (bench_field_arg > 0) {

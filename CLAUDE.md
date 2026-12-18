@@ -48,9 +48,13 @@ renderer, and an offline asset converter.
   `perf stat -e instructions:u` (wall time is noisy), 1 vs 3001 ticks.
 - `fesetround(FE_TOWARDZERO)` toggles remain in ~25 non-physics files.
 - Dreamcast: `make dc` (sources KOS's environ.sh) -> `MoonEngine.elf` in the
-  repo root, beside `pc/`, read as `/pc` through dcload. No renderer yet:
-  `src/platform/dc/main_dc.c` runs a headless 6-car Tsukuba race and prints
-  us/step (2569 us in Flycast, 2026-12-18). LTO is off (sh-elf GCC 15 dies in
+  repo root, beside `pc/`, read as `/pc` through dcload. It races the
+  default field (`src/core/race_default_field.h`, shared with the PC's
+  `--race-course`) with a chase camera: `src/platform/dc/dc_render.c` draws
+  courses and cars converted by `make assets` (`tools/assets/gt4_dcmesh.c`,
+  format `dcm.h`: strips, cull groups, twiddled RGB565 textures) from
+  `pc/dc/`. Flycast: 60 fps on open track, ~20 at the grid (60k vertices);
+  VRAM full (textures fall back to average colour until VQ). Physics 2.6 ms. LTO is off (sh-elf GCC 15 dies in
   reload on the physics), `ai_decision.c` is built at -O1 for the same reason,
   `dc_compat.h` gives `fesetround` via FPSCR. KOS's `-ffast-math` is still on.
 - Next: the user is working on the renderer.

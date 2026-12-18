@@ -1,0 +1,373 @@
+/*
+ * make assets: a course converted for the Dreamcast renderer.
+ *
+ *   gt4_dcmesh <data dir or disc> <course> <out.dcm> [max texture size]
+ *   gt4_dcmesh <data dir or disc> --car <label|demo|field> <out dir> [max texture size]
+ *
+ * The car mode writes <out dir>/<label>.dcm with the race model (body and
+ * wheels) as its world set; "demo" is the car of the demo replay, which
+ * the Dreamcast build races. Only textures some triangle uses are kept.
+ *
+ * Decodes the course's view sets (world +04, far +58, sky +54) as the PC
+ * renderer does, joins each set's triangles back into strips (a triangle
+ * holding the open strip's last two vertices and one new one continues
+ * it), groups the strips by source model for culling, and converts the
+ * textures to twiddled RGB565 (nearest, power of two from 8 to 256).
+ * Format: src/platform/dc/dcm.h.
+ */
+#include "car_model.h"
+#include "course.h"
+#include "disc_replay.h"
+#include "model.h"
+#include "race_default_field.h"
+#include "specdb.h"
+#include "vol.h"
+
+#include "../../src/platform/dc/dcm.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ---- textures ------------------------------------------------------------- */
+
+static uint32_t spread(uint32_t x)
+{
+    x &= 0x3ff;
+    x = (x | (x << 8)) & 0x00ff00ff;
+    x = (x | (x << 4)) & 0x0f0f0f0f;
+    x = (x | (x << 2)) & 0x33333333;
+    return (x | (x << 1)) & 0x55555555;
+}
+
+/* PVR twiddled order (libpvr's TextureSampler::twiddle_address) */
+static uint32_t twiddle(int u, int v, int w, int h)
+{
+    int m = w < h ? w : h, bits = 0;
+    while ((1 << bits) < m)
+        bits++;
+    uint32_t i = spread((uint32_t)v & (m - 1)) | spread((uint32_t)u & (m - 1)) << 1;
+    return i + (uint32_t)((w > h ? u : v) >> bits) * (uint32_t)(m * m);
+}
+
+static int tex_max = 128; /* the Dreamcast's VRAM: ~3 MB for textures */
+
+static int pow2_size(int n)
+{
+    int p = 8;
+    while (p < n && p < tex_max)
+        p <<= 1;
+    return p;
+}
+
+static uint32_t argb(float r, float g, float b, float a)
+{
+    float c[4] = {a, r, g, b};
+    uint32_t out = 0;
+    for (int k = 0; k < 4; k++) {
+        float v = c[k] * 255.0f;
+        out = out << 8 | (uint32_t)(v <= 0 ? 0 : v >= 255 ? 255 : (int)(v + 0.5f));
+    }
+    return out;
+}
+
+static unsigned long tex_bytes;
+
+static int write_texture(FILE *f, const tex1_image *im)
+{
+    dcm_texture t = {8, 8, 0xff808080u};
+    double sum[3] = {0, 0, 0};
+    int n = 0;
+    if (im->rgba && im->width > 0 && im->height > 0) {
+        t.w = (uint16_t)pow2_size(im->width);
+        t.h = (uint16_t)pow2_size(im->height);
+        for (int i = 0; i < im->width * im->height; i += 7, n++)
+            for (int k = 0; k < 3; k++)
+                sum[k] += im->rgba[i * 4 + k];
+        if (n)
+            t.tint = argb((float)(sum[0] / n / 255), (float)(sum[1] / n / 255),
+                          (float)(sum[2] / n / 255), 1);
+    }
+    uint16_t *texels = calloc((size_t)t.w * t.h, 2);
+    if (!texels)
+        return 0;
+    if (im->rgba && im->width > 0 && im->height > 0)
+        for (int y = 0; y < t.h; y++)
+            for (int x = 0; x < t.w; x++) {
+                const uint8_t *c =
+                    im->rgba + ((size_t)(y * im->height / t.h) * im->width + x * im->width / t.w) * 4;
+                texels[twiddle(x, y, t.w, t.h)] =
+                    (uint16_t)((c[0] >> 3) << 11 | (c[1] >> 2) << 5 | c[2] >> 3);
+            }
+    int ok = fwrite(&t, sizeof t, 1, f) == 1 &&
+             fwrite(texels, 2, (size_t)t.w * t.h, f) == (size_t)t.w * t.h;
+    tex_bytes += (unsigned long)t.w * t.h * 2;
+    free(texels);
+    return ok;
+}
+
+/* ---- strips --------------------------------------------------------------- */
+
+typedef struct {
+    dcm_group *g;
+    dcm_strip *s;
+    dcm_vert *v;
+    unsigned ng, ns, nv;
+} set_out;
+
+static int same(const dcm_vert *a, const dcm_vert *b)
+{
+    return !memcmp(a, b, sizeof *a);
+}
+
+static void build_set(const gt4_model *m, const int *remap, set_out *o)
+{
+    memset(o, 0, sizeof *o);
+    if (!m || m->count <= 0)
+        return;
+    o->g = calloc((size_t)m->count, sizeof *o->g);
+    o->s = calloc((size_t)m->count, sizeof *o->s);
+    o->v = calloc((size_t)m->count * 3, sizeof *o->v);
+    if (!o->g || !o->s || !o->v)
+        return;
+    dcm_vert a = {0}, b = {0};
+    int model = -1;
+    for (int t = 0; t < m->count; t++) {
+        const gt4_triangle *tri = &m->triangles[t];
+        dcm_strip key = {0};
+        int textured = tri->texture >= 0 && tri->texture < m->ntextures;
+        key.tex = (int16_t)(textured ? remap[tri->texture] : -1);
+        key.flags = (uint8_t)((tri->blend_enabled ? DCM_STRIP_BLEND : 0) |
+                              (tri->state.alpha_test ? DCM_STRIP_ALPHA_TEST : 0));
+        key.blend = (uint8_t)tri->state.blend;
+        key.fixed_alpha = tri->state.fixed_alpha;
+        dcm_vert in[3];
+        for (int j = 0; j < 3; j++) {
+            const gt4_vertex *v = &tri->v[j];
+            float s = textured ? 2.0f : 1.0f; /* untextured: the PS2 vertex colour as is */
+            in[j] = (dcm_vert){v->p[0], v->p[1], v->p[2], v->uv[0], v->uv[1],
+                               argb(v->rgb[0] * s, v->rgb[1] * s, v->rgb[2] * s,
+                                    v->alpha > 1 ? 1 : v->alpha)};
+        }
+        /* a new group where the source model changes */
+        if (tri->source_model != model || !o->ng) {
+            model = tri->source_model;
+            dcm_group *g = &o->g[o->ng++];
+            g->first_strip = o->ns;
+            g->first_vert = o->nv;
+            for (int k = 0; k < 3; k++) {
+                g->lo[k] = INFINITY;
+                g->hi[k] = -INFINITY;
+            }
+        }
+        dcm_group *g = &o->g[o->ng - 1];
+        for (int j = 0; j < 3; j++)
+            for (int k = 0; k < 3; k++) {
+                float p = (&in[j].x)[k];
+                g->lo[k] = p < g->lo[k] ? p : g->lo[k];
+                g->hi[k] = p > g->hi[k] ? p : g->hi[k];
+            }
+        int fresh = -1;
+        if (o->ns > g->first_strip) {
+            const dcm_strip *s = &o->s[o->ns - 1];
+            if (s->tex == key.tex && s->flags == key.flags && s->blend == key.blend &&
+                s->fixed_alpha == key.fixed_alpha && s->len < 0xfff0) {
+                int has_a = 0, has_b = 0;
+                for (int j = 0; j < 3; j++) {
+                    if (!has_a && same(&in[j], &a))
+                        has_a = 1;
+                    else if (!has_b && same(&in[j], &b))
+                        has_b = 1;
+                    else
+                        fresh = j;
+                }
+                if (!has_a || !has_b)
+                    fresh = -1;
+            }
+        }
+        if (fresh >= 0) {
+            o->v[o->nv++] = in[fresh];
+            o->s[o->ns - 1].len++;
+            a = b;
+            b = in[fresh];
+        } else {
+            for (int j = 0; j < 3; j++)
+                o->v[o->nv++] = in[j];
+            key.len = 3;
+            o->s[o->ns++] = key;
+            a = in[1];
+            b = in[2];
+        }
+        g->nstrips = o->ns - g->first_strip;
+        g->nverts = o->nv - g->first_vert;
+    }
+}
+
+/* ---- the course ----------------------------------------------------------- */
+
+static gt4_model *course_set(const uint8_t *data, size_t size, int field)
+{
+    size_t at = (size_t)data[field] | (size_t)data[field + 1] << 8 |
+                (size_t)data[field + 2] << 16 | (size_t)data[field + 3] << 24;
+    if (!at || at > size || size - at < 128 || memcmp(data + at, "MDLS", 4))
+        return NULL;
+    return gt4_model_decode_world(data + at, size - at, NULL);
+}
+
+/* Writes the sets, keeping the textures some triangle uses. */
+static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const char *name)
+{
+    FILE *f = fopen(out, "wb");
+    if (!f) {
+        fprintf(stderr, "dcmesh: cannot write %s\n", out);
+        return 0;
+    }
+    int *remap[DCM_SETS] = {0};
+    dcm_header h = {DCM_MAGIC, 0};
+    for (int s = 0; s < DCM_SETS; s++) {
+        const gt4_model *m = sets[s];
+        if (!m)
+            continue;
+        remap[s] = malloc(sizeof(int) * (size_t)(m->ntextures + 1));
+        for (int i = 0; i < m->ntextures; i++)
+            remap[s][i] = -1;
+        for (int t = 0; t < m->count; t++) {
+            int x = m->triangles[t].texture;
+            if (x >= 0 && x < m->ntextures && remap[s][x] < 0)
+                remap[s][x] = 0; /* used; numbered below */
+        }
+        for (int i = 0; i < m->ntextures; i++)
+            if (!remap[s][i])
+                remap[s][i] = (int)h.ntex++;
+    }
+    int ok = fwrite(&h, sizeof h, 1, f) == 1;
+    for (int s = 0; s < DCM_SETS; s++)
+        for (int i = 0; ok && sets[s] && i < sets[s]->ntextures; i++)
+            if (remap[s][i] >= 0)
+                ok = write_texture(f, &sets[s]->textures[i]);
+    static const char *names[DCM_SETS] = {"world", "far", "sky"};
+    for (int s = 0; s < DCM_SETS && ok; s++) {
+        set_out o;
+        build_set(sets[s], remap[s], &o);
+        dcm_set ds = {o.ng, o.ns, o.nv};
+        ok = fwrite(&ds, sizeof ds, 1, f) == 1 && fwrite(o.g, sizeof *o.g, o.ng, f) == o.ng &&
+             fwrite(o.s, sizeof *o.s, o.ns, f) == o.ns && fwrite(o.v, sizeof *o.v, o.nv, f) == o.nv;
+        if (sets[s])
+            fprintf(stderr, "dcmesh: %s %s: %d triangles -> %u strips, %u vertices, %u groups\n",
+                    name, names[s], sets[s]->count, o.ns, o.nv, o.ng);
+        free(o.g);
+        free(o.s);
+        free(o.v);
+        free(remap[s]);
+    }
+    long bytes = ftell(f);
+    if (fclose(f))
+        ok = 0;
+    fprintf(stderr, "dcmesh: %s: %u textures (%lu KB), %ld KB in all\n", out, h.ntex,
+            tex_bytes / 1024, bytes / 1024);
+    return ok;
+}
+
+/* The race model of a car (GENERIC_CAR label, or "demo": the demo
+   replay's car) to <dir>/<label>.dcm. */
+static int convert_car(gt4_vol *vol, const char *label, const char *dir)
+{
+    char code[64];
+    if (!strcmp(label, "demo")) {
+        gt4_disc_replay *reader = gt4_disc_replay_open(vol);
+        gt4_replay_file donor;
+        char error[256];
+        size_t n = 0;
+        uint8_t *idi = gt4_vol_read(vol, "/specdb/GT4_US2560/GENERIC_CAR.idi", &n);
+        const char *l = NULL;
+        if (reader && idi &&
+            gt4_disc_replay_read(reader, "/replay/Rdemo0/Rdemo0", &donor, error, sizeof error)) {
+            l = gt4_specdb_label_for_id(idi, n, (uint32_t)donor.car_id[0]);
+            gt4_replay_free(&donor);
+        }
+        snprintf(code, sizeof code, "%s", l ? l : "");
+        free(idi);
+        gt4_disc_replay_close(reader);
+        if (!*code) {
+            fprintf(stderr, "dcmesh: no demo replay car\n");
+            return 0;
+        }
+    } else {
+        snprintf(code, sizeof code, "%s", label);
+    }
+    car_model_tables *tables = car_model_tables_open(vol);
+    car_model *car = tables ? car_model_load_race(vol, tables, code, 0, 6, 0) : NULL;
+    if (!car || !car->car) {
+        fprintf(stderr, "dcmesh: car %s does not load\n", code);
+        return 0;
+    }
+    char out[512];
+    snprintf(out, sizeof out, "%s/%s.dcm", dir, code);
+    gt4_model *sets[DCM_SETS] = {car->car, NULL, NULL};
+    int ok = write_dcm(out, sets, code);
+    car_model_free(car);
+    car_model_tables_close(tables);
+    return ok;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 4 || argc > 6) {
+        fprintf(stderr,
+                "usage: %s <data dir or disc> <course> <out.dcm> [max texture size]\n"
+                "       %s <data dir or disc> --car <label|demo> <out dir> [max texture size]\n",
+                argv[0], argv[0]);
+        return 2;
+    }
+    int car = !strcmp(argv[2], "--car");
+    if (car && argc == 4) {
+        fprintf(stderr, "dcmesh: --car needs a label and an out dir\n");
+        return 2;
+    }
+    const char *size_arg = car ? (argc > 5 ? argv[5] : NULL) : (argc == 5 ? argv[4] : NULL);
+    if (size_arg)
+        tex_max = atoi(size_arg) >= 8 && atoi(size_arg) <= 1024 ? atoi(size_arg) : 128;
+    const char *err = NULL;
+    gt4_vol *vol = gt4_vol_open(argv[1], &err);
+    if (!vol) {
+        fprintf(stderr, "dcmesh: %s: %s\n", argv[1], err ? err : "cannot open");
+        return 1;
+    }
+    if (car && !strcmp(argv[3], "field")) { /* every car of the default field */
+        int ok = 1;
+        for (int i = 0; i < MOON_DEFAULT_FIELD_CARS; i++)
+            ok &= convert_car(vol, moon_default_field[i], argv[4]);
+        gt4_vol_close(vol);
+        return ok ? 0 : 1;
+    }
+    if (car) {
+        int ok = convert_car(vol, argv[3], argv[4]);
+        gt4_vol_close(vol);
+        return ok ? 0 : 1;
+    }
+    char path[128];
+    snprintf(path, sizeof path, "/crs/%s", argv[2]);
+    size_t size = 0;
+    uint8_t *data = gt4_vol_read(vol, path, &size);
+    gt4_course course;
+    if (!data || !gt4_course_open(&course, data, size)) {
+        fprintf(stderr, "dcmesh: no course %s\n", argv[2]);
+        return 1;
+    }
+    gt4_model *sets[DCM_SETS] = {
+        gt4_model_decode_world(data + course.world, size - course.world, NULL),
+        course_set(data, size, 0x58),
+        course_set(data, size, 0x54),
+    };
+    if (!sets[DCM_WORLD]) {
+        fprintf(stderr, "dcmesh: %s: the world model does not decode\n", argv[2]);
+        return 1;
+    }
+    int ok = write_dcm(argv[3], sets, argv[2]);
+    for (int s = 0; s < DCM_SETS; s++)
+        gt4_model_free(sets[s]);
+    free(data);
+    gt4_vol_close(vol);
+    return ok ? 0 : 1;
+}
