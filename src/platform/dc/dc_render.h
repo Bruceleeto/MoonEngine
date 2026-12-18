@@ -26,11 +26,13 @@ void dc_course_free(dc_course *c);
 /* One frame: begin, the course (sky, far set, world), models, end. A
    model is a converted car (its world set), placed by gt4_race_run_pose's
    pos and rot (row-major, world = rot * model + pos), lit by the course's
-   lights over ground of this sun and level (gt4_race_run_shadow). */
+   lights over ground of this sun and level (gt4_race_run_shadow); wheels
+   are the pose's too, brake lights the brake lamps. */
 void dc_render_begin(const dc_cam *cam, dc_stats *stats);
 void dc_render_course(const dc_course *c);
 void dc_render_model(const dc_course *model, const dc_course *crs, const float pos[3],
-                     const float rot[9], float sun, float level);
+                     const float rot[9], const float wheels[4][3], int brake, float sun,
+                     float level);
 /* its shadow: gt4_race_run_shadow's pos, rot, sun and level */
 void dc_render_shadow(const dc_course *model, const dc_course *crs, const float pos[3],
                       const float rot[9], float sun, float level);

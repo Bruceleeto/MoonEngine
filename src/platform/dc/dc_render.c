@@ -47,7 +47,7 @@ typedef struct {
 
 struct dc_course {
     int ntex, ncam;
-    float cam_point[DCM_CAM_POINTS][8];
+    float cam_point[DCM_CAM_POINTS][8], hub[4][3];
     dcm_light light;
     uint8_t *vision; /* Vls0 */
     gt4_course_vision sight;
@@ -244,6 +244,7 @@ dc_course *dc_course_load(const char *path)
     c->ncam = (int)h.ncam;
     memcpy(c->cam_point, h.cam_point, sizeof c->cam_point);
     c->light = h.light;
+    memcpy(c->hub, h.hub, sizeof c->hub);
     if (vision && h.nmodels && (c->shown = malloc(h.nmodels))) {
         c->nmodels = (int)h.nmodels;
         gt4_course_vision_open(&c->sight, vision, h.vision_size, h.nmodels);
@@ -412,6 +413,7 @@ static int box_visible(const dcm_group *g, const float m[12])
 }
 
 static int set_fog; /* the set being drawn stands in the haze (not the sky) */
+static int set_part, set_lamps; /* a car's part (-1: the whole set), the lamps it hides */
 
 static float dot(const float *a, const float *b)
 {
@@ -496,7 +498,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
     static unsigned cap;
     for (unsigned gi = 0; gi < d->n.ngroups; gi++) {
         const dcm_group *g = &d->g[gi];
-        if (!(d->pass[gi] & 1u << pass) ||
+        if (!(d->pass[gi] & 1u << pass) || (set_part >= 0 && g->model != (uint32_t)set_part) ||
             (c->sight.data && d == &c->set[DCM_WORLD] && !c->shown[g->model]) || !box_visible(g, m))
             continue;
         st->groups += pass == PASS_OP;
@@ -532,7 +534,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
         for (unsigned si = 0; si < g->nstrips; si++) {
             const dcm_strip *s = &d->s[g->first_strip + si];
             int n = s->len;
-            if (strip_pass(s) != pass) {
+            if (strip_pass(s) != pass || s->flags & set_lamps) {
                 sv += n;
                 continue;
             }
@@ -616,12 +618,12 @@ typedef struct {
     const dc_set *d;
     float m[12], depth_scale;
     int light; /* lights[]'s index, -1 unlit */
-    int is_shadow;
+    int is_shadow, part, lamps;
     float shadow[4];
 } queued;
-static model_light lights[16];
+static model_light lights[64];
 static int nlights;
-static queued queue[64];
+static queued queue[96];
 static int nqueue;
 
 static void enqueue(const dc_course *c, const dc_set *d, const float m[12], float scale)
@@ -634,7 +636,8 @@ static void enqueue(const dc_course *c, const dc_set *d, const float m[12], floa
     memcpy(q->m, m, sizeof q->m);
     q->depth_scale = scale;
     q->light = -1;
-    q->is_shadow = 0;
+    q->is_shadow = q->lamps = 0;
+    q->part = -1;
 }
 
 void dc_render_begin(const dc_cam *cam, dc_stats *stats)
@@ -723,11 +726,9 @@ static void light_model(const dc_course *crs, const float pos[3], const float ro
         l->env = &crs->tex[in->env_tex];
 }
 
-void dc_render_model(const dc_course *mdl, const dc_course *crs, const float pos[3],
-                     const float rot[9], float sun, float level)
+static void enqueue_part(const dc_course *mdl, const dc_course *crs, int part, const float pos[3],
+                         const float rot[9], float sun, float level, int brake)
 {
-    if (!mdl)
-        return;
     /* camera = A (rot p + pos - eye): rows A rot, translation A (pos - eye) */
     float m[12], d[3] = {pos[0] - cur_cam.eye[0], pos[1] - cur_cam.eye[1], pos[2] - cur_cam.eye[2]};
     for (int k = 0; k < 3; k++) {
@@ -738,10 +739,41 @@ void dc_render_model(const dc_course *mdl, const dc_course *crs, const float pos
     }
     int before = nqueue;
     enqueue(mdl, &mdl->set[DCM_WORLD], m, 256.0f);
-    if (nqueue > before && crs && nlights < (int)(sizeof lights / sizeof lights[0])) {
+    if (nqueue == before)
+        return;
+    queue[before].part = part;
+    queue[before].lamps = brake ? DCM_STRIP_LAMP_OFF : DCM_STRIP_LAMP_ON;
+    if (crs && nlights < (int)(sizeof lights / sizeof lights[0])) {
         light_model(crs, pos, rot, sun, level, &lights[nlights]);
         queue[before].light = nlights++;
     }
+}
+
+void dc_render_model(const dc_course *mdl, const dc_course *crs, const float pos[3],
+                     const float rot[9], const float wheels[4][3], int brake, float sun, float level)
+{
+    if (!mdl)
+        return;
+    enqueue_part(mdl, crs, DCM_BODY, pos, rot, sun, level, brake);
+    /* race_view.c's wheel_place: about the hub, lifted; the brake before
+       its wheel, steered but not turning */
+    for (int i = 0; i < 4; i++)
+        for (int turning = 0; turning < 2; turning++) {
+            float cy = cosf(wheels[i][0]), sy = sinf(wheels[i][0]);
+            float cx = turning ? cosf(wheels[i][1]) : 1, sx = turning ? sinf(wheels[i][1]) : 0;
+            const float local[9] = {cy, sy * sx, sy * cx, 0, cx, -sx, -sy, cy * sx, cy * cx};
+            const float hub[3] = {mdl->hub[i][0], mdl->hub[i][1] + wheels[i][2], mdl->hub[i][2]};
+            float p[3], r[9];
+            for (int a = 0; a < 3; a++) {
+                p[a] = pos[a];
+                for (int b = 0; b < 3; b++) {
+                    r[a * 3 + b] = rot[a * 3] * local[b] + rot[a * 3 + 1] * local[3 + b] +
+                                   rot[a * 3 + 2] * local[6 + b];
+                    p[a] += rot[a * 3 + b] * hub[b];
+                }
+            }
+            enqueue_part(mdl, crs, (turning ? DCM_WHEEL : DCM_BRAKE) + i, p, r, sun, level, brake);
+        }
 }
 
 /* The car's shadow on the ground (race_view.c's draw_shadow): pos and rot
@@ -794,6 +826,8 @@ void dc_render_end(void)
         for (int i = 0; i < nqueue; i++) {
             depth_scale = queue[i].depth_scale;
             set_fog = queue[i].depth_scale != 1.0f;
+            set_part = queue[i].part;
+            set_lamps = queue[i].lamps;
             draw_set(queue[i].c, queue[i].d, queue[i].m, pass,
                      queue[i].light >= 0 ? &lights[queue[i].light] : NULL,
                      queue[i].is_shadow ? queue[i].shadow : NULL);

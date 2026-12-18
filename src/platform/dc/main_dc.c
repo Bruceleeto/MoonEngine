@@ -97,6 +97,12 @@ static void shoot(int frame)
     printf("shot: %s\n", path);
 }
 
+/* the pedal the PC's lamps go by (race_view.c: input->brake > 0) */
+static int braking(const gt4_race_run *run, int i)
+{
+    return GT4_F32(gt4_race_run_car(run, i) + CAR_BRAKE_PEDAL) > 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *data = argc > 1 ? argv[1] : "/pc";
@@ -172,6 +178,11 @@ int main(int argc, char **argv)
         uint64_t b = timer_us_gettime64();
         int shot_at = 0;
         if (shots) {
+            static int was; /* frames worth asking for */
+            if (braking(run, 0) != was) {
+                was = !was;
+                printf("brake %s at %u\n", was ? "on" : "off", gt4_race_run_frames(run));
+            }
             if ((int)gt4_race_run_frames(run) < shot_list[shot_n])
                 continue;
             shot_at = shot_list[shot_n];
@@ -194,7 +205,7 @@ int main(int argc, char **argv)
                     float sp[3], sr[9], sun = 1, level = 1;
                     if (gt4_race_run_shadow(run, i, sp, sr, &sun, &level))
                         dc_render_shadow(car_mesh[i], crs, sp, sr, sun, level);
-                    dc_render_model(car_mesh[i], crs, pos, rot, sun, level);
+                    dc_render_model(car_mesh[i], crs, pos, rot, wheels, braking(run, i), sun, level);
                 }
             dc_render_end();
         }

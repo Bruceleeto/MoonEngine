@@ -23,12 +23,15 @@
 #define MOON_DCM_H
 #include <stdint.h>
 
-#define DCM_MAGIC 0x364d4344u /* "DCM6" */
+#define DCM_MAGIC 0x374d4344u /* "DCM7" */
 #define DCM_CAM_POINTS 7 /* views 0 (bumper), 1 (chase) .. 6 (roof) */
 enum { DCM_WORLD, DCM_FAR, DCM_SKY, DCM_SETS };
 /* a car's other sets: the dark patch under it, and the shape that is laid
    flat along the sun for its shadow */
 enum { DCM_CONTACT = DCM_FAR, DCM_CAST = DCM_SKY };
+/* a car's world set in parts, its groups' model: the body, then each
+   wheel's brake and wheel about its hub (front, rear; +x side first) */
+enum { DCM_BODY, DCM_BRAKE, DCM_WHEEL = DCM_BRAKE + 4, DCM_PARTS = DCM_WHEEL + 4 };
 
 /* A course's light on the cars (Env0, as race_view.c's course_lights,
    car_light, course_env_colour and course_fog read it). */
@@ -50,6 +53,7 @@ typedef struct {
     uint32_t magic, ntex;
     uint32_t ncam; /* a car's camera points (CAR4 +0x80), 0 for a course */
     float cam_point[DCM_CAM_POINTS][8];
+    float hub[4][3]; /* a car's */
     dcm_light light; /* a course's */
     uint32_t vision_size, nmodels; /* 0: draw everything */
 } dcm_header;
@@ -67,7 +71,7 @@ typedef struct {
 
 typedef struct {
     uint32_t first_strip, nstrips, first_vert, nverts;
-    uint32_t model; /* the source model, for the vision lists */
+    uint32_t model; /* the source model, for the vision lists; a car's part */
     float lo[3], hi[3];
 } dcm_group;
 
@@ -80,6 +84,8 @@ typedef struct {
                                    vertex alpha how much the surface reflects */
 #define DCM_STRIP_CULL 16u      /* one-sided: triangle 0 is counter-clockwise from its front,
                                    the next ones alternate */
+#define DCM_STRIP_LAMP_OFF 32u  /* the lamps with the brake released */
+#define DCM_STRIP_LAMP_ON 64u   /* and pressed */
 typedef struct {
     uint16_t len;   /* vertices, >= 3 */
     int16_t tex;    /* texture index, -1 none */

@@ -281,12 +281,20 @@ typedef struct {
 static tex_use *uses;
 static int nuses;
 
+static int same_image(const tex1_image *a, const tex1_image *b)
+{
+    return a == b || (a->rgba && b->rgba && a->width == b->width && a->height == b->height &&
+                      a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v &&
+                      !memcmp(a->rgba, b->rgba, (size_t)a->width * a->height * 4));
+}
+
 static int use_texture(const tex1_image *im, int mode, int func, int ref)
 {
     if (mode != TEX_CUT)
         func = ref = 0;
     for (int i = 0; i < nuses; i++)
-        if (uses[i].im == im && uses[i].mode == mode && uses[i].func == func && uses[i].ref == ref)
+        if (uses[i].mode == mode && uses[i].func == func && uses[i].ref == ref &&
+            same_image(uses[i].im, im)) /* each wheel brings its own copy */
             return i;
     tex_use *q = realloc(uses, sizeof *uses * (size_t)(nuses + 1));
     if (!q || nuses > 32000)
@@ -334,7 +342,7 @@ static int reflectivity(const gt4_model *m, int t, float out[3])
         const gt4_triangle *q = &m->triangles[e];
         int at[3] = {-1, -1, -1};
         if ((q->state.color_mask >> 24) == 0xff || q->texture < 0 || q->texture >= m->ntextures ||
-            q->kind == 2)
+            q->kind == 2 || q->source_model != r->source_model)
             continue;
         for (int j = 0; j < 3; j++)
             for (int k = 0; k < 3 && at[j] < 0; k++)
@@ -416,9 +424,8 @@ static void build_set(const gt4_model *m, int what, set_out *o)
         /* layers that only write the frame's alpha: reflectivity() reads them */
         if ((tri->state.color_mask & 0xffffff) == 0xffffff && what != SET_SHADOW)
             continue;
-        /* the pressed brake lamps, and the hot brake discs' glow */
-        if (lit && (tri->lamp == 2 || (tri->kind == 5 && tri->blend_enabled)))
-            continue;
+        if (lit && tri->lamp)
+            key.flags |= tri->lamp == 2 ? DCM_STRIP_LAMP_ON : DCM_STRIP_LAMP_OFF;
         int env = lit && tri->kind == 2 && tri->texture == -2;
         if (env) {
             env_tris++;
@@ -848,6 +855,7 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
     if (car) {
         h.ncam = (uint32_t)(car->cam_points < DCM_CAM_POINTS ? car->cam_points : DCM_CAM_POINTS);
         memcpy(h.cam_point, car->cam_point, h.ncam * sizeof h.cam_point[0]);
+        memcpy(h.hub, car->hub, sizeof h.hub);
     }
     nuses = 0;
     set_out o[DCM_SETS];
@@ -905,6 +913,52 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
     return ok;
 }
 
+/* The race's car in the parts it moves (race_view.c's meshes): triangles
+   and textures of body, brakes and wheels in one model, the part as their
+   source model. The brakes' blended layers, the hot disc's glow, are left
+   out (car_model.c keeps them apart). Borrows the images. */
+static int join_parts(const car_model *car, gt4_model *m)
+{
+    memset(m, 0, sizeof *m);
+    int tris = car->car->count, texs = car->car->ntextures, whole = car->body_count <= 0;
+    for (int i = 0; i < 4 && !whole; i++) {
+        tris += (car->brake[i] ? car->brake[i]->count : 0) + (car->wheel[i] ? car->wheel[i]->count : 0);
+        texs += car->wheel[i] ? car->wheel[i]->ntextures : 0;
+    }
+    m->triangles = malloc((size_t)tris * sizeof *m->triangles);
+    m->textures = malloc((size_t)(texs + 1) * sizeof *m->textures);
+    if (!m->triangles || !m->textures)
+        return 0;
+    memcpy(m->textures, car->car->textures, (size_t)car->car->ntextures * sizeof *m->textures);
+    m->ntextures = car->car->ntextures;
+    for (int i = 0; i < (whole ? car->car->count : car->body_count); i++) {
+        unsigned tag = car->car->triangles[i].attachment;
+        if (whole || !tag || tag >= 5) {
+            m->triangles[m->count] = car->car->triangles[i];
+            m->triangles[m->count++].source_model = DCM_BODY;
+        }
+    }
+    for (int i = 0; i < 8 && !whole; i++) { /* the brakes, then the wheels */
+        const gt4_model *p = i < 4 ? car->brake[i] : car->wheel[i - 4];
+        int base = i < 4 ? 0 : m->ntextures;
+        if (!p)
+            continue;
+        if (i >= 4) {
+            memcpy(m->textures + base, p->textures, (size_t)p->ntextures * sizeof *m->textures);
+            m->ntextures += p->ntextures;
+        }
+        for (int t = 0; t < p->count; t++) {
+            gt4_triangle *q = &m->triangles[m->count++];
+            *q = p->triangles[t];
+            q->source_model = (uint16_t)(DCM_BRAKE + i);
+            if (q->texture >= 0)
+                q->texture += base;
+        }
+    }
+    m->source_models = DCM_PARTS;
+    return 1;
+}
+
 /* The race model of a car (GENERIC_CAR label, or "demo": the demo
    replay's car) to <dir>/<label>.dcm. */
 static int convert_car(gt4_vol *vol, const char *label, const char *dir)
@@ -940,8 +994,11 @@ static int convert_car(gt4_vol *vol, const char *label, const char *dir)
     }
     char out[512];
     snprintf(out, sizeof out, "%s/%s.dcm", dir, code);
-    gt4_model *sets[DCM_SETS] = {car->car, car->shadow, car->cast};
-    int ok = write_dcm(out, sets, code, car, NULL, NULL, NULL, 0);
+    gt4_model parts;
+    gt4_model *sets[DCM_SETS] = {&parts, car->shadow, car->cast};
+    int ok = join_parts(car, &parts) && write_dcm(out, sets, code, car, NULL, NULL, NULL, 0);
+    free(parts.triangles);
+    free(parts.textures);
     car_model_free(car);
     car_model_tables_close(tables);
     return ok;
