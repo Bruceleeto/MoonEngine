@@ -321,6 +321,11 @@ void menu_set_quick_completed(menu *m, int completed);
 int menu_arcade_return(menu *m);
 /* Copy shared game data into a freshly loaded Arcade, preserving native bindings. */
 int menu_arcade_reload_state(menu *fresh, menu *previous);
+/* The same in two steps, so the outgoing Arcade can be closed in between (the
+   Dreamcast, while a race needs its memory). unpark frees what park returned. */
+typedef struct menu_parked menu_parked;
+menu_parked *menu_arcade_park(menu *previous);
+int menu_arcade_unpark(menu *fresh, menu_parked *parked);
 /* the session's best time (MQuickWork +0x498, BestTime): 00112620 keeps
    the smaller of it and the race's best lap; 0x157529FF none */
 void menu_set_quick_best(uint32_t best);

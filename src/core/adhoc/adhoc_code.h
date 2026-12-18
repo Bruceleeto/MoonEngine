@@ -87,13 +87,17 @@ typedef struct ah_code ah_code;
 typedef struct {
     uint32_t line;
     uint8_t op;
-    int64_t i;   /* integer operand (jump target, count, int/long const, state) */
-    int32_t i2;  /* second integer (variable slot, leave rewind) */
-    double f;    /* float/double const */
-    char *s;     /* symbol operand (name, string const, operator) */
-    char **path; /* symbol list operand (module path, variable path) */
-    int npath;
-    ah_code *frame; /* nested code frame (function/method definition or const) */
+    uint16_t npath;
+    union { /* no opcode has both (layout, adhoc_code.c) */
+        int64_t i; /* integer operand (jump target, count, int/long const, state) */
+        double f;  /* float/double const */
+    };
+    int32_t i2; /* second integer (variable slot, leave rewind) */
+    char *s;    /* symbol operand (name, string const, operator) */
+    union {     /* no opcode has both */
+        char **path;    /* symbol list operand (module path, variable path) */
+        ah_code *frame; /* nested code frame (function/method definition or const) */
+    };
 } ah_ins;
 
 struct ah_code {

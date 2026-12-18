@@ -134,35 +134,61 @@ int menu_arcade_return(menu *m)
             return i;
     return -1;
 }
-int menu_arcade_reload_state(menu *fresh, menu *previous)
+static const char *const parked_keys[4] = {"race_code", "course_code", "major_menu_project",
+                                           "major_menu_page"}; /* menu_setting_context's */
+struct menu_parked {
+    uint8_t *data;
+    size_t size;
+    gt4_career_menu_stack stack;
+    int has_stack;
+    char text[4][64];
+};
+menu_parked *menu_arcade_park(menu *previous)
+{
+    menu_parked *k = previous ? calloc(1, sizeof *k) : NULL;
+    if (!k)
+        return NULL;
+    if (!gt4_state_pack(previous->vm, game_object(previous), &k->data, &k->size)) {
+        free(k);
+        return NULL;
+    }
+    for (int i = 0; i < 4; i++)
+        snprintf(k->text[i], sizeof k->text[i], "%s", menu_game_text(previous, parked_keys[i]));
+    /* Original: func_00165FC0 +0x00 uses the live selection stack. It is
+       transient game state, deliberately excluded from the career file. */
+    k->has_stack = gt4_career_blob_get(previous->vm, game_object(previous), "_menu_stack_ps2",
+                                       (uint8_t *)&k->stack, sizeof k->stack);
+    return k;
+}
+int menu_arcade_unpark(menu *fresh, menu_parked *k)
 {
     /* Original: ArcadeProject.onLoad L27..32, L40..69: a fresh render context
        and authored project state, while main.game survives the reload.
        SettingPopup.OK L4980 hides the outgoing context's cursor. */
-    uint8_t *data = NULL;
-    size_t size = 0;
-    if (!fresh || !previous ||
-        !gt4_state_pack(previous->vm, game_object(previous), &data, &size))
-        return -1;
-    int restored = gt4_state_replace(fresh->vm, game_object(fresh), data, size);
-    free(data);
-    if (!restored)
-        return -1;
-    menu_bind_favorites(fresh, game_object(fresh));
-    menu_setting_context(fresh, previous);
-    /* Original: func_00165FC0 +0x00 uses the live selection stack. It is
-       transient game state, deliberately excluded from the career file. */
-    gt4_career_menu_stack stack;
-    if (gt4_career_blob_get(previous->vm, game_object(previous), "_menu_stack_ps2",
-                            (uint8_t *)&stack, sizeof stack) &&
-        !gt4_career_blob_set(fresh->vm, game_object(fresh), "_menu_stack_ps2",
-                             (const uint8_t *)&stack, sizeof stack))
+    int ok = fresh && k && gt4_state_replace(fresh->vm, game_object(fresh), k->data, k->size);
+    if (ok) {
+        menu_bind_favorites(fresh, game_object(fresh));
+        for (int i = 0; i < 4; i++)
+            ah_set_member(fresh->vm, game_object(fresh), parked_keys[i],
+                          ah_str(fresh->vm, k->text[i]));
+        if (k->has_stack && !gt4_career_blob_set(fresh->vm, game_object(fresh), "_menu_stack_ps2",
+                                                 (const uint8_t *)&k->stack, sizeof k->stack))
+            ok = 0;
+    }
+    if (k)
+        free(k->data);
+    free(k);
+    if (!ok)
         return -1;
     ah_val mode, game;
     if (ah_call_member(fresh->vm, game_object(fresh), "menuRef", 0, NULL, &mode) > 0 &&
         mode.t != AV_NIL && ah_get_member(fresh->vm, fresh->project, "GameRoot", &game))
         ah_set_member(fresh->vm, game.u.o, "current_game", mode);
     return menu_arcade_return(fresh);
+}
+int menu_arcade_reload_state(menu *fresh, menu *previous)
+{
+    return fresh ? menu_arcade_unpark(fresh, menu_arcade_park(previous)) : -1;
 }
 void menu_set_quick_completed(menu *m, int completed)
 {

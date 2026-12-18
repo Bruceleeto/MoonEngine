@@ -84,9 +84,19 @@ renderer, and an offline asset converter.
   the translucent list, left open for the 2D (`dc_video_take_lists`: nothing
   2D may be drawn before the scene). Not drawn: driver, smoke, leaves, pit
   crew, assist lines, ghost cars; cars are in their first colour.
+- `make dcsim` (after `make dc`): the Dreamcast's own code as a 32-bit Linux
+  program on a simulated heap and VRAM, after iortcw's DCSIM
+  (`src/platform/dcsim/`); draws nothing, its clock is its own, so title to race
+  takes ~5 s. `DCSIM_DIR=<dir> DCSIM_MEGS=32 build/dcsim/MoonEngine /pc` reads
+  `<dir>/shots/menu.txt` and keeps its saves in `<dir>/user`; a scripted `heap`
+  line writes `<dir>/heap<n>.txt`, listed by `tools/dcsim.py`. Use it, and gdb
+  on it, before Flycast. The Arcade menu is closed while a race runs
+  (`menu_arcade_park`): race from the menus 21 MB of heap, 28 at worst on the
+  way back.
 - Menu tests without a hand on the pad: `pc/shots/menu.txt` with lines
   `<ms> shot`, `<ms> key <keycode>`, `<ms> quit`, `0 wait <page>` (a page as the log
-  names it, or `race`; later times count from there) (`run_script`, dc_video.c).
+  names it, or `race`; later times count from there), `<ms> until <page>`
+  (presses Return every <ms> until then) (`run_script`, dc_video.c).
   `pc/shots/args.txt` adds the PC's options: `--skip-intro --drive
   --race-course tsukuba --race-car ka_01` goes straight into a race.
   Shots need `-config config:rend.EmulateFramebuffer=yes`.

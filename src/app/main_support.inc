@@ -848,6 +848,7 @@ static menu *load(gt4_vol *v, int k)
     return m;
 }
 
+static menu_parked *arcade_parked; /* the Arcade's state while a race has its memory (MOON_DC) */
 static void switch_to(gt4_vol *vol, menu **cache, menu **mn, int *proj, char *next)
 {
     char *requested_root = strchr(next, ':');
@@ -889,7 +890,7 @@ static void switch_to(gt4_vol *vol, menu **cache, menu **mn, int *proj, char *ne
             if (!cache[i])
                 cache[i] = load(vol, i);
             int arcade_return = -1;
-            if (i == 0 && race_quick_project(*proj) && cache[i]) {
+            if (i == 0 && race_quick_project(*proj) && cache[i] && !arcade_parked) {
                 /* ArcadeProject.onLoad creates a new render context/project;
                    retain main.game, not the race's hidden cursor and showroom. */
                 menu_save_capture(cache[i]);
@@ -905,6 +906,12 @@ static void switch_to(gt4_vol *vol, menu **cache, menu **mn, int *proj, char *ne
                 }
                 menu_close(cache[i]);
                 cache[i] = fresh;
+            }
+            if (i == 0 && arcade_parked && cache[i]) {
+                arcade_return = menu_arcade_unpark(cache[i], arcade_parked);
+                arcade_parked = NULL;
+                if (arcade_return < 0)
+                    fprintf(stderr, "arcade: its state was not restored\n");
             }
             if (!cache[i]) {
                 if (own_loading)
@@ -1017,6 +1024,15 @@ static void switch_to(gt4_vol *vol, menu **cache, menu **mn, int *proj, char *ne
            retain its outgoing position before the destination takes focus. */
             ui_cursor_transfer(menu_ui(cache[i]), menu_ui(*mn));
             *mn = cache[i];
+#ifdef MOON_DC
+            if (race_quick_project(i) && *proj == 0 && cache[0]) {
+                menu_save_capture(cache[0]);
+                if ((arcade_parked = menu_arcade_park(cache[0]))) {
+                    menu_close(cache[0]);
+                    cache[0] = NULL;
+                }
+            }
+#endif
             *proj = i;
             int target = arcade_return >= 0 ? arcade_return :
                          menu_active_root(*mn) < 0 ? 0 : menu_active_root(*mn);

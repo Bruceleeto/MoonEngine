@@ -25,6 +25,8 @@
 #
 #   make assets        unpack the disc image into pc/ (git-ignored); the game
 #                      and `make run` then use pc/ instead of the .iso
+#   make dcsim         the Dreamcast build as a Linux program on a simulated
+#                      heap and VRAM, drawing nothing (src/platform/dcsim)
 #   make bench         headless physics timing (6-car race on Tsukuba)
 #
 # Needs: a C compiler, Python 3, SDL2, libcurl and OpenGL development files,
@@ -238,7 +240,7 @@ ALL_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(ALL_SRC))
 
 # ---- rules -------------------------------------------------------------------
 
-.PHONY: all run bench clean assets dc dc-race
+.PHONY: all run bench clean assets dc dc-race dcsim
 ifeq ($(PLATFORM),dc)
 all: MoonEngine.elf
 else
@@ -265,6 +267,31 @@ MoonEngine.elf: $(DC_ELF)
 $(DC_ELF): $(DC_OBJ)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) $(DC_WRAP) -o $@ $^ $(LDLIBS)
+
+# make dcsim: the Dreamcast's sources for this PC, 32-bit, over a stand-in KOS
+# that only counts memory (src/platform/dcsim/dcsim.c). Its heap starts where
+# the Dreamcast's does, so it needs make dc first.
+ifeq ($(PLATFORM),linux)
+SIM := build/dcsim
+SIM_SRC := $(filter-out $(DC_SH4ZAM),$(DC_SRC)) $(SH4ZAM) src/platform/dcsim/dcsim.c
+SIM_OBJ := $(patsubst %.c,$(SIM)/obj/%.o,$(SIM_SRC))
+SIM_END = $(shell /opt/toolchains/dc/sh-elf/bin/sh-elf-nm MoonEngine.elf | awk '$$3 == "_end" { print $$1 }')
+SIM_FLAGS := -DMOON_DC -DMOON_DCSIM -DMOON_NO_CURL -Isrc/platform/dcsim/kos -Isrc/platform/dc \
+  -include src/platform/dc/dc_compat.h
+comma := ,
+SIM_WRAP := $(patsubst %,-Wl$(comma)--wrap=%,malloc calloc realloc free strdup mallinfo fopen \
+  opendir stat open access mkdir remove unlink rename)
+dcsim: $(SIM)/MoonEngine
+$(SIM)/MoonEngine: $(SIM_OBJ)
+	$(call say,LINK,$@)
+	$(Q)$(CC) -no-pie -Wl,--gc-sections -o $@ $^ $(SIM_WRAP) -lm -pthread
+$(SIM)/obj/src/platform/dcsim/dcsim.o: SIM_FLAGS += -DDCSIM_HEAP_START=0x$(SIM_END)u
+$(SIM)/obj/%.o: %.c | $(GEN_HDR)
+	$(call say,CC,$<)
+	@mkdir -p $(@D)
+	$(Q)$(CC) $(filter-out -D_FILE_OFFSET_BITS=64 $(SDL_CFLAGS),$(CPPFLAGS)) $(SIM_FLAGS) -std=gnu11 -O2 -g -fno-pie -ffunction-sections -fdata-sections -MMD -MP -c $< -o $@
+-include $(SIM_OBJ:.o=.d)
+endif
 
 # sh-elf GCC dies in reload (gen_reg_rtx) on this file at -O2
 $(OBJ)/src/core/physics/ai_decision.o: CFLAGS := -std=gnu11 -O1 -DNDEBUG -fno-lto -MMD -MP

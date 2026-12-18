@@ -6333,7 +6333,7 @@ int main(int argc, char **argv)
         return 1;
     }
     moon_debug_overlay_init(); /* F4 / volume chord; off until toggled */
-#if !defined(_WIN32) && !defined(__SWITCH__) && !defined(__ANDROID__)
+#if !defined(_WIN32) && !defined(__SWITCH__) && !defined(__ANDROID__) && !defined(MOON_DC)
     { /* the window's icon: Windows has it from moonengine.rc */
         int iw = 0, ih = 0;
         const uint8_t *icon = brand_icon_rgba(&iw, &ih);
@@ -8592,6 +8592,10 @@ int main(int argc, char **argv)
                 }
             }
             if (notice == GT4_NOTICE_COUNT) {
+                for (int i = 0; i < GT4_NOTICE_COUNT; i++) { /* shown once: 278 KB of VRAM */
+                    plat_texture_destroy(notice_tex[i]);
+                    notice_tex[i] = NULL;
+                }
                 plat_video_set_view(640, 480);
                 elapsed = 0;
                 last_root = -1;

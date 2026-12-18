@@ -209,9 +209,12 @@ static void operands(reader *r, ah_ins *in)
         case 's':
             in->s = sym(r);
             break;
-        case 'S':
-            in->path = syms(r, &in->npath);
+        case 'S': {
+            int n = 0;
+            in->path = syms(r, &n); /* at most 4096 */
+            in->npath = (uint16_t)n;
             break;
+        }
         case 'F':
             in->frame = frame(r);
             if (!in->frame)
@@ -297,10 +300,13 @@ void ah_free(ah_code *c)
     for (int k = 0; k < c->count; k++) {
         ah_ins *in = &c->ins[k];
         free(in->s);
+        if (in->op < AH_OPCODE_COUNT && strchr(layout[in->op], 'F')) {
+            ah_free(in->frame);
+            continue;
+        }
         for (int j = 0; j < in->npath; j++)
             free(in->path[j]);
         free(in->path);
-        ah_free(in->frame);
     }
     for (int j = 0; j < c->nparams; j++)
         free(c->params[j]);

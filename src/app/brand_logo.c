@@ -39,10 +39,14 @@ plat_texture *brand_logo_texture(int variant, int *width, int *height)
 {
     variant = variant ? 1 : 0;
     const uint8_t *rgba = brand_logo_rgba(variant, width, height);
-    if (!rgba)
+    if (!rgba && !textures[variant])
         return NULL;
     if (!textures[variant])
         textures[variant] = plat_texture_create(sizes[variant][0], sizes[variant][1], rgba);
+#ifdef MOON_DC
+    stbi_image_free(pixels[variant]); /* 258 KB; only the texture is drawn */
+    pixels[variant] = NULL;
+#endif
     return textures[variant];
 }
 

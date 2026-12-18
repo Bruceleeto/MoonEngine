@@ -149,7 +149,8 @@ int dc_video_take_lists(void)
 /* Menu tests: /pc/shots/menu.txt holds lines "<ms> shot" and "<ms> key
    <keycode>", in order, from the first frame; shots go to
    /pc/shots/menu_<count>.ppm, "<ms> wait <page>" waits for a page and counts
-   the times after it from there (ms only names it), "<ms> quit" leaves, "<ms> heap" lists the heap (MEMTRACE=1). No file, no effect. */
+   the times after it from there (ms only names it), "<ms> until <page>" also
+   presses Return every <ms> until then, "<ms> quit" leaves, "<ms> heap" lists the heap (MEMTRACE=1). No file, no effect. */
 static char page[32];
 void dc_video_page(const char *name)
 {
@@ -174,16 +175,22 @@ static void run_script(void)
         key = 0;
         if (fscanf(script, "%d %7s", &at, what) != 2 ||
             (!strcmp(what, "key") && fscanf(script, "%d", &key) != 1) ||
-            (!strcmp(what, "wait") && fscanf(script, "%31s", wanted) != 1)) {
+            ((!strcmp(what, "wait") || !strcmp(what, "until")) &&
+             fscanf(script, "%31s", wanted) != 1)) {
             fclose(script);
             state = -1;
             return;
         }
         state = 2;
     }
-    if (!strcmp(what, "wait")) {
-        if (strcmp(page, wanted))
+    if (!strcmp(what, "wait") || !strcmp(what, "until")) {
+        if (strcmp(page, wanted)) { /* until: Return every <ms>, for a page that may miss one */
+            if (*what == 'u' && plat_time_ns() - start >= (uint64_t)at * 1000000) {
+                plat_inject_key(13);
+                start = plat_time_ns();
+            }
             return;
+        }
         start = plat_time_ns();
         state = 1;
         return;
