@@ -4,6 +4,15 @@
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE 1 /* SO_NOSIGPIPE is non-POSIX */
 #endif
+#ifdef MOON_DC
+/* No Discord on the Dreamcast: the API does nothing. */
+#include "discord_presence.h"
+void discord_presence_configure(int enabled, const char *app_id) { (void)enabled; (void)app_id; }
+void discord_presence_tick(const gen_presence *p) { (void)p; }
+void discord_presence_shutdown(void) {}
+int discord_presence_linked(void) { return 0; }
+void discord_presence_set_log(discord_presence_log_fn fn) { (void)fn; }
+#else
 #include "discord_presence.h"
 
 #include <stdarg.h>
@@ -784,3 +793,5 @@ void discord_presence_set_log(discord_presence_log_fn fn)
 }
 
 #endif
+
+#endif /* MOON_DC */

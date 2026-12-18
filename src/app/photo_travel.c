@@ -11,7 +11,6 @@
 #include "race_smoke.h"
 #include "race_leaves.h"
 #include "render3d.h"
-#include <SDL.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -232,7 +231,7 @@ static int save_image(photo_travel *p)
     /* P: lossless PC PNG at the captured viewport resolution, no widgets.
        Readback only when saving; live view and frozen preview stay on GPU. */
     video_flush2d();
-#ifdef MOON_DEKO3D
+#if defined(MOON_DEKO3D) || defined(MOON_DC)
     if (!video_read_texture(p->image, rgba)) { free(rgba); return 0; }
 #else
     glActiveTexture(GL_TEXTURE0);
@@ -293,7 +292,7 @@ static void input(photo_travel *p, gt4_photo_mode *s)
     double elapsed = (now - p->tick) / 1e9;
     p->tick = now;
     p->remainder += fmin(elapsed, .25);
-    const Uint8 *k = plat_key_state();
+    const uint8_t *k = plat_key_state();
     plat_pad_state editor_pad = {0};
     plat_input_poll(0, &editor_pad);
     if (s->drive && p->owner == p->editor) {
@@ -467,7 +466,7 @@ int photo_travel_draw(void *user, const ui_widget *widget, float x, float y, flo
             float depth = 0;
             video_viewport(x, y, w, h, &vx, &vy, &vw, &vh);
             video_flush2d();
-#ifdef MOON_DEKO3D
+#if defined(MOON_DEKO3D) || defined(MOON_DC)
             depth = video_read_depth(vx + vw / 2, vy + vh / 2);
 #else
             glReadPixels(vx + vw / 2, vy + vh / 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
@@ -516,7 +515,7 @@ int photo_travel_draw(void *user, const ui_widget *widget, float x, float y, flo
                 float depth = 0;
                 video_viewport(x, y, w, h, &vx, &vy, &vw, &vh);
                 video_flush2d();
-#ifdef MOON_DEKO3D
+#if defined(MOON_DEKO3D) || defined(MOON_DC)
                 depth = video_read_depth(vx + vw / 2, vy + vh / 2);
 #else
                 glReadPixels(vx + vw / 2, vy + vh / 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
@@ -603,7 +602,7 @@ int photo_travel_draw(void *user, const ui_widget *widget, float x, float y, flo
             p->image = video_grab(p->image, x, y, w, h);
             if (!p->image)
                 return 0;
-#ifdef MOON_DEKO3D
+#if defined(MOON_DEKO3D) || defined(MOON_DC)
             video_texture_dimensions(p->image, &s->image_width, &s->image_height);
 #else
             glBindTexture(GL_TEXTURE_2D, video_texture_id(p->image));

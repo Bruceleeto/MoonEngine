@@ -62,7 +62,7 @@ void race_game_cinematic_toggle(race_game *g)
                              g->cinema.original_projection[2]);
         race_view_show_car(g->view, g->cinema.original_visible);
         g->cinema.on = g->cinema.seeded = g->cinema.paused = 0;
-        SDL_SetRelativeMouseMode(SDL_FALSE);
+        plat_mouse_relative(0);
         return;
     }
     if (!g->ready || g->split)
@@ -82,7 +82,7 @@ void race_game_cinematic_toggle(race_game *g)
     g->cinema.focus_auto = 1;
     cinematic_angles(g, g->cinema.rows);
     cinematic_mode(g, 0);
-    SDL_SetRelativeMouseMode(SDL_TRUE);
+    plat_mouse_relative(1);
     fprintf(
         stderr,
         "F9 cinema: WASD/QE move, mouse look, wheel lens, F follow, G mount, T aim, Tab car, B depth of field, Z/C roll, P hold, H HUD, Home reset\n");
@@ -91,30 +91,30 @@ int race_game_cinematic_key(race_game *g, int key)
 {
     if (!race_game_cinematic(g))
         return 0;
-    if (key == SDLK_ESCAPE) {
+    if (key == PLAT_KEYCODE_ESCAPE) {
         race_game_cinematic_toggle(g);
         return 1;
     }
-    if (key == SDLK_f)
+    if (key == 'f')
         cinematic_mode(g, g->cinema.mode == 1 ? 0 : 1);
-    else if (key == SDLK_g)
+    else if (key == 'g')
         cinematic_mode(g, g->cinema.mode == 2 ? 0 : 2);
-    else if (key == SDLK_t) {
+    else if (key == 't') {
         if (g->cinema.mode == 2)
             cinematic_mode(g, 1);
         else
             g->cinema.aim = !g->cinema.aim;
-    } else if (key == SDLK_h)
+    } else if (key == 'h')
         g->cinema.clean = !g->cinema.clean;
-    else if (key == SDLK_b)
+    else if (key == 'b')
         g->cinema.aperture = (g->cinema.aperture + 1) % 4;
-    else if (key == SDLK_LEFTBRACKET || key == SDLK_RIGHTBRACKET) {
+    else if (key == '[' || key == ']') {
         g->cinema.focus_auto = 0;
         g->cinema.focus =
-            fminf(20000, fmaxf(.2f, g->cinema.focus * (key == SDLK_LEFTBRACKET ? .9f : 1.1f)));
-    } else if (key == SDLK_r)
+            fminf(20000, fmaxf(.2f, g->cinema.focus * (key == '[' ? .9f : 1.1f)));
+    } else if (key == 'r')
         g->cinema.focus_auto = 1;
-    else if (key == SDLK_p) {
+    else if (key == 'p') {
         if (!g->cinema.paused) {
             g->cinema.was_held = g->held;
             g->held = 1;
@@ -123,7 +123,7 @@ int race_game_cinematic_key(race_game *g, int key)
             g->held = g->cinema.was_held;
             g->cinema.paused = 0;
         }
-    } else if (key == SDLK_TAB) {
+    } else if (key == PLAT_KEYCODE_TAB) {
         float old[3], rot[9], next[3];
         int n = gt4_race_run_cars(g->run);
         if (n > 0 && cinematic_pose(g, old, rot)) {
@@ -134,7 +134,7 @@ int race_game_cinematic_key(race_game *g, int key)
                 memcpy(g->cinema.anchor, next, sizeof next);
             }
         }
-    } else if (key == SDLK_HOME) {
+    } else if (key == PLAT_KEYCODE_HOME) {
         /* Read the selected car's existing chase-camera point, also while held. */
         float point[8];
         if (race_view_camera_point_entry(g->view, g->cinema.target, 1, point) &&
@@ -184,9 +184,9 @@ static void cinematic_camera(race_game *g, double dt)
         memcpy(g->cinema.anchor, pos, sizeof pos);
         g->cinema.seeded = 1;
     }
-    const Uint8 *keys = SDL_GetKeyboardState(NULL);
-    if (!(SDL_GetWindowFlags(plat_sdl_window()) & SDL_WINDOW_INPUT_FOCUS)) {
-        static const Uint8 empty[SDL_NUM_SCANCODES];
+    const uint8_t *keys = plat_key_state();
+    if (!plat_window_focused()) {
+        static const uint8_t empty[PLAT_KEY_COUNT];
         keys = empty;
         g->cinema.mouse[0] = g->cinema.mouse[1] = 0;
         memset(g->cinema.velocity, 0, sizeof g->cinema.velocity);
@@ -211,7 +211,7 @@ static void cinematic_camera(race_game *g, double dt)
     g->cinema.mouse[0] *= 1 - ease;
     g->cinema.mouse[1] *= 1 - ease;
     g->cinema.pitch = fmaxf(-1.55f, fminf(1.55f, g->cinema.pitch));
-    g->cinema.roll += step * .6f * (keys[SDL_SCANCODE_C] - keys[SDL_SCANCODE_Z]);
+    g->cinema.roll += step * .6f * (keys[PLAT_KEY_C] - keys[PLAT_KEY_Z]);
     float sy = sinf(g->cinema.yaw), cy = cosf(g->cinema.yaw), sp = sinf(g->cinema.pitch),
           cp = cosf(g->cinema.pitch);
     float rows[9] = {-cy, 0, sy, -sy * sp, cp, -cy * sp, -sy * cp, -sp, -cy * cp};
@@ -221,12 +221,12 @@ static void cinematic_camera(race_game *g, double dt)
         rows[k] = r * cr + u * sr;
         rows[3 + k] = u * cr - r * sr;
     }
-    float speed = (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT]) ? 20
-                  : keys[SDL_SCANCODE_LCTRL]                               ? 1
+    float speed = (keys[PLAT_KEY_SHIFT] || keys[PLAT_KEY_SHIFT]) ? 20
+                  : keys[PLAT_KEY_CTRL]                               ? 1
                                                                            : 5;
-    float a = keys[SDL_SCANCODE_W] - keys[SDL_SCANCODE_S],
-          b = keys[SDL_SCANCODE_D] - keys[SDL_SCANCODE_A];
-    float lift = keys[SDL_SCANCODE_E] - keys[SDL_SCANCODE_Q],
+    float a = keys[PLAT_KEY_W] - keys[PLAT_KEY_S],
+          b = keys[PLAT_KEY_D] - keys[PLAT_KEY_A];
+    float lift = keys[PLAT_KEY_E] - keys[PLAT_KEY_Q],
           len = sqrtf(a * a + b * b + lift * lift);
     if (len > 1)
         speed /= len;

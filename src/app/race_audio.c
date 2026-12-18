@@ -18,7 +18,6 @@
 #include "save.h"
 #include "car.h"
 #include "platform/platform.h"
-#include <SDL.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>

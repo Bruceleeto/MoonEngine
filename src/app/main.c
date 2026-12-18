@@ -232,7 +232,9 @@ static void moon_fatal_signal(int sig)
 
 #include "miniz.h"
 
+#ifndef MOON_DC
 #include <SDL.h>
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -790,6 +792,8 @@ static void studio_info_draw(const studio_dock *d)
             dock_text(d, rows[i], right, y + line * (i + 1),
                       studio_text_fit(d, rows[i], .7f, status_room), 2, soft);
 }
+/* The launcher, studio and setup wizard: the PC only. */
+#ifndef MOON_DC
 #ifndef __SWITCH__
 #include "launcher_mixer.inc"
 #endif
@@ -3388,6 +3392,8 @@ static void lcam_slot(int slot, const float eye[3], const float target[3], const
     }
 }
 
+#endif /* !MOON_DC */
+
 static char seed_car_label[96];
 /* Menu engine-swap overlay: the registry is the only source the garage shows,
    the same per-slot record the race path already reads. */
@@ -3573,7 +3579,15 @@ static int studio_saved_car(const char *saves, gt4_vol *vol, char code[96], int 
     return found;
 }
 #include "music_library_ui.inc"
+#ifndef MOON_DC
 #include "music_download.inc"
+#else /* the PC's music downloader (curl) */
+static int music_download_active(void) { return 0; }
+static int music_download_event(plat_key_event *ev) { (void)ev; return 0; }
+static void music_download_draw(void) {}
+void app_music_download_open(void) {}
+#endif
+#ifndef MOON_DC
 #include "launcher_scene.inc"
 #include "launcher_guide.inc"
 /* the drop-down reads the scene list through these (the list lives in the .inc above) */
@@ -5208,6 +5222,7 @@ done:
     return 0;
 }
 
+#endif /* !MOON_DC */
 /* The user's folder must exist before anything scans or writes it. On a virgin
    machine neither subfolder is there: `mods/` is only ever scanned
    (launcher_ui.c mods_scan) and `saves/` is only made on the first save
@@ -5337,7 +5352,9 @@ int main(int argc, char **argv)
     signal(SIGABRT, lab_crash);
     signal(SIGILL, lab_crash);
 #endif
+#ifndef MOON_DC
     studio_argv = argv;
+#endif
     menu_set_accept_hook(mlj_wall_media_accept);
 #ifdef __ANDROID__
     moon_android_init();
@@ -5396,10 +5413,12 @@ int main(int argc, char **argv)
     }
     const char *front_disc = startup.preferences.disc;
     const char *front_shot = getenv("MOONSTUDIO_FRONT_SHOT"); /* dev: capture the room headless */
+#ifndef MOON_DC
     wiz_shot_prefix = getenv("MOONSTUDIO_SETUP_SHOT");        /* dev: capture the wizard headless */
     start_shot_prefix = getenv("MOONSTUDIO_START_SHOT"); /* dev: capture the START fade headless */
     start_launch_env =
         getenv("MOONSTUDIO_START_LAUNCH") != NULL; /* dev: auto-START and boot the game */
+#endif
     if (argc == 4 && !strcmp(argv[2], "--launcher-gallery"))
         return launcher_capture_gallery(argv[1], argv[3]);
     const char *err = NULL;
@@ -5514,10 +5533,12 @@ int main(int argc, char **argv)
     }
 #endif
     app_video_settings = &settings;
+#ifndef MOON_DC
     if (getenv("MOON_SETTINGS_PARITY") && !studio_tweaks_parity()) {
         fprintf(stderr, "settings parity: the two Tweaks pages differ\n");
         return 3;
     }
+#endif
     int discord_enabled =
         moon_options_int(&settings.store, "integrations.discord_presence", 0, 0, 1);
     /* The captain's own Discord application (Developer Portal). A client id is public —
@@ -6212,8 +6233,13 @@ int main(int argc, char **argv)
         fprintf(stderr, "--bapple-freeze requires --bapple-play\n");
         return 2;
     }
+#ifndef MOON_DC
     app_presence_enabled =
         discord_enabled && !shot && !front_shot && !wiz_shot_prefix && !start_shot_prefix;
+#else
+    (void)discord_enabled;
+    (void)front_shot;
+#endif
 
     int startup_intro =
         !race_preview &&
@@ -6270,8 +6296,10 @@ int main(int argc, char **argv)
         if (getenv("MOONSTUDIO_WINDOW")) /* dev: capture another window size, WxH */
             sscanf(getenv("MOONSTUDIO_WINDOW"), "%dx%d", &desc.width, &desc.height);
     }
+#ifndef MOON_DC
     if (front_end && !studio_car)
         app_window_geometry_restore(&desc);
+#endif
 #endif
     if (plat_video_init(&desc) != 0) {
         fprintf(stderr, "cannot open a window: %s\n", plat_error());
@@ -6330,7 +6358,7 @@ int main(int argc, char **argv)
         plat_audio_init(&audio, NULL, NULL);
     }
 
-#ifndef __SWITCH__
+#if !defined(__SWITCH__) && !defined(MOON_DC)
     /* The no-argument front-end: the disc and the graphics API come from launcher.ini, and on
        the very first run from the wizard (video is up, the volume is not open yet). */
     if (front_end) {
@@ -6491,6 +6519,7 @@ int main(int argc, char **argv)
     plat_pump_events();
     presentation_photo = photo_travel_open(argv[1]);
     plat_pump_events();
+#ifndef MOON_DC /* the car preview, the studio and the launcher's front room */
     if (preview_car)
         return preview_run(cars, preview_car, shot, color_preview);
     if (studio_car) {
@@ -6593,6 +6622,7 @@ int main(int argc, char **argv)
             }
         } /* dev: capture after the handover */
     }
+#endif
     /* The studio OPTIONS page can change the Tweaks switch after the startup
        decision above; apply it here, before the boot project or the movie. */
     if (video_settings_skip_intro() && startup_intro && proj == 2) {
@@ -8917,6 +8947,7 @@ int main(int argc, char **argv)
                 }
             }
         }
+#ifndef MOON_DC
         if (driving == 2 && race_graphics_swap_shown) {
             double age = (plat_time_ns() - race_graphics_swap_shown) / 1e9;
             if (age < 2.0 && wiz_font_init()) {
@@ -8933,6 +8964,7 @@ int main(int argc, char **argv)
             } else if (age >= 2.0)
                 race_graphics_swap_shown = 0;
         }
+#endif
 #endif
 #if defined(__SWITCH__) || defined(__ANDROID__)
         if (driving == 2 && settings.current.touch_menu && race_game_is_paused(game) &&

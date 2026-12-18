@@ -240,6 +240,15 @@ void plat_inject_key(int keycode);
 void plat_inject_pointer(int x, int y, int click);
 /* The window: its size, mode, icon (RGBA) and cursor; the last error. */
 int plat_window_size(int *width, int *height);
+/* 1 while the window has the keyboard (always on consoles). */
+int plat_window_focused(void);
+/* The display's own mode (the desktop's size); 0 if unknown. */
+int plat_display_size(int *width, int *height);
+/* The window's mode now; switch it (0 on success); resize it (out of
+   maximised first). */
+int plat_window_fullscreen(void);
+int plat_window_set_fullscreen(int fullscreen);
+void plat_window_resize(int width, int height);
 void plat_video_set_fullscreen(int fullscreen, int width, int height);
 void plat_video_set_icon(const uint8_t *rgba, int width, int height);
 void plat_show_cursor(int shown);

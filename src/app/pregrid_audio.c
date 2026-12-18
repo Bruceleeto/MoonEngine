@@ -6,7 +6,6 @@
 #include "pcm_music.h"
 #include "platform/platform.h"
 #include "platform/switch_profile.h"
-#include <SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

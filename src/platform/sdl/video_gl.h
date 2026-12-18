@@ -4,8 +4,8 @@
 #define MOON_VIDEO_GL_H
 
 #include "platform/platform.h"
-#ifdef MOON_DEKO3D
-/* Native Switch IDs, never OpenGL objects. */
+#if defined(MOON_DEKO3D) || defined(MOON_DC)
+/* Native Switch IDs / Dreamcast handles, never OpenGL objects. */
 typedef unsigned GLuint;
 unsigned gl_program_count(void);
 int video_read_texture(const plat_texture *texture, uint8_t *rgba);

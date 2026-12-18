@@ -1166,7 +1166,7 @@ static int present_event(menu *m, void *user)
     plat_key_event ev;
     while (plat_poll_key(&ev)) {
         if (desktop_menu_event(m, &ev)) continue;
-        const Uint8 *held = plat_key_state();
+        const uint8_t *held = plat_key_state();
         menu_set_pad_held(m, plat_sdl_menu_buttons() | (held[PLAT_KEY_Q] ? MENU_PAD_L1 : 0) |
                                  (held[PLAT_KEY_E] ? MENU_PAD_R1 : 0));
         menu_input input;

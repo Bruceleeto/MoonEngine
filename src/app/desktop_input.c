@@ -23,10 +23,10 @@ int desktop_input(menu *m, int enabled, plat_key_event *ev)
         return 1;
     }
     if (enabled && !ev->pad && !ev->text[0]) {
-        if (ev->key == SDLK_w) ev->key = SDLK_UP;
-        if (ev->key == SDLK_s) ev->key = SDLK_DOWN;
-        if (ev->key == SDLK_a) ev->key = SDLK_LEFT;
-        if (ev->key == SDLK_d) ev->key = SDLK_RIGHT;
+        if (ev->key == 'w') ev->key = PLAT_KEYCODE_UP;
+        if (ev->key == 's') ev->key = PLAT_KEYCODE_DOWN;
+        if (ev->key == 'a') ev->key = PLAT_KEYCODE_LEFT;
+        if (ev->key == 'd') ev->key = PLAT_KEYCODE_RIGHT;
     }
 #else
     (void)m;

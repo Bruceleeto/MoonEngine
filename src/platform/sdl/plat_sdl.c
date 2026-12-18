@@ -817,3 +817,56 @@ char *plat_pref_path_named(const char *org, const char *app)
     SDL_free(p);
     return r;
 }
+
+int plat_window_focused(void)
+{
+    SDL_Window *win = plat_sdl_window();
+    return win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS);
+}
+
+int plat_display_size(int *width, int *height)
+{
+    if (!SDL_WasInit(SDL_INIT_VIDEO) && SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
+        fprintf(stderr, "video: native display unavailable: %s\n", SDL_GetError());
+        return 0;
+    }
+    int display = 0;
+    SDL_Window *window = plat_sdl_window();
+    if (window) {
+        int found = SDL_GetWindowDisplayIndex(window);
+        if (found >= 0)
+            display = found;
+    }
+    SDL_DisplayMode mode;
+    if (SDL_GetDesktopDisplayMode(display, &mode) != 0 || mode.w <= 0 || mode.h <= 0) {
+        if (SDL_GetCurrentDisplayMode(display, &mode) != 0 || mode.w <= 0 || mode.h <= 0) {
+            fprintf(stderr, "video: native display unavailable: %s\n", SDL_GetError());
+            return 0;
+        }
+    }
+    *width = mode.w;
+    *height = mode.h;
+    return 1;
+}
+
+int plat_window_fullscreen(void)
+{
+    SDL_Window *window = plat_sdl_window();
+    return window && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
+int plat_window_set_fullscreen(int fullscreen)
+{
+    return SDL_SetWindowFullscreen(plat_sdl_window(),
+                                   fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) < 0 ? -1 : 0;
+}
+
+void plat_window_resize(int width, int height)
+{
+    SDL_Window *window = plat_sdl_window();
+    if (!window)
+        return;
+    if (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED)
+        SDL_RestoreWindow(window);
+    SDL_SetWindowSize(window, width, height);
+}

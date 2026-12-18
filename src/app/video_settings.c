@@ -16,7 +16,6 @@
 #endif
 #include "plat_sdl.h"
 #include "race_hud.h"
-#include <SDL.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,10 +38,10 @@ static int config_present(const char *path)
 {
     if (!path || !*path)
         return 0;
-    SDL_RWops *f = SDL_RWFromFile(path, "rb");
+    FILE *f = fopen(path, "rb");
     if (!f)
         return 0;
-    SDL_RWclose(f);
+    fclose(f);
     return 1;
 }
 /* Stored 0..23 keep their old hour mapping; 24 explicitly means Course. */
@@ -396,24 +395,9 @@ void video_settings_resolve_native(video_settings *s)
 {
     if (!s || !s->current.native_resolution)
         return;
-    if (!SDL_WasInit(SDL_INIT_VIDEO) && SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
-        fprintf(stderr, "video: native display unavailable: %s\n", SDL_GetError());
+    struct { int w, h; } mode;
+    if (!plat_display_size(&mode.w, &mode.h))
         return;
-    }
-    int display = 0;
-    SDL_Window *window = plat_sdl_window();
-    if (window) {
-        int found = SDL_GetWindowDisplayIndex(window);
-        if (found >= 0)
-            display = found;
-    }
-    SDL_DisplayMode mode;
-    if (SDL_GetDesktopDisplayMode(display, &mode) != 0 || mode.w <= 0 || mode.h <= 0) {
-        if (SDL_GetCurrentDisplayMode(display, &mode) != 0 || mode.w <= 0 || mode.h <= 0) {
-            fprintf(stderr, "video: native display unavailable: %s\n", SDL_GetError());
-            return;
-        }
-    }
     s->current.video.width = mode.w;
     s->current.video.height = mode.h;
     s->current.native_resolution = 1;
@@ -2001,9 +1985,8 @@ static int enter(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_val *ar
     (void)argv;
     video_settings *s = data;
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
-    SDL_Window *window = plat_sdl_window();
-    if (window)
-        s->current.video.fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+    if (plat_window_size(NULL, NULL))
+        s->current.video.fullscreen = plat_window_fullscreen();
 #endif
     s->draft = s->current;
     s->preset_draft = -1;
@@ -2220,29 +2203,23 @@ static int apply(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_val *ar
     (void)argv;
     video_settings *s = data;
     read_draft(s);
-    SDL_Window *window = plat_sdl_window();
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
     /* Alt+Enter can change the host while this draft is open. Preserve it
        unless the player explicitly edited Window Mode in this page. */
-    if (window && s->draft.video.fullscreen == s->current.video.fullscreen)
-        s->draft.video.fullscreen = s->current.video.fullscreen =
-            (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+    if (plat_window_size(NULL, NULL) && s->draft.video.fullscreen == s->current.video.fullscreen)
+        s->draft.video.fullscreen = s->current.video.fullscreen = plat_window_fullscreen();
 #endif
     int mode_changed = s->draft.video.fullscreen != s->current.video.fullscreen;
     int size_changed = s->draft.video.width != s->current.video.width ||
                        s->draft.video.height != s->current.video.height;
-    if (mode_changed &&
-        SDL_SetWindowFullscreen(window, s->draft.video.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP
-                                                                  : 0) < 0) {
+    if (mode_changed && plat_window_set_fullscreen(s->draft.video.fullscreen) < 0) {
         ui_set_tooltips(s->page, "The display mode could not be changed.");
         *ret = ah_int(2);
         return 0;
     }
     /* Keep user maximization and manual resizing when resolution is unchanged. */
     if (!s->draft.video.fullscreen && size_changed) {
-        if (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED)
-            SDL_RestoreWindow(window);
-        SDL_SetWindowSize(window, s->draft.video.width, s->draft.video.height);
+        plat_window_resize(s->draft.video.width, s->draft.video.height);
     }
     video_performance_options(s->draft.low_latency, s->draft.fps_limit);
 #ifndef __SWITCH__
