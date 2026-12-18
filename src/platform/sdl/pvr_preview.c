@@ -241,12 +241,34 @@ static void triangle(const cam_vert *in, float near)
 
 void pvr_preview_pass(int main_view)
 {
+    if (getenv("MOON_PVR_TRACE"))
+        fprintf(stderr, "pvr trace: pass %d from %p\n", main_view, __builtin_return_address(0));
     recording = main_view;
+}
+
+static int saved_recording, depth;
+void pvr_preview_push(void)
+{
+    if (depth++ == 0)
+        saved_recording = recording;
+    recording = 0;
+}
+void pvr_preview_pop(void)
+{
+    if (depth > 0 && --depth == 0)
+        recording = saved_recording;
 }
 
 void pvr_preview_draw(const pvr_preview_mesh *pm, const void *view_)
 {
     const r3d_view *v = view_;
+    static int trace = -1;
+    if (trace < 0)
+        trace = getenv("MOON_PVR_TRACE") ? atoi(getenv("MOON_PVR_TRACE")) : 0;
+    if (trace > 0 && state > 0)
+        fprintf(stderr, "pvr trace: mesh=%p tris=%d rec=%d mirror=%d shadow=%d skin=%d\n",
+                (void *)pm, pm ? pm->count : 0, recording, v ? v->mirror : -1,
+                v ? v->shadow : -1, v ? v->skin_palette != NULL : -1);
     if (state <= 0 || !recording || !pm || !v || v->mirror || v->shadow || v->skin_palette)
         return;
     float near = v->near_clip > 0 ? v->near_clip : 0.2f;
@@ -317,4 +339,11 @@ void pvr_preview_frame(void)
         fprintf(stderr, "pvr preview: %u draws, %u vertices, %u triangles dropped\n", draws,
                 nverts, dropped);
     nverts = dropped = draws = 0;
+    {
+        static int left = -1;
+        if (left < 0)
+            left = getenv("MOON_PVR_TRACE") ? atoi(getenv("MOON_PVR_TRACE")) : 0;
+        if (left > 0 && --left == 0)
+            unsetenv("MOON_PVR_TRACE");
+    }
 }

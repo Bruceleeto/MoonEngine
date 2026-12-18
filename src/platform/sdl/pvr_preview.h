@@ -25,6 +25,9 @@ void pvr_preview_draw(const pvr_preview_mesh *mesh, const void *view);
 /* Whether the draws that follow are the main view's (1) or an off-screen
    pass, a mirror or the UI's (0, not drawn). */
 void pvr_preview_pass(int main_view);
+/* An off-screen target inside a view: not drawn; pop resumes the view. */
+void pvr_preview_push(void);
+void pvr_preview_pop(void);
 /* End of frame: the buffered draws go to the PVR and the window. */
 void pvr_preview_frame(void);
 #else
@@ -34,6 +37,8 @@ void pvr_preview_frame(void);
 #define pvr_preview_draw(m, v) ((void)0)
 #define pvr_preview_frame() ((void)0)
 #define pvr_preview_pass(m) ((void)0)
+#define pvr_preview_push() ((void)0)
+#define pvr_preview_pop() ((void)0)
 #endif
 
 #endif

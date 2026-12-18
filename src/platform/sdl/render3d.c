@@ -1776,7 +1776,7 @@ static r3d_target_set *target_for_size(int size)
 }
 int r3d_begin_target(int size)
 {
-    pvr_preview_pass(0);
+    pvr_preview_push(); /* off-screen: the main view resumes at r3d_end_target */
     video_flush2d();
     if (!r3d_available() || size <= 0 || size > 2048)
         return 0;
@@ -1846,6 +1846,7 @@ void r3d_copy_target(unsigned destination_fbo, int destination_x)
 
 void r3d_end_target(uint8_t *rgba)
 {
+    pvr_preview_pop();
     if (!target_size)
         return;
     r3d_end();
@@ -3194,6 +3195,7 @@ void r3d_end_target_add(const float rgb[3], int blur)
 
 void r3d_end_target_add_road(const float rgb[3], int blur, const r3d_view *road)
 {
+    pvr_preview_pop();
     static GLuint copy, quad, other_fbo, other_tex;
     static int other_size, failed_copy;
     static struct {
