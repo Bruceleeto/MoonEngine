@@ -128,6 +128,16 @@ renderer, and an offline asset converter.
   by object: move state into real C structs (biggest first: ai.c ~3.9k
   lookups/step, suspension ~2.7k, walls.c ~2.6k, tyre ~1.9k; measure with
   `MOON_RAM_PROFILE`).
+- Dreamcast car reflections: one map baked at the grid serves the whole
+  course (dark shape in rear windows, lit windows at night). Idea: bake ~48
+  maps of 64x64 (2x2 rays a texel) at even distances along the runway's
+  driving line (`gt4_course.path`), ~3.5 KB each as VQ with mipmaps; each car
+  finds its two nearest by projecting onto the line and draws its reflection
+  strips once per map, weighted, so they fade instead of popping. Wheels:
+  nearest map only. Not the PC's way (six views a frame).
+- Dreamcast kerbs fade to grey in the distance: mipmaps chosen too early,
+  suspected, not confirmed; `mipmap_bias` in `strip_header` is the knob. The road's sheen
+  (`course_sheen`) and blurred wheel textures are not drawn.
 - `fesetround` toggles in ~25 non-physics files; double hunt
   (`-Wdouble-promotion`); branchless clamps for per-vertex lighting.
 
