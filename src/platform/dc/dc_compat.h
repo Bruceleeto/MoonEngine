@@ -1,0 +1,26 @@
+/* Forced into every Dreamcast compile (Makefile, PLATFORM=dc).
+   newlib for SH has <fenv.h> without the rounding modes; the SH4 has them
+   in FPSCR.RM (0 to nearest, 1 towards zero), which these set. */
+#ifndef MOON_DC_COMPAT_H
+#define MOON_DC_COMPAT_H
+#include <fenv.h>
+#ifndef FE_TONEAREST
+#define FE_TONEAREST 0
+#endif
+#ifndef FE_TOWARDZERO
+#define FE_TOWARDZERO 1
+#endif
+static inline int moon_dc_fegetround(void)
+{
+    return (int)(__builtin_sh_get_fpscr() & 3u);
+}
+static inline int moon_dc_fesetround(int mode)
+{
+    if (mode != FE_TONEAREST && mode != FE_TOWARDZERO)
+        return 1;
+    __builtin_sh_set_fpscr((__builtin_sh_get_fpscr() & ~3u) | (unsigned)mode);
+    return 0;
+}
+#define fegetround moon_dc_fegetround
+#define fesetround moon_dc_fesetround
+#endif

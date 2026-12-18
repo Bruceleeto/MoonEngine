@@ -150,7 +150,7 @@ void plat_file_close(plat_file *f)
     free(f);
 }
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(MOON_DC)
 #include <sys/statvfs.h>
 #endif
 
@@ -161,6 +161,10 @@ int plat_disk_free(const char *path, uint64_t *bytes)
     if (!path || !bytes || !GetDiskFreeSpaceExA(path, &avail, NULL, NULL))
         return 0;
     *bytes = avail.QuadPart;
+#elif defined(MOON_DC)
+    (void)path;
+    (void)bytes;
+    return 0; /* no statvfs in KOS */
 #else
     struct statvfs s;
     if (!path || !bytes || statvfs(path, &s))

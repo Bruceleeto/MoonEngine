@@ -47,6 +47,12 @@ renderer, and an offline asset converter.
   `-DFAULT_GROUP=1u` + ASan catches pointer walks across pages. Measure with
   `perf stat -e instructions:u` (wall time is noisy), 1 vs 3001 ticks.
 - `fesetround(FE_TOWARDZERO)` toggles remain in ~25 non-physics files.
+- Dreamcast: `make dc` (sources KOS's environ.sh) -> `MoonEngine.elf` in the
+  repo root, beside `pc/`, read as `/pc` through dcload. No renderer yet:
+  `src/platform/dc/main_dc.c` runs a headless 6-car Tsukuba race and prints
+  us/step (2569 us in Flycast, 2026-12-18). LTO is off (sh-elf GCC 15 dies in
+  reload on the physics), `ai_decision.c` is built at -O1 for the same reason,
+  `dc_compat.h` gives `fesetround` via FPSCR. KOS's `-ffast-math` is still on.
 - Next: the user is working on the renderer.
 
 ## Build layout (Makefile)

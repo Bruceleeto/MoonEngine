@@ -43,10 +43,13 @@ M32      ?= 1
 VERSION  := 0.5.2
 
 ifeq ($(PLATFORM),dc)
-  $(error PLATFORM=dc: the Dreamcast build does not exist yet)
-endif
-ifneq ($(PLATFORM),linux)
-  $(error PLATFORM must be linux)
+  ifndef KOS_BASE
+    $(error PLATFORM=dc needs the KOS environment: source /opt/toolchains/dc/kos/environ.sh, or use make dc)
+  endif
+  override M32 := 0
+  override PVR := 0
+else ifneq ($(PLATFORM),linux)
+  $(error PLATFORM must be linux or dc)
 endif
 
 CC      ?= cc
@@ -74,14 +77,21 @@ else
   OPT := -O3 -DNDEBUG
 endif
 
-ifeq ($(M32),1)
+ifeq ($(PLATFORM),dc)
+  # kos-cc adds the KOS flags, includes and (when linking) libraries
+  override CC := kos-cc
+  # no LTO: sh-elf GCC 15 dies in reload (gen_reg_rtx) on the physics at link time
+  OPT := $(if $(filter 1,$(DEBUG)),-O0 -g,-O2 -DNDEBUG) -fno-lto
+else ifeq ($(M32),1)
   CC  := $(CC) -m32 -msse2 -mfpmath=sse
   CXX := $(CXX) -m32 -msse2 -mfpmath=sse
   PKG := PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig $(PKG)
 endif
+ifneq ($(PLATFORM),dc)
 SDL_CFLAGS := $(shell $(PKG) --cflags sdl2)
 SDL_LIBS   := $(shell $(PKG) --libs sdl2)
 CURL_LIBS  := $(shell $(PKG) --libs libcurl 2>/dev/null)
+endif
 
 CPPFLAGS := -DMOON_DEV_BUILD=$(DEV) -DMINIZ_STATIC_DEFINE -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
   -I$(GEN) -Iinclude -Isrc/core -Isrc/core/physics -Isrc/platform/sdl -Isrc/app \
@@ -91,6 +101,10 @@ CFLAGS  := -std=gnu11 $(OPT) -MMD -MP
 LDLIBS  := $(SDL_LIBS) $(CURL_LIBS) -lGL -lm -ldl -pthread
 ifeq ($(CURL_LIBS),)
   CPPFLAGS += -DMOON_NO_CURL
+endif
+ifeq ($(PLATFORM),dc)
+  CPPFLAGS := $(filter-out -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64,$(CPPFLAGS)) -DMOON_DC -include src/platform/dc/dc_compat.h
+  LDLIBS := -lm
 endif
 
 # ---- sources -----------------------------------------------------------------
@@ -200,6 +214,18 @@ SH4ZAM := third_party/sh4zam/source/shz_version.c \
   third_party/sh4zam/source/sw/shz_matrix_sw.c \
   third_party/sh4zam/source/sw/shz_xmtrx_sw.c
 
+# Dreamcast: the engine's core and physics with a KOS entry point (no
+# renderer yet: src/platform/dc/main_dc.c runs a headless race from /pc).
+DC_SH4ZAM := third_party/sh4zam/source/shz_version.c \
+  third_party/sh4zam/source/sh4/shz_complex_sh4.c \
+  third_party/sh4zam/source/sh4/shz_matrix_sh4.c
+DC_ASM := third_party/sh4zam/source/sh4/shz_mem_sh4.s \
+  third_party/sh4zam/source/sh4/shz_xmtrx_sh4.s
+DC_SRC := $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) src/platform/common/file_stdio.c \
+  src/platform/dc/main_dc.c
+DC_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
+DC_ELF := $(BUILD)/MoonEngine.elf
+
 # Embedded data.
 GEN_HDR := $(GEN)/launcher_release.h
 GEN_SRC := $(GEN)/moon_logo.c $(GEN)/fsr_source.c $(GEN)/wall_media_embedded.c
@@ -211,8 +237,33 @@ ALL_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(ALL_SRC))
 
 # ---- rules -------------------------------------------------------------------
 
-.PHONY: all run bench clean pvrtest assets
+.PHONY: all run bench clean pvrtest assets dc
+ifeq ($(PLATFORM),dc)
+all: MoonEngine.elf
+else
 all: $(EXE)
+endif
+
+# make dc: the Dreamcast build (sources KOS's environ.sh); the ELF is copied
+# to the repo root, beside pc/, which it reads as /pc through dcload.
+dc:
+	@. /opt/toolchains/dc/kos/environ.sh && $(MAKE) --no-print-directory PLATFORM=dc
+
+MoonEngine.elf: $(DC_ELF)
+	$(Q)cp $< $@
+	@echo "  ELF    $@"
+
+$(DC_ELF): $(DC_OBJ)
+	$(call say,LINK,$@)
+	$(Q)$(CC) $(OPT) -o $@ $^ $(LDLIBS)
+
+# sh-elf GCC dies in reload (gen_reg_rtx) on this file at -O2
+$(OBJ)/src/core/physics/ai_decision.o: CFLAGS := -std=gnu11 -O1 -DNDEBUG -fno-lto -MMD -MP
+
+$(OBJ)/%.o: %.s
+	$(call say,AS,$<)
+	@mkdir -p $(@D)
+	$(Q)$(CC) -c $< -o $@
 
 $(EXE): $(ALL_OBJ) $(EXTRA_OBJ)
 	$(call say,LINK,$@)
@@ -304,4 +355,4 @@ bench: $(BENCH)
 clean:
 	rm -rf $(BUILD)
 
--include $(ALL_OBJ:.o=.d)
+-include $(ALL_OBJ:.o=.d) $(DC_OBJ:.o=.d)

@@ -104,3 +104,4 @@ build-linux/
 # local disc images (never commit)
 disc/
 /pc/
+/MoonEngine.elf
