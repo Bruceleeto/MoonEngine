@@ -100,3 +100,6 @@ Testing/
 
 # build trees
 build-linux/
+
+# local disc images (never commit)
+disc/
