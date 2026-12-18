@@ -102,8 +102,9 @@ void gt4_pit_walk_init(gt4_pit_walker a[4], uint32_t car, int variant, int stage
 }
 static float drawn(uint32_t car, unsigned previous, unsigned current)
 {
-    float t = GT4_F32(car + 0x554);
-    return GT4_F32(car + previous) * t + GT4_F32(car + current) * (1 - t);
+    uint8_t *car_p = gt4_car_host(car);
+    float t = GT4C_F32(car_p, 0x554);
+    return GT4C_F32(car_p, previous) * t + GT4C_F32(car_p, current) * (1 - t);
 }
 static void halt(gt4_pit_walker *a)
 {
@@ -176,6 +177,7 @@ static void avoid_cars(gt4_pit_walker *a, gt4_pit_crew *all, unsigned count, uns
     float sn = sinf(c->box[3]), cs = cosf(c->box[3]);
     for (unsigned i = 0; i < count; i++) {
         uint32_t car = all[i].car;
+        uint8_t *car_p = gt4_car_host(car);
         if (!car)
             continue;
         if (2.f < fabsf(drawn(car, 0x8a8, 0x88c) - c->box[1]))
@@ -190,7 +192,7 @@ static void avoid_cars(gt4_pit_walker *a, gt4_pit_crew *all, unsigned count, uns
         float px = drawn(car, 0x8a4, 0x888), pz = drawn(car, 0x8ac, 0x890);
         float point[2] = {(co * world[0] - si * world[1]) + ((-co) * px + si * pz),
                           (si * world[0] + co * world[1]) + ((-si) * px - co * pz)};
-        uint32_t params = GT4_U32(car + 0x10);
+        uint32_t params = GT4C_U32(car_p, 0x10);
         float width = GT4_F32(params + 8);
         float bounds[4] = {(-width) * .5f, -(GT4_F32(params) + GT4_F32(params + 0x50)), width * .5f,
                            GT4_F32(params + 4) - GT4_F32(params + 0x50)};

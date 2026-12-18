@@ -281,3 +281,50 @@ void gt4_ram_write(gt4_ram *ram, uint32_t addr, const void *src, size_t size)
         size -= n;
     }
 }
+
+#ifdef MOON_RAM_CHECK
+/* Check builds: a car must be one contiguous block (car_p walks it). */
+uint8_t *gt4_car_host_checked(uint32_t car)
+{
+    uint32_t a = car & GT4_RAM_MASK, first = a >> GT4_PAGE_SHIFT,
+             last = (a + 0x10a0u - 1u) >> GT4_PAGE_SHIFT;
+    uint8_t *p = page_of(gt4_phys_ram, a) + (a & GT4_PAGE_MASK);
+    if (car && last < GT4_PAGES) {
+        page_of(gt4_phys_ram, a + 0x10a0u - 1u);
+        for (uint32_t q = first + 1; q <= last; q++)
+            if (gt4_phys_tab[q] != gt4_phys_tab[first]) {
+                fprintf(stderr, "guest RAM: car %08x is not one block\n", car);
+                abort();
+            }
+    }
+    return p;
+}
+#endif
+
+#ifdef MOON_RAM_PROFILE
+#undef gt4_ptr
+typedef struct {
+    const char *file;
+    int line;
+    uint64_t n;
+} count_slot;
+static count_slot counts[1 << 16];
+int gt4_ram_counting;
+void gt4_ram_count(const char *file, int line)
+{
+    if (!gt4_ram_counting)
+        return;
+    uint32_t h = ((uint32_t)(uintptr_t)file * 2654435761u ^ (uint32_t)line * 40503u) & 0xffffu;
+    while (counts[h].file && (counts[h].file != file || counts[h].line != line))
+        h = (h + 1) & 0xffffu;
+    counts[h].file = file;
+    counts[h].line = line;
+    counts[h].n++;
+}
+void gt4_ram_count_dump(FILE *f)
+{
+    for (int i = 0; i < 1 << 16; i++)
+        if (counts[i].n)
+            fprintf(f, "%llu %s:%d\n", (unsigned long long)counts[i].n, counts[i].file, counts[i].line);
+}
+#endif

@@ -31,10 +31,12 @@ static uint32_t axle_block(uint32_t params, int axle)
 /* func_003696C8: travel of wheel i where the geometry puts it. */
 static float wheel_rest(uint32_t car, int i)
 {
-    uint32_t params = GT4_U32(car + CAR_PARAMS);
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS);
+    uint8_t *params_p = (uint8_t *)gt4_ptr(params);
     int axle = gt4_wheel_axle(gt4_car_layout(car), i);
     uint32_t b = axle_block(params, axle);
-    float d = GT4_F32(params + PARAMS_2C4 + axle * 4) - GT4_F32(params + PARAMS_2DC + axle * 4);
+    float d = GT4C_F32(params_p, (PARAMS_2C4 + axle * 4)) - GT4C_F32(params_p, (PARAMS_2DC + axle * 4));
     return (-GT4_F32(b + AXLE_10) - d) + GT4_F32(b + AXLE_0C);
 }
 
@@ -42,22 +44,26 @@ static float wheel_rest(uint32_t car, int i)
    third axis by `along`. */
 static float wheel_mount(uint32_t car, int i, int k, float along)
 {
-    return (GT4_F32(car + CAR_POSITION + 4 * k) +
+    uint8_t *car_p = gt4_car_host(car);
+    return (GT4C_F32(car_p, (CAR_POSITION + 4 * k)) +
             GT4_F32(gt4_car_wheel(car, i) + WHEEL_MOUNT + 4 * k)) +
-           GT4_F32(car + CAR_MATRIX + 0x18 + 4 * k) * along;
+           GT4C_F32(car_p, (CAR_MATRIX + 0x18 + 4 * k)) * along;
 }
 
 /* func_0036A080: suspension travel each wheel needs to reach the ground. */
 void gt4_car_suspension_update_reach(uint32_t car)
 {
-    uint32_t params = GT4_U32(car + CAR_PARAMS), layout = gt4_car_layout(car);
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS), layout = gt4_car_layout(car);
+    uint8_t *params_p = (uint8_t *)gt4_ptr(params);
     for (int i = 0; i < GT4_U8(layout + LAYOUT_WHEELS); i++) {
         uint32_t w = gt4_car_wheel(car, i);
+        uint8_t *w_p = (uint8_t *)gt4_ptr(w);
         float rest = wheel_rest(car, i), z = wheel_mount(car, i, 2, rest), d;
         int axle = gt4_wheel_axle(layout, i);
-        d = (z - (GT4_F32(w + WHEEL_8C) + GT4_F32(w + WHEEL_90))) * GT4_F32(car + CAR_160) /
-            GT4_F32(w + WHEEL_C8);
-        GT4_F32(car + CAR_SUSP_REACH + 4 * i) = ((d - GT4_F32(params + PARAMS_2C4 + axle * 4)) +
+        d = (z - (GT4C_F32(w_p, WHEEL_8C) + GT4C_F32(w_p, WHEEL_90))) * GT4C_F32(car_p, CAR_160) /
+            GT4C_F32(w_p, WHEEL_C8);
+        GT4C_F32(car_p, (CAR_SUSP_REACH + 4 * i)) = ((d - GT4C_F32(params_p, (PARAMS_2C4 + axle * 4))) +
                                                  GT4_F32(axle_block(params, axle) + AXLE_0C)) -
                                                 rest;
     }
@@ -66,11 +72,12 @@ void gt4_car_suspension_update_reach(uint32_t car)
 /* func_0036A1D8: adds a bit per wheel whose ground is beyond its travel. */
 uint8_t gt4_car_suspension_short(uint32_t car, uint8_t flags)
 {
-    uint32_t params = GT4_U32(car + CAR_PARAMS), layout = gt4_car_layout(car);
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS), layout = gt4_car_layout(car);
     int n = GT4_U8(layout + LAYOUT_WHEELS);
     for (int i = 0; i < n; i++) {
         int axle = gt4_wheel_axle(layout, i);
-        if (GT4_F32(car + CAR_SUSP_REACH + 4 * i) < GT4_F32(axle_block(params, axle) + AXLE_MIN))
+        if (GT4C_F32(car_p, (CAR_SUSP_REACH + 4 * i)) < GT4_F32(axle_block(params, axle) + AXLE_MIN))
             flags |= (uint8_t)(1 << i);
     }
     return flags;
@@ -80,22 +87,24 @@ uint8_t gt4_car_suspension_short(uint32_t car, uint8_t flags)
    short flags (CAR_SUSP_SHORT). */
 void gt4_car_suspension_reach(uint32_t car)
 {
+    uint8_t *car_p = gt4_car_host(car);
     uint32_t layout = gt4_car_layout(car);
+    uint8_t *layout_p = (uint8_t *)gt4_ptr(layout);
 
-    GT4_F32(car + CAR_6B8) = 0;
+    GT4C_F32(car_p, CAR_6B8) = 0;
     for (int k = 0; k < 3; k++)
-        GT4_F32(car + CAR_6B8) =
-            GT4_F32(car + CAR_6B8) +
-            GT4_F32(car + CAR_158 + 4 * k) * GT4_F32(car + CAR_MATRIX + 0x18 + 4 * k);
-    for (int i = 0; i < GT4_U8(layout + LAYOUT_WHEELS); i++) {
+        GT4C_F32(car_p, CAR_6B8) =
+            GT4C_F32(car_p, CAR_6B8) +
+            GT4C_F32(car_p, (CAR_158 + 4 * k)) * GT4C_F32(car_p, (CAR_MATRIX + 0x18 + 4 * k));
+    for (int i = 0; i < GT4C_U8(layout_p, LAYOUT_WHEELS); i++) {
         uint32_t g = car + CAR_GROUND + i * GROUND_SIZE;
-        float c = GT4_F32(g + 0x1c) * GT4_F32(car + CAR_MATRIX + 0x18);
-        c = c - GT4_F32(g + 0x24) * GT4_F32(car + CAR_MATRIX + 0x1c);
-        c = c + GT4_F32(g + 0x20) * GT4_F32(car + CAR_MATRIX + 0x20);
+        float c = GT4_F32(g + 0x1c) * GT4C_F32(car_p, (CAR_MATRIX + 0x18));
+        c = c - GT4_F32(g + 0x24) * GT4C_F32(car_p, (CAR_MATRIX + 0x1c));
+        c = c + GT4_F32(g + 0x20) * GT4C_F32(car_p, (CAR_MATRIX + 0x20));
         GT4_F32(gt4_car_wheel(car, i) + WHEEL_C8) = c;
     }
     gt4_car_suspension_update_reach(car);
-    GT4_U8(car + CAR_SUSP_SHORT) = gt4_car_suspension_short(car, 0);
+    GT4C_U8(car_p, CAR_SUSP_SHORT) = gt4_car_suspension_short(car, 0);
 }
 
 /* func_00369B48: damper force for the suspension speed v (clamped to
@@ -163,17 +172,19 @@ static float damper(uint32_t b, int axle, float v)
 /* func_0035D248: spring rate of wheel i's axle. */
 static float spring_rate(uint32_t car, int i)
 {
-    uint32_t params = GT4_U32(car + CAR_PARAMS);
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS);
+    uint8_t *params_p = (uint8_t *)gt4_ptr(params);
     float k = GT4_F32(axle_block(params, gt4_wheel_axle(gt4_car_layout(car), i)) + AXLE_SPRING);
-    if (GT4_U8(params + 0x32) == 1) {
+    if (GT4C_U8(params_p, 0x32) == 1) {
         /* the cars with damage lights: a spring gives way with the damage
            count at car+0x788, one per 7, the wheels in the car's order */
-        int n = GT4_U8(car + CAR_FIELD_UNK_788), at, q;
+        int n = GT4C_U8(car_p, CAR_FIELD_UNK_788), at, q;
         if (!n)
             return k;
-        at = i + GT4_U8(car + CAR_POSITION + 0x440);
+        at = i + GT4C_U8(car_p, (CAR_POSITION + 0x440));
         q = at % 4;
-        if (!((GT4_U8(car + CAR_POSITION + 0x440) & 7) < 4))
+        if (!((GT4C_U8(car_p, (CAR_POSITION + 0x440)) & 7) < 4))
             q = 3 - q;
         if (n < q * 7)
             return k;
@@ -190,10 +201,11 @@ static float spring_rate(uint32_t car, int i)
    points, type 3 on the surfaces D_00620288 marks off). */
 static float active_lift(uint32_t car, int i)
 {
-    uint32_t a = 0x00622268u + GT4_U8(GT4_U32(car + CAR_PARAMS) + 0x1076) * 32u;
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t a = 0x00622268u + GT4_U8(GT4C_U32(car_p, CAR_PARAMS) + 0x1076) * 32u;
     uint8_t type = GT4_U8(a);
     if (type == 2) {
-        float v = GT4_F32(car + CAR_SPEED), hi = GT4_F32(a + 0x1c), lo;
+        float v = GT4C_F32(car_p, CAR_SPEED), hi = GT4_F32(a + 0x1c), lo;
         if (hi <= v)
             return GT4_F32(a + 0x14);
         lo = GT4_F32(a + 0x18);
@@ -214,7 +226,9 @@ static float active_lift(uint32_t car, int i)
    against a spring toward the ride height. */
 static float active_damp(uint32_t car, int i, float at)
 {
-    uint32_t params = GT4_U32(car + CAR_PARAMS), a = 0x00622268u + GT4_U8(params + 0x1076) * 32u, b;
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS), a = 0x00622268u + GT4_U8(params + 0x1076) * 32u, b;
+    uint8_t *params_p = (uint8_t *)gt4_ptr(params);
     int axle = i >> 1;
     float bump = 0, f = 0, lift, x, d;
     if (!GT4_U8(a))
@@ -230,7 +244,7 @@ static float active_damp(uint32_t car, int i, float at)
         float lim = -GT4_F32(a + 4), g = GT4_F32(a + 8) / GT4_F32(a + 0xc + (uint32_t)axle * 4);
         if (lim < x)
             g = (g * x) / lim;
-        f = (g * GT4_F32(params + 0x1040 + (uint32_t)axle * 4)) * K(0x3f000000u);
+        f = (g * GT4C_F32(params_p, (0x1040 + (uint32_t)axle * 4))) * K(0x3f000000u);
     }
     f = f - GT4_F32(b + AXLE_SPRING) * lift;
     return f + bump;
@@ -241,9 +255,10 @@ static float active_damp(uint32_t car, int i, float at)
 static void wheel_spring(uint32_t car, uint32_t w, uint32_t b, int i, int axle, float reach,
                          float k)
 {
-    float dt = GT4_F32(car + CAR_DT), top = GT4_F32(b + AXLE_MAX), old = GT4_F32(w + WHEEL_TRAVEL),
+    uint8_t *car_p = gt4_car_host(car);
+    float dt = GT4C_F32(car_p, CAR_DT), top = GT4_F32(b + AXLE_MAX), old = GT4_F32(w + WHEEL_TRAVEL),
           pos;
-    if (GT4_U16(car + CAR_5BE))
+    if (GT4C_U16(car_p, CAR_5BE))
         top = GT4_F32(b + AXLE_MAX_ALT);
 
     pos = old +
@@ -262,7 +277,7 @@ static void wheel_spring(uint32_t car, uint32_t w, uint32_t b, int i, int axle, 
         if (pos == top) {
             GT4_F32(w + WHEEL_TRAVEL_V) = 0;
         } else {
-            v = GT4_F32(car + CAR_RATE) * (pos - old);
+            v = GT4C_F32(car_p, CAR_RATE) * (pos - old);
             GT4_F32(w + WHEEL_TRAVEL_V) = v;
             if (ONE < v)
                 GT4_F32(w + WHEEL_TRAVEL_V) = ONE;
@@ -282,14 +297,14 @@ static void wheel_spring(uint32_t car, uint32_t w, uint32_t b, int i, int axle, 
         spring = -at * k;
         if (bump < 0)
             spring = spring + bump * bump * GT4_F32(b + AXLE_BUMP_RATE);
-        v = GT4_F32(car + CAR_RATE) * (reach - old);
+        v = GT4C_F32(car_p, CAR_RATE) * (reach - old);
         GT4_F32(w + WHEEL_TRAVEL_V) = v;
         damp = damper(b, axle, v);
         if (v < 0 && bump < 0) {
             float c = v < -ONE ? -ONE : v;
             damp = damp - GT4_F32(b + AXLE_BUMP_DAMP) * c;
         }
-        if (GT4_U8(GT4_U32(car + CAR_PARAMS) + 0x1076))
+        if (GT4_U8(GT4C_U32(car_p, CAR_PARAMS) + 0x1076))
             damp = damp + active_damp(car, i, at);
         GT4_F32(w + WHEEL_TRAVEL) = at;
         GT4_F32(w + WHEEL_SPRING) = spring;
@@ -309,13 +324,14 @@ static void wheel_spring(uint32_t car, uint32_t w, uint32_t b, int i, int axle, 
 static float contact_y(uint32_t params, int i, float angle, float travel)
 {
     uint32_t layout = GT4_LAYOUTS + GT4_U8(params + PARAMS_LAYOUT) * 84u;
-    uint8_t side = GT4_U8(layout + LAYOUT_SIDE + i);
+    uint8_t *layout_p = (uint8_t *)gt4_ptr(layout);
+    uint8_t side = GT4C_U8(layout_p, (LAYOUT_SIDE + i));
     int pos;
     float arm, t;
     (void)angle;
     if (side == 2)
         return 0;
-    pos = GT4_U8(layout + LAYOUT_POSITION + i);
+    pos = GT4C_U8(layout_p, (LAYOUT_POSITION + i));
     arm = GT4_F32(params + PARAMS_ARM + pos * 4);
     t = GT4_F32(params + PARAMS_HALF_TRACK + pos * 4);
     if (arm != 0)
@@ -330,16 +346,17 @@ static float contact_y(uint32_t params, int i, float angle, float travel)
 static float camber(uint32_t params, int i, float steer, float travel)
 {
     uint32_t layout = GT4_LAYOUTS + GT4_U8(params + PARAMS_LAYOUT) * 84u;
-    int n = GT4_U8(layout + LAYOUT_WHEELS), axle = gt4_wheel_axle(layout, i);
+    uint8_t *layout_p = (uint8_t *)gt4_ptr(layout);
+    int n = GT4C_U8(layout_p, LAYOUT_WHEELS), axle = gt4_wheel_axle(layout, i);
     float c = GT4_F32(params + PARAMS_CAMBER + axle * 4) +
               GT4_F32(params + PARAMS_CAMBER_GAIN + axle * 4) * travel,
           s;
-    if (!(i < n && (int8_t)GT4_U8(layout + LAYOUT_HANDBRAKE + i) > 0))
+    if (!(i < n && (int8_t)GT4C_U8(layout_p, (LAYOUT_HANDBRAKE + i)) > 0))
         return c;
     if (GT4_F32(params + PARAMS_CASTER) == 0)
         return c;
     s = steer * GT4_F32(params + PARAMS_CASTER);
-    if (GT4_U8(layout + LAYOUT_DIFF_WHEEL_B + i) != 0x7f) {
+    if (GT4C_U8(layout_p, (LAYOUT_DIFF_WHEEL_B + i)) != 0x7f) {
         if (0 <= s)
             s = i ? -(GT4_F32(params + 0x110) * s) : s * GT4_F32(params + 0x10c);
         else
@@ -359,7 +376,9 @@ static float anti_roll(uint32_t wa, uint32_t wb, uint32_t b)
 
 void gt4_car_suspension(uint32_t car)
 {
-    uint32_t params = GT4_U32(car + CAR_PARAMS), layout = gt4_car_layout(car);
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS), layout = gt4_car_layout(car);
+    uint8_t *params_p = (uint8_t *)gt4_ptr(params);
     float bar[4] = {0, 0, 0, 0}, lat, lon;
     int i, k;
 
@@ -368,8 +387,8 @@ void gt4_car_suspension(uint32_t car)
         uint32_t w = gt4_car_wheel(car, i), g = car + CAR_GROUND + i * GROUND_SIZE;
         int pos = GT4_U8(layout + LAYOUT_POSITION + i);
         uint8_t side = GT4_U8(layout + LAYOUT_SIDE + i);
-        float a = GT4_F32(params + PARAMS_HALF_TRACK + pos * 4) * GT4_F32(car + CAR_ROLL_RATE);
-        float b = GT4_F32(params + PARAMS_AXLE_DIST + pos * 4) * GT4_F32(car + CAR_PITCH_RATE);
+        float a = GT4C_F32(params_p, (PARAMS_HALF_TRACK + pos * 4)) * GT4C_F32(car_p, CAR_ROLL_RATE);
+        float b = GT4C_F32(params_p, (PARAMS_AXLE_DIST + pos * 4)) * GT4C_F32(car_p, CAR_PITCH_RATE);
         float r = 0, vx, vy, vz;
         if (side == 0)
             r = a + r;
@@ -380,9 +399,9 @@ void gt4_car_suspension(uint32_t car)
         else if (i < GT4_U8(layout + LAYOUT_WHEELS) &&
                  (int8_t)GT4_U8(layout + LAYOUT_HANDBRAKE + i) < 0)
             r = r - b;
-        vx = GT4_F32(car + CAR_VELOCITY) + GT4_F32(car + CAR_MATRIX + 0x18) * r;
-        vy = GT4_F32(car + CAR_VELOCITY + 4) + GT4_F32(car + CAR_MATRIX + 0x1c) * r;
-        vz = GT4_F32(car + CAR_VELOCITY + 8) + GT4_F32(car + CAR_MATRIX + 0x20) * r;
+        vx = GT4C_F32(car_p, CAR_VELOCITY) + GT4C_F32(car_p, (CAR_MATRIX + 0x18)) * r;
+        vy = GT4C_F32(car_p, (CAR_VELOCITY + 4)) + GT4C_F32(car_p, (CAR_MATRIX + 0x1c)) * r;
+        vz = GT4C_F32(car_p, (CAR_VELOCITY + 8)) + GT4C_F32(car_p, (CAR_MATRIX + 0x20)) * r;
         GT4_F32(w + WHEEL_MOUNT_V) =
             (vx * GT4_F32(g + 0x1c) + vy * -GT4_F32(g + 0x24)) + vz * GT4_F32(g + 0x20);
     }
@@ -392,7 +411,7 @@ void gt4_car_suspension(uint32_t car)
         uint32_t w = gt4_car_wheel(car, i);
         int axle = i < GT4_U8(layout + LAYOUT_WHEELS) ? GT4_U8(layout + LAYOUT_AXLE + i) : 0;
         uint32_t b = axle_block(params, axle);
-        float reach = GT4_F32(car + CAR_SUSP_REACH + 4 * i), travel;
+        float reach = GT4C_F32(car_p, (CAR_SUSP_REACH + 4 * i)), travel;
         uint8_t contact = 0 < GT4_F32(w + WHEEL_LOAD);
 
         wheel_spring(car, w, b, i, axle, reach, spring_rate(car, i));
@@ -405,13 +424,13 @@ void gt4_car_suspension(uint32_t car)
         GT4_U8(w + WHEEL_CONTACT) = contact;
 
         travel = GT4_F32(w + WHEEL_TRAVEL) - GT4_F32(b + AXLE_10);
-        GT4_F32(w + WHEEL_CONTACT_Y) = contact_y(params, i, GT4_F32(car + CAR_56C), travel);
+        GT4_F32(w + WHEEL_CONTACT_Y) = contact_y(params, i, GT4C_F32(car_p, CAR_56C), travel);
         if (GT4_U8(layout + LAYOUT_KIND) != 1) {
-            GT4_F32(w + WHEEL_CAMBER) = camber(params, i, GT4_F32(car + CAR_56C), travel);
+            GT4_F32(w + WHEEL_CAMBER) = camber(params, i, GT4C_F32(car_p, CAR_56C), travel);
         } else {
-            float s = GT4_F32(params + PARAMS_CASTER) *
-                      gt4_cosf(GT4_F32(car + CAR_ANGLES + 4) - GT4_F32(car + CAR_67C));
-            GT4_F32(w + WHEEL_CAMBER) = GT4_F32(car + CAR_56C) * s;
+            float s = GT4C_F32(params_p, PARAMS_CASTER) *
+                      gt4_cosf(GT4C_F32(car_p, (CAR_ANGLES + 4)) - GT4C_F32(car_p, CAR_67C));
+            GT4_F32(w + WHEEL_CAMBER) = GT4C_F32(car_p, CAR_56C) * s;
         }
     }
 
@@ -430,12 +449,12 @@ void gt4_car_suspension(uint32_t car)
     /* load each wheel asks for: spring, bar, downforce and load transfer */
     lat = 0;
     if (!GT4_U8(SIMPLE_TRANSFER))
-        lat = GT4_F32(params + PARAMS_ROLL_TRANSFER) * -GT4_F32(car + CAR_LAT_ACCEL);
-    GT4_F32(car + CAR_6BC) = 0;
+        lat = GT4C_F32(params_p, PARAMS_ROLL_TRANSFER) * -GT4C_F32(car_p, CAR_LAT_ACCEL);
+    GT4C_F32(car_p, CAR_6BC) = 0;
     if (GT4_U8(layout + LAYOUT_KIND) == 1)
-        GT4_F32(car + CAR_6BC) = GT4_F32(car + CAR_LAT_ACCEL) * GT4_F32(car + CAR_MASS_A) *
-                                 GT4_F32(car + CAR_MATRIX + 0x20);
-    lon = GT4_F32(params + PARAMS_PITCH_TRANSFER) * GT4_F32(car + CAR_668);
+        GT4C_F32(car_p, CAR_6BC) = GT4C_F32(car_p, CAR_LAT_ACCEL) * GT4C_F32(car_p, CAR_MASS_A) *
+                                 GT4C_F32(car_p, (CAR_MATRIX + 0x20));
+    lon = GT4C_F32(params_p, PARAMS_PITCH_TRANSFER) * GT4C_F32(car_p, CAR_668);
     for (i = 0; i < GT4_U8(layout + LAYOUT_WHEELS); i++) {
         uint32_t w = gt4_car_wheel(car, i);
         int n = GT4_U8(layout + LAYOUT_WHEELS);
@@ -455,29 +474,29 @@ void gt4_car_suspension(uint32_t car)
         }
         if (i < n && (int8_t)GT4_U8(layout + LAYOUT_HANDBRAKE + i) > 0) {
             float c = (float)GT4_U8(layout + LAYOUT_FRONT_WHEELS);
-            f = f - GT4_F32(car + CAR_DOWNFORCE) / c;
+            f = f - GT4C_F32(car_p, CAR_DOWNFORCE) / c;
             if (GT4_U8(layout + LAYOUT_FRONT_WHEELS) != 2)
                 t = lon * (K(0x40000000u) / c);
             f = f + t;
         } else if (i < n && (int8_t)GT4_U8(layout + LAYOUT_HANDBRAKE + i) < 0) {
             float c = (float)GT4_U8(layout + LAYOUT_REAR_WHEELS);
-            f = f - GT4_F32(car + CAR_DOWNFORCE + 4) / c;
+            f = f - GT4C_F32(car_p, (CAR_DOWNFORCE + 4)) / c;
             if (GT4_U8(layout + LAYOUT_REAR_WHEELS) != 2)
                 t = lon * (K(0x40000000u) / c);
             f = f - t;
         }
         if (GT4_U8(layout + LAYOUT_DIFF_WHEEL_B + i) == 0x7f) {
-            GT4_F32(car + CAR_LOAD_TARGET + 4 * i) = f;
+            GT4C_F32(car_p, (CAR_LOAD_TARGET + 4 * i)) = f;
             continue;
         }
         if (GT4_U8(SETTINGS + 0x139)) {
             /* lateral transfer from this tyre's side force and the roll centre */
             int axle = i < n ? GT4_U8(layout + LAYOUT_AXLE + i) : 0;
-            float h = ((GT4_F32(car + CAR_SUSP_REACH + 4 * i) -
+            float h = ((GT4C_F32(car_p, (CAR_SUSP_REACH + 4 * i)) -
                         GT4_F32(axle_block(params, axle) + AXLE_0C)) +
-                       GT4_F32(params + PARAMS_2C4 + axle * 4));
-            float x = (GT4_F32(params + PARAMS_CG_HEIGHT) + h) /
-                      GT4_F32(params + PARAMS_HALF_TRACK + axle * 4) *
+                       GT4C_F32(params_p, (PARAMS_2C4 + axle * 4)));
+            float x = (GT4C_F32(params_p, PARAMS_CG_HEIGHT) + h) /
+                      GT4C_F32(params_p, (PARAMS_HALF_TRACK + axle * 4)) *
                       GT4_F32(w + WHEEL_SIDE_FORCE);
             if (side == 0)
                 f = f - x;
@@ -489,7 +508,7 @@ void gt4_car_suspension(uint32_t car)
             else if (side == 1)
                 f = f - lat;
         }
-        GT4_F32(car + CAR_LOAD_TARGET + 4 * i) = f;
+        GT4C_F32(car_p, (CAR_LOAD_TARGET + 4 * i)) = f;
     }
 }
 

@@ -20,13 +20,15 @@ static float ps2_sqrt(float x)
 
 void gt4_car_tyre_wear(uint32_t car)
 {
-    uint32_t params = GT4_U32(car + CAR_PARAMS), layout = gt4_car_layout(car);
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS), layout = gt4_car_layout(car);
+    uint8_t *params_p = (uint8_t *)gt4_ptr(params);
     uint32_t s =
-        GT4_U32(car + CAR_SESSION) + CONDUCTOR_FIELD_TYRE_STATE; /* heat and wear settings */
-    float dt = GT4_F32(car + CAR_DT);
+        GT4C_U32(car_p, CAR_SESSION) + CONDUCTOR_FIELD_TYRE_STATE; /* heat and wear settings */
+    float dt = GT4C_F32(car_p, CAR_DT);
     int n = GT4_U8(layout + LAYOUT_WHEELS);
 
-    if (GT4_U8(params + 0x32) == 4)
+    if (GT4C_U8(params_p, 0x32) == 4)
         return;
     if (GT4_U8(s + 0x69)) {
         for (int i = 0; i < n; i++) {
@@ -34,7 +36,7 @@ void gt4_car_tyre_wear(uint32_t car)
             int axle = GT4_U8(layout + 0x14 + i);
             float a = GT4_F32(w + 0x70) * GT4_F32(s + 0x34) + GT4_F32(w + 0x74) * GT4_F32(s + 0x38);
             float b = GT4_F32(w + 0x68) * GT4_F32(s + 0x3c);
-            float k = GT4_F32(s + 0x4c) / GT4_F32(params + PARAMS_LOAD_REF + (uint32_t)axle * 4);
+            float k = GT4_F32(s + 0x4c) / GT4C_F32(params_p, (PARAMS_LOAD_REF + (uint32_t)axle * 4));
             float heat = ps2_sqrt(b * b + a * a) * k, t, cool, v;
             if (!GT4_U8(w + WHEEL_SURFACE))
                 heat = heat + GT4_F32(w + 0xb4) * GT4_F32(s + 0x40);
@@ -54,7 +56,7 @@ void gt4_car_tyre_wear(uint32_t car)
         return;
     for (int i = 0; i < n; i++)
         GT4_U8(gt4_car_wheel(car, i) + WHEEL_WEAR_SHOWN) = 0;
-    if (GT4_U8(car + CAR_FIELD_FLAGS_5B5) & 0x10)
+    if (GT4C_U8(car_p, CAR_FIELD_FLAGS_5B5) & 0x10)
         return;
     for (int i = 0; i < n; i++) {
         uint32_t w = gt4_car_wheel(car, i), tp;
@@ -62,8 +64,8 @@ void gt4_car_tyre_wear(uint32_t car)
         float load = GT4_F32(w + WHEEL_LOAD), r, f;
         if (GT4_U8(w + WHEEL_SURFACE) == 1 || load == 0)
             continue;
-        load = GT4_F32(params + 0x1088 + (uint32_t)axle * 4) +
-               load * GT4_F32(params + 0x1090 + (uint32_t)axle * 4);
+        load = GT4C_F32(params_p, (0x1088 + (uint32_t)axle * 4)) +
+               load * GT4C_F32(params_p, (0x1090 + (uint32_t)axle * 4));
         load = gt4_select(load < 0, 0.0f, load);
         tp = gt4_tyre_params(params, i, GT4_U8(w + WHEEL_SURFACE));
         r = GT4_F32(w + 0xb4);

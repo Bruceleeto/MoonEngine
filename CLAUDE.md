@@ -22,11 +22,19 @@ renderer, and an offline asset converter.
   accesses), but the 32 MB image is gone: `guest_ram.c` is a sparse 16 KB
   page table (global, biased entries) with CORE.GT4 paged in on first touch.
   A race allocates 1.6-3 MB (Tsukuba / Nurburgring). Output is bit-identical
-  to the flat image. Cost: 46 -> 62 us/step (one table load per access).
-  Code that walks an object with one raw pointer must `gt4_ram_map` it first
-  (done: conductor + cars, course runway/.ad, tyre tables), or use
-  `gt4_ram_read/write`. Check with ASan and `-DFAULT_GROUP=1u` (16 KB blocks).
-  Next: real structs for the car block (the hot path), which removes the cost.
+  to the flat image.
+- Host pointers: functions resolve `car`, `b` (car + CAR_POSITION), `w`
+  (wheel), `params` and `layout` once (`car_p = gt4_car_host(car)`) and read
+  with `GT4C_F32(car_p, OFF)` etc. (~2600 accesses). Safe only for objects
+  mapped as one block: conductor + cars, params blocks (init.c car_clear),
+  CORE tables 0x620000-0x625000, course runway, tyre tables.
+- Cost now: 492k instructions/step vs 374k flat (+32%). The rest is a long
+  tail (~26k lookups/step over hundreds of objects: ai.c, walls.c, ...); it
+  goes away object by object as state moves into real C structs.
+- Tools: `-DMOON_RAM_CHECK` aborts if a car is not one block;
+  `-DMOON_RAM_PROFILE` counts lookups per source line (`gt4_ram_count_dump`);
+  `-DFAULT_GROUP=1u` + ASan catches pointer walks across pages. Measure with
+  `perf stat -e instructions:u` (wall time is noisy), 1 vs 3001 ticks.
 - `fesetround(FE_TOWARDZERO)` toggles remain in ~25 non-physics files.
 - Next: the user is working on the renderer.
 

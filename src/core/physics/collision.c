@@ -277,9 +277,10 @@ static void ground_query(uint32_t course, uint32_t g)
    counts as flat ground. */
 void gt4_car_ground_query(uint32_t car)
 {
+    uint8_t *car_p = gt4_car_host(car);
     int n = GT4_U8(gt4_car_layout(car) + LAYOUT_WHEELS);
     for (int i = 0; i < n; i++)
-        ground_query(GT4_U32(car + CAR_COURSE), car + CAR_GROUND + i * GROUND_SIZE);
+        ground_query(GT4C_U32(car_p, CAR_COURSE), car + CAR_GROUND + i * GROUND_SIZE);
     for (int i = 0; i < n; i++) {
         uint32_t g = car + CAR_GROUND + i * GROUND_SIZE;
         if (GT4_F32(g + GROUND_NORMAL + 4) < 0.5f) {

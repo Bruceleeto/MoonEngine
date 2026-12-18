@@ -5,7 +5,8 @@
 
 static uint32_t drive_of(uint32_t car)
 {
-    return GT4_U32(car + CAR_PARAMS) + PARAMS_DRIVE;
+    uint8_t *car_p = gt4_car_host(car);
+    return GT4C_U32(car_p, CAR_PARAMS) + PARAMS_DRIVE;
 }
 
 /* func_00351FA8: forces along the heading -> acceleration -> speed. The
@@ -13,26 +14,28 @@ static uint32_t drive_of(uint32_t car)
    (not braking, on the ground). */
 void gt4_car_longitudinal(uint32_t car)
 {
-    uint32_t params = GT4_U32(car + CAR_PARAMS), layout = gt4_car_layout(car);
-    float dt = GT4_F32(car + CAR_DT), drive = 0, inertia = 0, inv_mass, v, lat, dv;
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS), layout = gt4_car_layout(car);
+    uint8_t *params_p = (uint8_t *)gt4_ptr(params);
+    float dt = GT4C_F32(car_p, CAR_DT), drive = 0, inertia = 0, inv_mass, v, lat, dv;
     int n = GT4_U8(layout + LAYOUT_WHEELS), i;
 
     for (i = 0; i < n; i++) {
         uint32_t w = gt4_car_wheel(car, i);
         drive = drive + gt4_cosf(GT4_F32(w + WHEEL_STEER)) * GT4_F32(w + WHEEL_70);
     }
-    GT4_F32(car + CAR_668) = (GT4_F32(car + CAR_668) + drive) + GT4_F32(car + CAR_ROLLING);
+    GT4C_F32(car_p, CAR_668) = (GT4C_F32(car_p, CAR_668) + drive) + GT4C_F32(car_p, CAR_ROLLING);
     for (i = 0; i < n; i++) {
         uint32_t w = gt4_car_wheel(car, i);
         if (GT4_U8(w + WHEEL_FLAGS))
             continue;
-        inertia = inertia + GT4_F32(params + PARAMS_WHEEL_INERTIA + gt4_wheel_axle(layout, i) * 4);
+        inertia = inertia + GT4C_F32(params_p, (PARAMS_WHEEL_INERTIA + gt4_wheel_axle(layout, i) * 4));
     }
-    inv_mass = K(0x3f800000u) / (inertia + GT4_F32(car + CAR_MASS_A));
-    GT4_F32(car + CAR_654) =
-        GT4_F32(car + CAR_654) + (GT4_F32(car + CAR_668) + GT4_F32(car + CAR_DRAG)) * inv_mass;
-    v = GT4_F32(car + CAR_SPEED) + GT4_F32(car + CAR_654) * dt;
-    GT4_F32(car + CAR_SPEED) = v;
+    inv_mass = K(0x3f800000u) / (inertia + GT4C_F32(car_p, CAR_MASS_A));
+    GT4C_F32(car_p, CAR_654) =
+        GT4C_F32(car_p, CAR_654) + (GT4C_F32(car_p, CAR_668) + GT4C_F32(car_p, CAR_DRAG)) * inv_mass;
+    v = GT4C_F32(car_p, CAR_SPEED) + GT4C_F32(car_p, CAR_654) * dt;
+    GT4C_F32(car_p, CAR_SPEED) = v;
     if (v == 0)
         return;
 
@@ -49,17 +52,17 @@ void gt4_car_longitudinal(uint32_t car)
         }
     }
     dv = lat * inv_mass;
-    v = GT4_F32(car + CAR_SPEED);
+    v = GT4C_F32(car_p, CAR_SPEED);
     {
         float next = v + dv * dt;
         if (0 < v * next) {
-            GT4_F32(car + CAR_668) = GT4_F32(car + CAR_668) + lat;
-            GT4_F32(car + CAR_654) = GT4_F32(car + CAR_654) + dv;
-            GT4_F32(car + CAR_SPEED) = next;
+            GT4C_F32(car_p, CAR_668) = GT4C_F32(car_p, CAR_668) + lat;
+            GT4C_F32(car_p, CAR_654) = GT4C_F32(car_p, CAR_654) + dv;
+            GT4C_F32(car_p, CAR_SPEED) = next;
         } else {
             /* the force would reverse the motion: stop instead */
-            GT4_F32(car + CAR_654) = GT4_F32(car + CAR_654) + GT4_F32(car + CAR_RATE) * -v;
-            GT4_F32(car + CAR_SPEED) = 0;
+            GT4C_F32(car_p, CAR_654) = GT4C_F32(car_p, CAR_654) + GT4C_F32(car_p, CAR_RATE) * -v;
+            GT4C_F32(car_p, CAR_SPEED) = 0;
         }
     }
 }
@@ -70,14 +73,15 @@ void gt4_car_wheel_torque(uint32_t car)
     uint32_t drive = drive_of(car), layout = gt4_car_layout(car);
     for (int i = 0; i < GT4_U8(layout + LAYOUT_WHEELS); i++) {
         uint32_t w = gt4_car_wheel(car, i);
+        uint8_t *w_p = (uint8_t *)gt4_ptr(w);
         float t = -GT4_F32(drive + DRIVE_RADIUS + gt4_wheel_axle(layout, i) * 4) *
-                  (GT4_F32(w + WHEEL_7C) + GT4_F32(w + WHEEL_80));
-        float spin = GT4_F32(w + WHEEL_SPIN);
-        GT4_F32(w + WHEEL_TORQUE) = t;
+                  (GT4C_F32(w_p, WHEEL_7C) + GT4C_F32(w_p, WHEEL_80));
+        float spin = GT4C_F32(w_p, WHEEL_SPIN);
+        GT4C_F32(w_p, WHEEL_TORQUE) = t;
         if (spin == 0)
             continue;
-        GT4_F32(w + WHEEL_TORQUE) =
-            0 < spin ? t - GT4_F32(w + WHEEL_BRAKE) : t + GT4_F32(w + WHEEL_BRAKE);
+        GT4C_F32(w_p, WHEEL_TORQUE) =
+            0 < spin ? t - GT4C_F32(w_p, WHEEL_BRAKE) : t + GT4C_F32(w_p, WHEEL_BRAKE);
     }
 }
 
@@ -145,8 +149,9 @@ void gt4_car_diff_assist(uint32_t car)
    times +0x1C). */
 void gt4_car_differentials(uint32_t car)
 {
+    uint8_t *car_p = gt4_car_host(car);
     uint32_t drive = drive_of(car), layout = gt4_car_layout(car), b = car + CAR_POSITION;
-    float dt = GT4_F32(car + CAR_DT);
+    float dt = GT4C_F32(car_p, CAR_DT);
 
     for (int k = 0; k < GT4_U8(layout + LAYOUT_DIFFS); k++) {
         uint8_t a = GT4_U8(layout + LAYOUT_DIFF_WHEEL_A + k),
@@ -205,9 +210,10 @@ void gt4_car_differentials(uint32_t car)
             float inertia = GT4_F32(drive + DRIVE_DIFF_INERTIA + idx * 4);
             for (int j = 0; j < count; j++) {
                 uint32_t w = gt4_car_wheel(car, j ? c : a);
-                float spin = GT4_F32(w + WHEEL_SPIN);
-                float next = spin + GT4_F32(w + WHEEL_TORQUE) * inertia * dt;
-                if (GT4_F32(w + WHEEL_BRAKE) != 0) {
+                uint8_t *w_p = (uint8_t *)gt4_ptr(w);
+                float spin = GT4C_F32(w_p, WHEEL_SPIN);
+                float next = spin + GT4C_F32(w_p, WHEEL_TORQUE) * inertia * dt;
+                if (GT4C_F32(w_p, WHEEL_BRAKE) != 0) {
                     /* a braked wheel stops instead of reversing */
                     if (0 < spin)
                         next = gt4_select(next < 0, 0.0f, next);
@@ -216,7 +222,7 @@ void gt4_car_differentials(uint32_t car)
                     else
                         next = 0;
                 }
-                GT4_F32(w + WHEEL_SPIN) = next;
+                GT4C_F32(w_p, WHEEL_SPIN) = next;
             }
         } else {
             float half = K(0x3f000000u), split = 0, radius, base;
@@ -232,7 +238,7 @@ void gt4_car_differentials(uint32_t car)
             radius = GT4_F32(drive + DRIVE_RADIUS + idx * 4);
             if (GT4_U8(drive + 1))
                 radius = GT4_F32(drive + DRIVE_RADIUS + GT4_U8(drive + 3) * 4);
-            base = radius * GT4_F32(car + CAR_FRONT_SPEED + k * 4);
+            base = radius * GT4C_F32(car_p, (CAR_FRONT_SPEED + k * 4));
             if (type == 1) {
                 GT4_F32(wb + WHEEL_SPIN) = base;
                 GT4_F32(wa + WHEEL_SPIN) = base;
@@ -247,10 +253,11 @@ void gt4_car_differentials(uint32_t car)
 /* func_00350ED0: tachometer needle, a spring-damper towards the rpm. */
 void gt4_car_tachometer(uint32_t car)
 {
-    float dt = GT4_F32(car + CAR_DT);
-    float rate = GT4_F32(car + CAR_TACHO_RATE);
-    float err = (float)(int16_t)GT4_U16(car + CAR_ENGINE_RPM) - GT4_F32(car + CAR_TACHO);
+    uint8_t *car_p = gt4_car_host(car);
+    float dt = GT4C_F32(car_p, CAR_DT);
+    float rate = GT4C_F32(car_p, CAR_TACHO_RATE);
+    float err = (float)(int16_t)GT4C_U16(car_p, CAR_ENGINE_RPM) - GT4C_F32(car_p, CAR_TACHO);
     rate = rate + (err * K(0x447a0000u) - rate * K(0x42480000u)) * dt; /* 1000, 50 */
-    GT4_F32(car + CAR_TACHO_RATE) = rate;
-    GT4_F32(car + CAR_TACHO) = GT4_F32(car + CAR_TACHO) + rate * dt;
+    GT4C_F32(car_p, CAR_TACHO_RATE) = rate;
+    GT4C_F32(car_p, CAR_TACHO) = GT4C_F32(car_p, CAR_TACHO) + rate * dt;
 }

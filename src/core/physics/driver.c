@@ -91,6 +91,7 @@ static float tab(uint32_t off, int i)
    centre or against the car's motion (front wheels' direction `wheels`). */
 static void steer_follow(uint32_t car, int set, int kind, float target, float wheels)
 {
+    uint8_t *car_p = gt4_car_host(car);
     float cur = F(CAR_STEER), rate = F(CAR_STEER_RATE), dt = F(CAR_DT);
     float k_turn = tab(0x10, set), k_center = tab(0x08, set);
     int v = set * 2 + kind;
@@ -126,7 +127,7 @@ static void steer_follow(uint32_t car, int set, int kind, float target, float wh
     a = cur + rate * dt;
     if ((cur <= target && target <= a) || (target <= cur && a <= target)) {
         F(CAR_STEER) = target;
-        GT4_U32(car + CAR_STEER_RATE) = 0;
+        GT4C_U32(car_p, CAR_STEER_RATE) = 0;
         return;
     }
     F(CAR_STEER_RATE) = rate;
@@ -159,7 +160,9 @@ static float slip_angle(uint32_t car, uint32_t params, uint32_t k)
    reports unsupported calls; only oracle tests execute the original there. */
 static int steering(uint32_t car, uint32_t cmd)
 {
-    uint32_t params = GT4_U32(car + CAR_PARAMS), layout = gt4_car_layout(car);
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS), layout = gt4_car_layout(car);
+    uint8_t *params_p = (uint8_t *)gt4_ptr(params);
     int n = GT4_U8(layout + LAYOUT_WHEELS), count = 0, surf = 2, table_set, kind, limited,
         analog_steer, line = 0;
     float wheels = 0, speed, max, left, right, dt = F(CAR_DT);
@@ -180,7 +183,7 @@ static int steering(uint32_t car, uint32_t cmd)
         }
     if (surf >= 2)
         surf = 0;
-    setting = GT4_U8(GT4_U32(car + CAR_SESSION) + CONDUCTOR_FIELD_COURSE_MODE); /* func_0034C968 */
+    setting = GT4_U8(GT4C_U32(car_p, CAR_SESSION) + CONDUCTOR_FIELD_COURSE_MODE); /* func_0034C968 */
     if (setting == 0xff)
         setting = 0;
     table_set = setting == 2 || setting == 3;
@@ -188,15 +191,15 @@ static int steering(uint32_t car, uint32_t cmd)
 
     kind = GT4_U8(cmd + 1);
     if (kind == 6)
-        max = GT4_F32(params + PARAMS_STEER_MAX);
+        max = GT4C_F32(params_p, PARAMS_STEER_MAX);
     else if (kind == 4)
         max = gt4_curve_eval_linear(
-            gt4_ptr(params + (table_set == 1 ? PARAMS_STEER_CURVE_C : PARAMS_STEER_CURVE_B)),
+            (void *)GT4C_AT(params_p, ((table_set == 1 ? PARAMS_STEER_CURVE_C : PARAMS_STEER_CURVE_B))),
             speed);
     else {
         table_set = surf;
         max = gt4_curve_eval_linear(
-            gt4_ptr(params + (table_set == 1 ? PARAMS_STEER_CURVE_C : PARAMS_STEER_CURVE_A)),
+            (void *)GT4C_AT(params_p, ((table_set == 1 ? PARAMS_STEER_CURVE_C : PARAMS_STEER_CURVE_A))),
             speed);
     }
 
@@ -272,7 +275,7 @@ static int steering(uint32_t car, uint32_t cmd)
         }
     }
     {
-        float cap = GT4_F32(params + PARAMS_STEER_MAX);
+        float cap = GT4C_F32(params_p, PARAMS_STEER_MAX);
         if (cap < left)
             left = cap;
         if (right < -cap)
@@ -284,7 +287,7 @@ static int steering(uint32_t car, uint32_t cmd)
         !U8(CAR_730)) {
         if (!(GT4_U32(ASSIST_HOLD) == 1 && (int16_t)GT4_U16(cmd + 4) != 0)) {
             uint32_t a = GT4_U32(ASSIST_LINE);
-            if (a == 2 || (a == 1 && !GT4_U8(car + 0x32)))
+            if (a == 2 || (a == 1 && !GT4C_U8(car_p, 0x32)))
                 line = 1;
         }
     }
@@ -300,7 +303,7 @@ static int steering(uint32_t car, uint32_t cmd)
             ramp(car + CAR_STEER_RIGHT, right, GT4_F32(0x00620248u) * dt);
             out = 0 <= in ? F(CAR_STEER_LEFT) * in : -F(CAR_STEER_RIGHT) * in;
         } else if (w == 4)
-            out = GT4_F32(params + PARAMS_STEER_MAX) * in;
+            out = GT4C_F32(params_p, PARAMS_STEER_MAX) * in;
         F(CAR_STEER) = out;
     } else if (kind == 6) {
         float in = (float)(int16_t)GT4_U16(cmd + 4), g;
@@ -308,10 +311,10 @@ static int steering(uint32_t car, uint32_t cmd)
         uint8_t scale;
         U8(CAR_STEER_MODE) = 3;
         F(CAR_STEER_SHOWN) = in * 5.0f * K(0x39800000u);
-        s = GT4_U8(GT4_U32(car + CAR_SESSION) + CONDUCTOR_FIELD_COURSE_MODE);
+        s = GT4_U8(GT4C_U32(car_p, CAR_SESSION) + CONDUCTOR_FIELD_COURSE_MODE);
         if (s == 0xff)
             s = 0;
-        scale = GT4_U8(params + PARAMS_WHEEL_SCALE);
+        scale = GT4C_U8(params_p, PARAMS_WHEEL_SCALE);
         if ((unsigned)(s - 2) < 2)
             g = GT4_F32(0x00620264u);
         else {
@@ -327,7 +330,7 @@ static int steering(uint32_t car, uint32_t cmd)
             in = gt4_input_curve(0x00843538u, NULL, in);
         F(CAR_STEER_LEFT) = left;
         F(CAR_STEER_RIGHT) = right;
-        F(CAR_STEER) = GT4_F32(params + PARAMS_STEER_MAX) * in;
+        F(CAR_STEER) = GT4C_F32(params_p, PARAMS_STEER_MAX) * in;
     } else if (analog_steer) {
         int16_t raw = (int16_t)GT4_U16(cmd + 4);
         float target;
@@ -348,7 +351,7 @@ static int steering(uint32_t car, uint32_t cmd)
                the line's heading, while small (and the driver does not
                steer against it), corrected with its rate of change */
             uint32_t obj = car + CAR_FIELD_DRIVER_MODEL;
-            float a = gt4_line_heading(GT4_U32(car + CAR_SESSION) + CONDUCTOR_FIELD_LINES_U,
+            float a = gt4_line_heading(GT4C_U32(car_p, CAR_SESSION) + CONDUCTOR_FIELD_LINES_U,
                                        GT4_U8(obj + 0x1c), GT4_U8(obj + 0x1d), F(0x5a8));
             float d = gt4_angle_diff(F(0x674), a), lim = GT4_F32(0x00843590u);
             int skip = d < -lim || lim < d;
@@ -369,7 +372,7 @@ static int steering(uint32_t car, uint32_t cmd)
         steer_follow(car, table_set, U8(CAR_STEER_MODE) == 1 ? 0 : 1, target, wheels);
     }
     if ((kind == 4 || kind == 6) && (U8(CAR_ASSISTS) & 8) && GT4_F32(0x00843574u) < F(CAR_SPEED)) {
-        float cap = GT4_F32(params + PARAMS_STEER_MAX),
+        float cap = GT4C_F32(params_p, PARAMS_STEER_MAX),
               v = F(CAR_STEER) - yaw_assist(car, params, wheels);
         F(CAR_STEER) = v;
         if (cap < v)
@@ -378,7 +381,7 @@ static int steering(uint32_t car, uint32_t cmd)
             F(CAR_STEER) = -cap;
     }
     if (!line)
-        GT4_U32(car + CAR_STEER_ASSIST) = 0;
+        GT4C_U32(car_p, CAR_STEER_ASSIST) = 0;
     if (U8(CAR_STEER_MODE) < 3 && U8(CAR_STEER_MODE))
         F(CAR_STEER_SHOWN) = steer_shown(F(CAR_STEER));
     return 1;
@@ -451,18 +454,20 @@ static float pedal_ramp(float cur, float target, float up, float down)
 /* func_003481D8: clutch request (1 engaged) for gearboxes 0-2. */
 static void clutch_request(uint32_t car, uint32_t cmd, int driver)
 {
-    uint32_t params = GT4_U32(car + CAR_PARAMS);
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS);
+    uint8_t *params_p = (uint8_t *)gt4_ptr(params);
     if (U8(CAR_5C0) || U8(CAR_56B) == 8) {
-        GT4_U32(car + CAR_CLUTCH_REQ) = 0;
+        GT4C_U32(car_p, CAR_CLUTCH_REQ) = 0;
         return;
     }
-    if (GT4_U16(car + CAR_5BE)) {
-        GT4_U32(car + CAR_CLUTCH_REQ) = 0;
+    if (GT4C_U16(car_p, CAR_5BE)) {
+        GT4C_U32(car_p, CAR_CLUTCH_REQ) = 0;
         return;
     }
     if (driver == 3) {
         float b = F(CAR_BRAKE_PEDAL);
-        GT4_U32(car + CAR_BRAKE_PEDAL) = 0;
+        GT4C_U32(car_p, CAR_BRAKE_PEDAL) = 0;
         F(CAR_CLUTCH_REQ) = 1.0f - b;
         if (!(1.0f - b == F(CAR_BRAKE_PEDAL))) {
             U8(CAR_REVERSE_ON) = 0;
@@ -471,44 +476,45 @@ static void clutch_request(uint32_t car, uint32_t cmd, int driver)
         return;
     }
     if (driver == 6 && (GT4_U8(cmd + 2) || GT4_U16(cmd + 0xc))) {
-        GT4_U32(car + CAR_CLUTCH_REQ) = 0;
+        GT4C_U32(car_p, CAR_CLUTCH_REQ) = 0;
         return;
     }
-    if (GT4_U8(params + PARAMS_DRIVE + 3) == 1 && K(0x3f4ccccc) < F(CAR_HANDBRAKE)) {
-        GT4_U32(car + CAR_CLUTCH_REQ) = 0;
+    if (GT4C_U8(params_p, (PARAMS_DRIVE + 3)) == 1 && K(0x3f4ccccc) < F(CAR_HANDBRAKE)) {
+        GT4C_U32(car_p, CAR_CLUTCH_REQ) = 0;
         return;
     }
-    if ((uint8_t)(GT4_U8(params + PARAMS_DRIVE + DRIVE_GEARBOX) - 1) < 2 &&
+    if ((uint8_t)(GT4C_U8(params_p, (PARAMS_DRIVE + DRIVE_GEARBOX)) - 1) < 2 &&
         K(0x3f4ccccc) < F(CAR_HANDBRAKE)) {
         float v = F(CAR_SPEED) * F(CAR_SPEED) + F(CAR_LAT_SPEED) * F(CAR_LAT_SPEED);
         if (ps2_sqrt(v) < K(0x3e8e38e3)) {
-            GT4_U32(car + CAR_CLUTCH_REQ) = 0;
+            GT4C_U32(car_p, CAR_CLUTCH_REQ) = 0;
             return;
         }
     }
     if (!U8(CAR_CLUTCH_STATE)) {
-        GT4_U32(car + CAR_CLUTCH_REQ) = 0;
+        GT4C_U32(car_p, CAR_CLUTCH_REQ) = 0;
         if (F(CAR_BRAKE_PEDAL) < 0.25f)
             F(CAR_CLUTCH_REQ) = 1.0f;
         return;
     }
     F(CAR_CLUTCH_REQ) = 1.0f;
-    if (!((int16_t)GT4_U16(car + CAR_ENGINE_RPM) <
-          (int)GT4_U16(params + PARAMS_ENGINE + ENGINE_IDLE)))
+    if (!((int16_t)GT4C_U16(car_p, CAR_ENGINE_RPM) <
+          (int)GT4C_U16(params_p, (PARAMS_ENGINE + ENGINE_IDLE))))
         return;
-    GT4_U32(car + CAR_CLUTCH_REQ) = 0;
+    GT4C_U32(car_p, CAR_CLUTCH_REQ) = 0;
 }
 
 /* func_00348368: the power split's "clutch": open when stopped with the
    brake down, and when off (car+0x5C0, car+0x5BE, driver 8). */
 void gt4_split_clutch(uint32_t car)
 {
-    if (U8(0x5c0) || GT4_U16(car + CAR_5BE) || U8(0x56b) == 8) {
-        GT4_U32(car + CAR_CLUTCH_REQ) = 0;
+    uint8_t *car_p = gt4_car_host(car);
+    if (U8(0x5c0) || GT4C_U16(car_p, CAR_5BE) || U8(0x56b) == 8) {
+        GT4C_U32(car_p, CAR_CLUTCH_REQ) = 0;
         return;
     }
     if (!U8(CAR_CLUTCH_STATE)) {
-        GT4_U32(car + CAR_CLUTCH_REQ) = 0;
+        GT4C_U32(car_p, CAR_CLUTCH_REQ) = 0;
         if (F(CAR_BRAKE_PEDAL) < K(0x3dccccccu))
             F(CAR_CLUTCH_REQ) = 1.0f;
         return;
@@ -516,7 +522,7 @@ void gt4_split_clutch(uint32_t car)
     F(CAR_CLUTCH_REQ) = 1.0f;
     if (K(0x3dccccccu) < F(CAR_BRAKE_PEDAL) && F(CAR_SPEED) < K(0x3e8e38e3u) &&
         K(0xbe8e38e3u) < F(CAR_SPEED))
-        GT4_U32(car + CAR_CLUTCH_REQ) = 0;
+        GT4C_U32(car_p, CAR_CLUTCH_REQ) = 0;
 }
 
 /* func_00348428 and func_00368548: creep, the throttle raised toward 0.3
@@ -543,15 +549,17 @@ static void split_creep(uint32_t car, uint32_t cmd)
 /* func_00349418: steering, then the pedals and the clutch. */
 static void controls(uint32_t car, uint32_t cmd)
 {
-    uint32_t params = GT4_U32(car + CAR_PARAMS);
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS);
+    uint8_t *params_p = (uint8_t *)gt4_ptr(params);
     int kind = GT4_U8(cmd + 1), wheel = kind == 4 || kind == 6, driver = 0;
     int thr_analog = 1, rev_analog = 1;
     uint32_t thr = GT4_U16(cmd + 8), rev = GT4_U16(cmd + 0xc), v1;
     uint8_t flags = GT4_U8(cmd);
     float t = 0;
 
-    GT4_U16(car + CAR_STEER_RAW_PREV) = GT4_U16(car + CAR_STEER_RAW);
-    GT4_U16(car + CAR_STEER_RAW_PREV + 2) = GT4_U16(car + CAR_STEER_RAW + 2);
+    GT4C_U16(car_p, CAR_STEER_RAW_PREV) = GT4C_U16(car_p, CAR_STEER_RAW);
+    GT4C_U16(car_p, (CAR_STEER_RAW_PREV + 2)) = GT4C_U16(car_p, (CAR_STEER_RAW + 2));
     steering(car, cmd);
 
     if ((int8_t)U8(CAR_56A) != 1 && !U8(CAR_56B))
@@ -564,9 +572,9 @@ static void controls(uint32_t car, uint32_t cmd)
         rev = (rev << 12) & 0xffff;
         rev_analog = 0;
     }
-    if (GT4_U16(car + CAR_5BE) || K(0x40b1c71bu) < F(CAR_SPEED))
+    if (GT4C_U16(car_p, CAR_5BE) || K(0x40b1c71bu) < F(CAR_SPEED))
         rev = 0;
-    if (GT4_U8(params + 0x32) == 4) {
+    if (GT4C_U8(params_p, 0x32) == 4) {
         rev = 0;
         if (0 < (int16_t)GT4_U16(cmd + 0xa))
             thr = 0;
@@ -621,7 +629,7 @@ static void controls(uint32_t car, uint32_t cmd)
                 U8(CAR_REVERSE_ON) = 1;
         }
     }
-    if (!v1 && wheel && !(GT4_U8(params + PARAMS_DRIVE + DRIVE_GEARBOX) == 3)) /* func_003683A8 */
+    if (!v1 && wheel && !(GT4C_U8(params_p, (PARAMS_DRIVE + DRIVE_GEARBOX)) == 3)) /* func_003683A8 */
         t = gt4_input_curve(0x00843548u, NULL, t);
     F(CAR_THROTTLE_REQ) = t;
 
@@ -637,7 +645,7 @@ static void controls(uint32_t car, uint32_t cmd)
             b = F(CAR_BRAKE_PEDAL) - GT4_F32(0x0062027cu);
             F(CAR_BRAKE_PEDAL) = b;
             if (b < 0)
-                GT4_U32(car + CAR_BRAKE_PEDAL) = 0;
+                GT4C_U32(car_p, CAR_BRAKE_PEDAL) = 0;
         }
     } else {
         float b = (float)(int32_t)GT4_U16(cmd + 0xa) * K(0x39800000u);
@@ -648,7 +656,7 @@ static void controls(uint32_t car, uint32_t cmd)
             b = pedal_ramp(F(CAR_BRAKE_PEDAL), b, GT4_F32(0x00620278u), GT4_F32(0x0062027cu));
         F(CAR_BRAKE_PEDAL) = b;
     }
-    U8(CAR_BUTTON) = GT4_U16(car + CAR_5BE) ? 0 : GT4_U8(cmd + 2);
+    U8(CAR_BUTTON) = GT4C_U16(car_p, CAR_5BE) ? 0 : GT4_U8(cmd + 2);
 
     /* handbrake */
     if (!(flags & 0x10)) {
@@ -662,25 +670,25 @@ static void controls(uint32_t car, uint32_t cmd)
             h = F(CAR_HANDBRAKE) - GT4_F32(0x00620284u);
             F(CAR_HANDBRAKE) = h;
             if (h < 0)
-                GT4_U32(car + CAR_HANDBRAKE) = 0;
+                GT4C_U32(car_p, CAR_HANDBRAKE) = 0;
         }
     } else
         F(CAR_HANDBRAKE) = pedal_curve((float)(int16_t)GT4_U16(cmd + 0xe) * K(0x39800000u));
 
     /* clutch */
-    if (GT4_U8(params + PARAMS_DRIVE + DRIVE_GEARBOX) == 4) {
+    if (GT4C_U8(params_p, (PARAMS_DRIVE + DRIVE_GEARBOX)) == 4) {
         if (U8(CAR_5C0))
-            GT4_U32(car + CAR_THROTTLE_REQ) = 0;
+            GT4C_U32(car_p, CAR_THROTTLE_REQ) = 0;
         F(CAR_CLUTCH_REQ) = 1.0f;
         return;
     }
-    if (GT4_U8(params + PARAMS_DRIVE + DRIVE_GEARBOX) == 3) {
+    if (GT4C_U8(params_p, (PARAMS_DRIVE + DRIVE_GEARBOX)) == 3) {
         gt4_split_clutch(car);
         split_creep(car, cmd);
         return;
     }
     clutch_request(car, cmd, driver);
-    if ((uint8_t)(GT4_U8(params + PARAMS_DRIVE + DRIVE_GEARBOX) - 1) >= 2)
+    if ((uint8_t)(GT4C_U8(params_p, (PARAMS_DRIVE + DRIVE_GEARBOX)) - 1) >= 2)
         return; /* func_003F1F98 */
     if (!(F(CAR_HANDBRAKE) < K(0x3f4ccccc))) {
         float v = F(CAR_SPEED) * F(CAR_SPEED) + F(CAR_LAT_SPEED) * F(CAR_LAT_SPEED);
@@ -690,8 +698,8 @@ static void controls(uint32_t car, uint32_t cmd)
     {
         /* throttle kept up to hold the engine above idle */
         float tq = F(CAR_ENGINE_BRAKE), m;
-        m = ((float)(int32_t)GT4_U16(params + PARAMS_ENGINE + ENGINE_IDLE) + 500.0f -
-             (float)(int16_t)GT4_U16(car + CAR_ENGINE_RPM)) *
+        m = ((float)(int32_t)GT4C_U16(params_p, (PARAMS_ENGINE + ENGINE_IDLE)) + 500.0f -
+             (float)(int16_t)GT4C_U16(car_p, CAR_ENGINE_RPM)) *
                 K(0x3a03126eu) +
             tq / (F(CAR_ENGINE_TORQUE) + tq);
         m = gt4_select(m < 0, 0.0f, gt4_select(1.0f < m, 1.0f, m));
@@ -741,7 +749,8 @@ static void input_display(uint32_t car, uint32_t cmd)
    (car+0x720), kept at car+0x728 with its triangle at car+0x72c. */
 static void reference_ground(uint32_t car)
 {
-    uint32_t course = GT4_U32(GT4_U32(car + CAR_SESSION) + CONDUCTOR_FIELD_COURSE_U),
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t course = GT4_U32(GT4C_U32(car_p, CAR_SESSION) + CONDUCTOR_FIELD_COURSE_U),
              mesh = GT4_U32(GT4_U32(course + 4) + 0xdc);
     gt4_ray_hit hit;
     float p[3];
@@ -751,10 +760,10 @@ static void reference_ground(uint32_t car)
     p[2] = -F(0x724);
     if (gt4_course_ray_down(mesh, &hit, p) || gt4_course_ray_down(mesh, &hit, p)) {
         F(0x728) = hit.pos[1];
-        GT4_U32(car + CAR_FIELD_UNK_72C) = (uint32_t)(uint16_t)hit.tri | (uint32_t)(int32_t)hit.leaf
+        GT4C_U32(car_p, CAR_FIELD_UNK_72C) = (uint32_t)(uint16_t)hit.tri | (uint32_t)(int32_t)hit.leaf
                                                                              << 16;
     } else
-        GT4_U32(car + CAR_FIELD_UNK_72C) = 0u - GT4_U32(car + CAR_FIELD_UNK_72C);
+        GT4C_U32(car_p, CAR_FIELD_UNK_72C) = 0u - GT4C_U32(car_p, CAR_FIELD_UNK_72C);
 }
 
 /* A virtual call: the table at [obj + table], entry +off (s16 this offset,
@@ -787,37 +796,38 @@ static void replay_controls(uint32_t car)
 void gt4_pit_orders(uint32_t car, uint32_t e)
 {
     uint32_t b = car + CAR_POSITION;
-    uint16_t f = GT4_U16(b + CAR_BLOCK_PIT_SERVICE_FLAGS), v;
+    uint8_t *b_p = (uint8_t *)gt4_ptr(b);
+    uint16_t f = GT4C_U16(b_p, CAR_BLOCK_PIT_SERVICE_FLAGS), v;
     if (GT4_U8(e) == 1) {
         if (!(f & 0x10))
             return;
         if (f & 4) {
             if (GT4_U8(e + 1) != 0xff) {
                 f = (uint16_t)(f | 0x40);
-                GT4_U16(b + CAR_BLOCK_PIT_SERVICE_FLAGS) = f;
+                GT4C_U16(b_p, CAR_BLOCK_PIT_SERVICE_FLAGS) = f;
             }
             if (GT4_U8(e + 2) != 0xff) {
                 f = (uint16_t)(f | 0x80);
-                GT4_U16(b + CAR_BLOCK_PIT_SERVICE_FLAGS) = f;
+                GT4C_U16(b_p, CAR_BLOCK_PIT_SERVICE_FLAGS) = f;
             }
-            GT4_U8(b + CAR_BLOCK_UNK_64E) = GT4_U8(e + 1);
-            GT4_U8(b + CAR_BLOCK_UNK_64F) = GT4_U8(e + 2);
+            GT4C_U8(b_p, CAR_BLOCK_UNK_64E) = GT4_U8(e + 1);
+            GT4C_U8(b_p, CAR_BLOCK_UNK_64F) = GT4_U8(e + 2);
         }
         if ((f & 8) && GT4_U8(e + 3)) {
             f = (uint16_t)(f | 0x100);
-            GT4_U16(b + CAR_BLOCK_PIT_SERVICE_FLAGS) = f;
+            GT4C_U16(b_p, CAR_BLOCK_PIT_SERVICE_FLAGS) = f;
         }
         v = (uint16_t)(f & 0xffe3);
-        GT4_U16(b + CAR_BLOCK_PIT_SERVICE_FLAGS) = v;
+        GT4C_U16(b_p, CAR_BLOCK_PIT_SERVICE_FLAGS) = v;
         if (!v)
-            GT4_U16(b + CAR_BLOCK_PIT_SERVICE_COUNTDOWN) = 0;
+            GT4C_U16(b_p, CAR_BLOCK_PIT_SERVICE_COUNTDOWN) = 0;
     } else if (GT4_U8(e) == 2) {
         if (!(f & 0x100))
             return;
         v = (uint16_t)(f ^ 0x100);
-        GT4_U16(b + CAR_BLOCK_PIT_SERVICE_FLAGS) = v;
+        GT4C_U16(b_p, CAR_BLOCK_PIT_SERVICE_FLAGS) = v;
         if (!(v & 0xc0))
-            GT4_U16(b + CAR_BLOCK_PIT_SERVICE_COUNTDOWN) = 90;
+            GT4C_U16(b_p, CAR_BLOCK_PIT_SERVICE_COUNTDOWN) = 90;
     }
 }
 
@@ -861,13 +871,14 @@ static void world_view(uint32_t world, uint32_t on)
    0x10 a car not in B-Spec (+0x466 not 1); 0 none */
 int gt4_pit_menu_ask(uint32_t car)
 {
-    uint32_t f = GT4_U16(car + CAR_FIELD_UNK_5BC) ^ 1u, a = f | 0x10, v;
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t f = GT4C_U16(car_p, CAR_FIELD_UNK_5BC) ^ 1u, a = f | 0x10, v;
     if (f & 1)
         return 0;
-    GT4_U16(car + CAR_FIELD_UNK_5BC) = (uint16_t)a;
+    GT4C_U16(car_p, CAR_FIELD_UNK_5BC) = (uint16_t)a;
     v = (a & 4) ? 7 : 1;
     v |= a & 8;
-    if ((int8_t)GT4_U8(car + CAR_POSITION + 0x466) != 1)
+    if ((int8_t)GT4C_U8(car_p, (CAR_POSITION + 0x466)) != 1)
         v |= 0x10;
     return (int)v;
 }
@@ -877,8 +888,9 @@ int gt4_pit_menu_ask(uint32_t car)
 void gt4_pit_menu_touch(uint32_t car)
 {
     uint32_t b = car + CAR_POSITION;
-    GT4_U16(b + CAR_BLOCK_PIT_MENU_COUNTDOWN) =
-        (int16_t)GT4_U16(b + CAR_BLOCK_PIT_MENU_COUNTDOWN) > 0 ? 0 : 0xffff;
+    uint8_t *b_p = (uint8_t *)gt4_ptr(b);
+    GT4C_U16(b_p, CAR_BLOCK_PIT_MENU_COUNTDOWN) =
+        (int16_t)GT4C_U16(b_p, CAR_BLOCK_PIT_MENU_COUNTDOWN) > 0 ? 0 : 0xffff;
 }
 
 /* func_0035BCE8: the menu is over without the player (the car out of
@@ -886,9 +898,10 @@ void gt4_pit_menu_touch(uint32_t car)
 int gt4_pit_menu_gone(uint32_t car)
 {
     uint32_t b = car + CAR_POSITION;
-    if (!(GT4_U8(b + CAR_BLOCK_FLAGS_4B1) & 0x10))
+    uint8_t *b_p = (uint8_t *)gt4_ptr(b);
+    if (!(GT4C_U8(b_p, CAR_BLOCK_FLAGS_4B1) & 0x10))
         return 1;
-    return (int16_t)GT4_U16(b + CAR_BLOCK_PIT_MENU_COUNTDOWN) == 1;
+    return (int16_t)GT4C_U16(b_p, CAR_BLOCK_PIT_MENU_COUNTDOWN) == 1;
 }
 
 /* func_0035BF08: the menu's choice into the car's pit orders (cond+0xF910:
@@ -897,19 +910,21 @@ int gt4_pit_menu_gone(uint32_t car)
    1 B-Spec, 0xFF kept) a controller event 10 when it changes */
 void gt4_pit_menu_choose(uint32_t car, int front, int rear, int feed, int mode)
 {
-    uint32_t b = car + CAR_POSITION, cond = GT4_U32(car + CAR_SESSION),
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t b = car + CAR_POSITION, cond = GT4C_U32(car_p, CAR_SESSION),
              e = cond + 0xf910u + GT4_U8(b + CAR_BLOCK_PLAYER) * 4u;
+    uint8_t *b_p = (uint8_t *)gt4_ptr(b);
     int now;
-    GT4_U16(b + CAR_BLOCK_PIT_MENU_COUNTDOWN) = 0;
+    GT4C_U16(b_p, CAR_BLOCK_PIT_MENU_COUNTDOWN) = 0;
     if (GT4_U8(e) == 1 && (front & 0xff) == 0xfe)
         return;
     GT4_U8(e + 3) = (uint8_t)feed;
     GT4_U8(e + 1) = (uint8_t)front;
     GT4_U8(e + 2) = (uint8_t)rear;
     GT4_U8(e) = 1;
-    now = (int8_t)GT4_U8(b + CAR_BLOCK_DRIVING_CONTROL_MODE);
+    now = (int8_t)GT4C_U8(b_p, CAR_BLOCK_DRIVING_CONTROL_MODE);
     if ((now == 0 && (mode & 0xff) == 1) || (now == 1 && !(mode & 0xff)))
-        gt4_bspec_order(cond, GT4_U8(b + CAR_BLOCK_PLAYER), 10, mode & 0xff);
+        gt4_bspec_order(cond, GT4C_U8(b_p, CAR_BLOCK_PLAYER), 10, mode & 0xff);
 }
 
 int gt4_bspec_order(uint32_t cond, int idx, int kind, int value)
@@ -961,7 +976,9 @@ int gt4_bspec_order(uint32_t cond, int idx, int kind, int value)
    onto the middle line), 6 the pit request, 10 the pit-lane view. */
 void gt4_controller_event(uint32_t car, int kind, uint32_t v)
 {
+    uint8_t *car_p = gt4_car_host(car);
     uint32_t b = car + CAR_POSITION, obj = car + CAR_FIELD_DRIVER_MODEL;
+    uint8_t *b_p = (uint8_t *)gt4_ptr(b);
 #define OU8(o) GT4_U8(obj + (o))
 #define OF(o) GT4_F32(obj + (o))
     switch (kind) {
@@ -971,37 +988,37 @@ void gt4_controller_event(uint32_t car, int kind, uint32_t v)
         OU8(0x6d) = (uint8_t)v;
         OF(0x74) = GT4_F32(0x006220c8u + v * 4);
         OF(0x70) = GT4_F32(0x006220b0u + v * 4);
-        if (0 < GT4_F32(car + CAR_FUEL_TANK))
+        if (0 < GT4C_F32(car_p, CAR_FUEL_TANK))
             OU8(0x6f) = GT4_U8(0x006220a8u + v); /* func_00354E38 */
         return;
     case 5:
         if (OU8(0x6e) == v)
             return;
         OU8(0x6e) = (uint8_t)v;
-        if (v || GT4_U8(b + CAR_BLOCK_PIT_LANE_STATE))
+        if (v || GT4C_U8(b_p, CAR_BLOCK_PIT_LANE_STATE))
             return;
         if (OU8(0x1c) == 1 || OU8(0x1c) == 2)
             gt4_ai_line_switch(obj, 6, 0);
         return;
     case 6: {
-        uint8_t f = GT4_U8(b + CAR_BLOCK_FLAGS_4B1);
-        if (!(int16_t)GT4_U16(b + CAR_BLOCK_LAP_COUNT) || gt4_car_race_over(car))
+        uint8_t f = GT4C_U8(b_p, CAR_BLOCK_FLAGS_4B1);
+        if (!(int16_t)GT4C_U16(b_p, CAR_BLOCK_LAP_COUNT) || gt4_car_race_over(car))
             return;
         if (v) {
             if (f & 8)
                 return;
-            GT4_U8(b + CAR_BLOCK_UNK_5C1) = 0;
-            GT4_U8(b + CAR_BLOCK_FLAGS_4B1) = (uint8_t)(f | 8);
+            GT4C_U8(b_p, CAR_BLOCK_UNK_5C1) = 0;
+            GT4C_U8(b_p, CAR_BLOCK_FLAGS_4B1) = (uint8_t)(f | 8);
         } else if (f & 8) {
-            GT4_U8(b + CAR_BLOCK_FLAGS_4B1) = (uint8_t)(f & 0xf7);
+            GT4C_U8(b_p, CAR_BLOCK_FLAGS_4B1) = (uint8_t)(f & 0xf7);
             if (f & 4)
-                GT4_U8(b + CAR_BLOCK_UNK_5C1) = 1;
+                GT4C_U8(b_p, CAR_BLOCK_UNK_5C1) = 1;
         }
         return;
     }
     case 10:
-        GT4_U8(b + CAR_BLOCK_DRIVING_CONTROL_MODE) = v ? 1 : 0;
-        world_view(GT4_U32(GT4_U32(car) + 0x84), v ? 1 : 0);
+        GT4C_U8(b_p, CAR_BLOCK_DRIVING_CONTROL_MODE) = v ? 1 : 0;
+        world_view(GT4_U32(GT4C_U32(car_p, 0) + 0x84), v ? 1 : 0);
         if (v) { /* func_00469E48 */
             OU8(0x41) = 0;
             OU8(0x40) = 0xff;
@@ -1019,7 +1036,8 @@ gt4_phys_pads gt4_phys_pad;
    while it has no device (+0x1CC) or is held (+0x1C8). */
 int gt4_pad_idle(uint32_t car, uint32_t off, uint32_t fn)
 {
-    uint32_t obj = GT4_U32(car + CAR_FIELD_CONTROLLER), e = GT4_U32(obj + 0xd0) + off;
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t obj = GT4C_U32(car_p, CAR_FIELD_CONTROLLER), e = GT4_U32(obj + 0xd0) + off;
     if (GT4_U32(e + 4) != fn)
         return 0;
     if (off == 0x28)
@@ -1050,9 +1068,11 @@ static int32_t ffb_cvtw(float x)
    while pitting or the model drives: centred by the steering input. */
 void gt4_car_force_feedback(uint32_t car)
 {
-    uint32_t b = car + CAR_POSITION, params = GT4_U32(car + CAR_PARAMS), lay = gt4_car_layout(car);
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t b = car + CAR_POSITION, params = GT4C_U32(car_p, CAR_PARAMS), lay = gt4_car_layout(car);
+    uint8_t *b_p = (uint8_t *)gt4_ptr(b);
     uint32_t out =
-        GT4_U32(car + CAR_SESSION) + CONDUCTOR_FIELD_UNK_CA58_U + GT4_U8(car + CAR_PLAYER) * 16u;
+        GT4C_U32(car_p, CAR_SESSION) + CONDUCTOR_FIELD_UNK_CA58_U + GT4C_U8(car_p, CAR_PLAYER) * 16u;
     uint32_t row, lvl;
     int kind = 0, ai, n, still, own = 0;
     int16_t state[2] = {1, 1}; /* func_003F7170 */
@@ -1072,19 +1092,19 @@ void gt4_car_force_feedback(uint32_t car)
         uint32_t buf = gt4_phys_scratch + 0x780;
         GT4_U16(buf) = 1;
         GT4_U16(buf + 2) = 1;
-        vcall(GT4_U32(car + CAR_FIELD_CONTROLLER), 0xd0, 0x20, buf,
-              GT4_U32(car + CAR_FIELD_CONTROLLER));
+        vcall(GT4C_U32(car_p, CAR_FIELD_CONTROLLER), 0xd0, 0x20, buf,
+              GT4C_U32(car_p, CAR_FIELD_CONTROLLER));
         state[0] = (int16_t)GT4_U16(buf);
         state[1] = (int16_t)GT4_U16(buf + 2);
     }
-    if (GT4_U8(b + CAR_BLOCK_UNK_465) == 3)
+    if (GT4C_U8(b_p, CAR_BLOCK_UNK_465) == 3)
         kind = GT4_U8(params + 0x10d3) ? 2 : 1;
-    lvl = GT4_U8(GT4_U32(car + CAR_SESSION) + CONDUCTOR_FIELD_COURSE_MODE_U); /* func_0034C998 */
+    lvl = GT4_U8(GT4C_U32(car_p, CAR_SESSION) + CONDUCTOR_FIELD_COURSE_MODE_U); /* func_0034C998 */
     ai = lvl == 2 || lvl == 3;
-    if ((uint8_t)(GT4_U8(b + CAR_BLOCK_DRIVING_CONTROL_MODE) - 1) < 2 ||
-        GT4_U8(b + CAR_BLOCK_PIT_LANE_STATE)) {
-        int32_t v = (int16_t)GT4_U16(b + CAR_BLOCK_UNK_454), c;
-        if (GT4_U8(b + CAR_BLOCK_UNK_465) == 3)
+    if ((uint8_t)(GT4C_U8(b_p, CAR_BLOCK_DRIVING_CONTROL_MODE) - 1) < 2 ||
+        GT4C_U8(b_p, CAR_BLOCK_PIT_LANE_STATE)) {
+        int32_t v = (int16_t)GT4C_U16(b_p, CAR_BLOCK_UNK_454), c;
+        if (GT4C_U8(b_p, CAR_BLOCK_UNK_465) == 3)
             v = v * 2;
         c = 0x80 - v / 32;
         GT4_U8(out + 2) = (uint8_t)(c < 0 ? 0 : c < 0x100 ? c : 0xff);
@@ -1121,7 +1141,7 @@ void gt4_car_force_feedback(uint32_t car)
     else if (f < K(0xbf800000u))
         f = K(0xbf800000u);
     f = gt4_input_curve(row + (ai ? 0x1c : 0xc), NULL, f);
-    if (GT4_U8(b + CAR_BLOCK_UNK_465) == 3)
+    if (GT4C_U8(b_p, CAR_BLOCK_UNK_465) == 3)
         scale = GT4_F32(row + 0x80 + (uint32_t)(int32_t)state[0] * 4); /* func_003F7158 */
     lim = GT4_F32(row + (ai ? 8 : 4));
     switch (GT4_U8(row + 0x7c)) {
@@ -1143,8 +1163,8 @@ void gt4_car_force_feedback(uint32_t car)
         f = f * lim * scale;
         break;
     }
-    speed = GT4_F32(b + CAR_BLOCK_VELOCITY) * GT4_F32(b + CAR_BLOCK_VELOCITY) +
-            GT4_F32(b + CAR_BLOCK_UNK_548) * GT4_F32(b + CAR_BLOCK_UNK_548);
+    speed = GT4C_F32(b_p, CAR_BLOCK_VELOCITY) * GT4C_F32(b_p, CAR_BLOCK_VELOCITY) +
+            GT4C_F32(b_p, CAR_BLOCK_UNK_548) * GT4C_F32(b_p, CAR_BLOCK_UNK_548);
     speed = speed == 0 ? speed : shz_sqrtf(shz_fabsf(speed));
     still = speed < K(0x3f0e38e3u);
     if (GT4_U32(0x00845bf0u)) { /* func_003F7C80 */
@@ -1174,12 +1194,12 @@ void gt4_car_force_feedback(uint32_t car)
         else if (f < K(0xbf800000u))
             f = K(0xbf800000u);
     }
-    f = f + (float)(((int32_t)(int16_t)GT4_U16(b + CAR_BLOCK_UNK_454) -
-                     (int32_t)(int16_t)GT4_U16(b + 0x456)) *
+    f = f + (float)(((int32_t)(int16_t)GT4C_U16(b_p, CAR_BLOCK_UNK_454) -
+                     (int32_t)(int16_t)GT4C_U16(b_p, 0x456)) *
                     60) *
                 GT4_F32(row + 0x2c);
     {
-        float a = GT4_F32(b + CAR_BLOCK_UNK_468), c = GT4_F32(row + 0x34);
+        float a = GT4C_F32(b_p, CAR_BLOCK_UNK_468), c = GT4_F32(row + 0x34);
         if (c < a)
             a = c;
         else if (a < -c)
@@ -1195,8 +1215,8 @@ void gt4_car_force_feedback(uint32_t car)
         sn = gt4_cosf(GT4_F32(w));
         cs = gt4_sinf(GT4_F32(w));
         for (int k = 0; k < 3; k++)
-            t[k] = sn * GT4_F32(b + CAR_BLOCK_ORIENTATION_BASIS_1 + 4 * k) -
-                   cs * GT4_F32(b + CAR_BLOCK_ORIENTATION_BASIS_0 + 4 * k);
+            t[k] = sn * GT4C_F32(b_p, (CAR_BLOCK_ORIENTATION_BASIS_1 + 4 * k)) -
+                   cs * GT4C_F32(b_p, (CAR_BLOCK_ORIENTATION_BASIS_0 + 4 * k));
         u[0] = GT4_F32(gr + 0x1c);
         u[1] = -GT4_F32(gr + 0x24);
         u[2] = GT4_F32(gr + 0x20);
@@ -1207,14 +1227,14 @@ void gt4_car_force_feedback(uint32_t car)
     g = g * ((GT4_F32(params + 0x31c) + K(0x473f67ffu)) / K(0x483f67ffu));
     f = f + (g * GT4_F32(row)) / GT4_F32(params + 0x1040);
     if (still && !own) {
-        float a = GT4_F32(b + CAR_BLOCK_UNK_468);
+        float a = GT4C_F32(b_p, CAR_BLOCK_UNK_468);
         if (K(0x3db2b8c1u) < a)
             a = K(0x3db2b8c1u);
         else if (a < K(0xbdb2b8c1u))
             a = K(0xbdb2b8c1u);
         f = a * K(0x40b758b5u);
     }
-    if (GT4_U8(b + CAR_BLOCK_UNK_465) == 3 && !ai) {
+    if (GT4C_U8(b_p, CAR_BLOCK_UNK_465) == 3 && !ai) {
         GT4_U8(out + 0xd) = GT4_U8(row + 0x79);
         GT4_U8(out + 0xe) = GT4_U8(row + 0x7a);
         GT4_U8(out + 0xf) = GT4_U8(row + 0x7b);
@@ -1223,12 +1243,12 @@ void gt4_car_force_feedback(uint32_t car)
         f = ONE_F;
     else if (f < K(0xbf800000u))
         f = K(0xbf800000u);
-    if (GT4_U8(b + CAR_BLOCK_UNK_465) == 3 && state[1]) { /* func_003F7168: the end stops */
-        int32_t p = (int16_t)GT4_U16(b + CAR_BLOCK_UNK_454), s0 = p - (int16_t)GT4_U16(b + 0x456);
-        uint32_t world = GT4_U32(GT4_U32(car) + 0x84);
+    if (GT4C_U8(b_p, CAR_BLOCK_UNK_465) == 3 && state[1]) { /* func_003F7168: the end stops */
+        int32_t p = (int16_t)GT4C_U16(b_p, CAR_BLOCK_UNK_454), s0 = p - (int16_t)GT4C_U16(b_p, 0x456);
+        uint32_t world = GT4_U32(GT4C_U32(car_p, 0) + 0x84);
         float y, x;
         if ((int32_t)vcall(world, 0x64, 0x318, (uint32_t)p, world) > 0)
-            s0 = p - (p + (int16_t)GT4_U16(b + 0x45a)) / 2;
+            s0 = p - (p + (int16_t)GT4C_U16(b_p, 0x45a)) / 2;
         x = (float)s0;
         if (x < 0)
             x = -x;
@@ -1241,9 +1261,9 @@ void gt4_car_force_feedback(uint32_t car)
         }
     }
     {
-        uint8_t c = GT4_U8(b + CAR_BLOCK_FFB_RAMP_COUNTDOWN);
+        uint8_t c = GT4C_U8(b_p, CAR_BLOCK_FFB_RAMP_COUNTDOWN);
         if (c) {
-            GT4_U8(b + CAR_BLOCK_FFB_RAMP_COUNTDOWN) = (uint8_t)(c - 1);
+            GT4C_U8(b_p, CAR_BLOCK_FFB_RAMP_COUNTDOWN) = (uint8_t)(c - 1);
             f = f * ((float)(30 - (int32_t)c) * K(0x3d088888u));
         }
     }
@@ -1256,8 +1276,9 @@ void gt4_car_force_feedback(uint32_t car)
    memory for the command and the event block. */
 void gt4_car_driver(uint32_t car, uint32_t buf)
 {
-    uint32_t cmd = buf, ev = buf + 0x20, params = GT4_U32(car + CAR_PARAMS), blk;
-    uint32_t session = GT4_U32(car + CAR_SESSION), player = U8(CAR_PLAYER) * 4u;
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t cmd = buf, ev = buf + 0x20, params = GT4C_U32(car_p, CAR_PARAMS), blk;
+    uint32_t session = GT4C_U32(car_p, CAR_SESSION), player = U8(CAR_PLAYER) * 4u;
     int mode, replay = 0, row, damp, gain, d_now = 0, d_prev = 0;
     uint16_t steer;
     int16_t prev;
@@ -1285,14 +1306,14 @@ void gt4_car_driver(uint32_t car, uint32_t buf)
     if ((!gt4_phys_pad.read ||
          !gt4_phys_pad.read(gt4_phys_pad.ctx, car, gt4_ptr(cmd), gt4_ptr(ev))) &&
         !gt4_pad_idle(car, 0x28, 0x00426d50u))
-        vcall(GT4_U32(car + CAR_FIELD_CONTROLLER), 0xd0, 0x28, cmd, ev);
+        vcall(GT4C_U32(car_p, CAR_FIELD_CONTROLLER), 0xd0, 0x28, cmd, ev);
     if (GT4_U8(cmd + 0x10))
         gt4_pit_orders(car, cmd + 0x10);
     if (U8(CAR_56A) < 2 && GT4_U8(cmd + 0x14)) {
         gt4_controller_event(car, GT4_U8(cmd + 0x14), GT4_U8(cmd + 0x15));
     }
     if (!U8(CAR_VIBRATION_ON))
-        vcall(session, 0x10140u, 0xc8, GT4_U32(car + CAR_FIELD_CONTROLLER), cmd);
+        vcall(session, 0x10140u, 0xc8, GT4C_U32(car_p, CAR_FIELD_CONTROLLER), cmd);
     if (GT4_U8(cmd + 7) && !U8(CAR_56B)) {
         float boost = GT4_F32(params + 0x10d4);
         if (0 < boost && 0 < F(0x5e4)) {
@@ -1305,18 +1326,18 @@ void gt4_car_driver(uint32_t car, uint32_t buf)
     /* steering extrapolation per device (row of D_00622110 + 0x70) */
     row = GT4_U8(cmd + 1) != 6 ? 0 : GT4_U8(params + PARAMS_WHEEL_SCALE) ? 2 : 1;
     {
-        uint32_t r = DRIVE_SETTINGS + 0x70 + (uint32_t)row * 32, sys = GT4_U32(GT4_U32(car) + 0x84);
+        uint32_t r = DRIVE_SETTINGS + 0x70 + (uint32_t)row * 32, sys = GT4_U32(GT4C_U32(car_p, 0) + 0x84);
         damp = GT4_U8(r + 0x1a);
         gain = GT4_U8(r + 0x1b);
         if (vcall(sys, 0x64, 0x290, r, sys))
             gain += 2;
         if (damp) {
-            prev = (int16_t)GT4_U16(car + CAR_STEER_RAW);
+            prev = (int16_t)GT4C_U16(car_p, CAR_STEER_RAW);
             d_now = (int16_t)GT4_U16(cmd + 4) - prev;
-            d_prev = prev - (int16_t)GT4_U16(car + CAR_STEER_RAW + 2);
+            d_prev = prev - (int16_t)GT4C_U16(car_p, (CAR_STEER_RAW + 2));
             if ((int32_t)vcall(sys, 0x64, 0x318, (uint32_t)(int32_t)prev, sys) > 0) {
                 int32_t a = (int16_t)GT4_U16(cmd + 4),
-                        b = (int16_t)GT4_U16(car + CAR_STEER_RAW + 2);
+                        b = (int16_t)GT4C_U16(car_p, (CAR_STEER_RAW + 2));
                 int32_t mid = (a + b) / 2;
                 d_prev = mid - b;
                 d_now = a - mid;
@@ -1324,8 +1345,8 @@ void gt4_car_driver(uint32_t car, uint32_t buf)
         }
     }
     steer = GT4_U16(cmd + 4);
-    GT4_U16(car + CAR_STEER_RAW + 2) = GT4_U16(car + CAR_STEER_RAW);
-    GT4_U16(car + CAR_STEER_RAW) = steer;
+    GT4C_U16(car_p, (CAR_STEER_RAW + 2)) = GT4C_U16(car_p, CAR_STEER_RAW);
+    GT4C_U16(car_p, CAR_STEER_RAW) = steer;
     if (damp) {
         int32_t s = (int16_t)steer + gain * d_now;
         if (damp >= 2)
@@ -1363,8 +1384,8 @@ void gt4_car_driver(uint32_t car, uint32_t buf)
 
     if (GT4_U8(params + 0x32) == 4 && U8(CAR_CLUTCH_STATE) == 3) {
         int n = GT4_U8(gt4_car_layout(car) + LAYOUT_WHEELS);
-        GT4_U32(car + CAR_THROTTLE_REQ) = 0;
-        GT4_U32(car + CAR_BRAKE_PEDAL) = 0;
+        GT4C_U32(car_p, CAR_THROTTLE_REQ) = 0;
+        GT4C_U32(car_p, CAR_BRAKE_PEDAL) = 0;
         for (int i = 0; i < n; i++)
             GT4_F32(gt4_car_wheel(car, i) + WHEEL_BRAKE_IN_) = F(CAR_BRAKE_PEDAL);
     }

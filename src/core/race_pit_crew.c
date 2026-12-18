@@ -35,21 +35,22 @@ int gt4_pit_monitor_input(int pit_sequence, int transition)
 }
 int gt4_pit_stage(uint32_t car)
 {
+    uint8_t *car_p = gt4_car_host(car);
     /* 003C9F38 -> 00343C20 / 0035AE58: display only in the pit interval. */
     if (!car || gt4_car_race_over(car) == 1)
         return 0;
-    unsigned lane = GT4_U8(car + 0x56b);
+    unsigned lane = GT4C_U8(car_p, 0x56b);
     if (lane < 2 || lane > 4)
         return 0;
-    uint32_t cond = GT4_U32(car + 4), mesh = GT4_U32(GT4_U32(GT4_U32(cond + 0xcbd8) + 4) + 0xdc);
-    float length = GT4_F32(mesh + 0x14), distance = GT4_F32(car + 0x5a8);
+    uint32_t cond = GT4C_U32(car_p, 4), mesh = GT4_U32(GT4_U32(GT4_U32(cond + 0xcbd8) + 4) + 0xdc);
+    float length = GT4_F32(mesh + 0x14), distance = GT4C_F32(car_p, 0x5a8);
     if (distance < length * .5f)
         distance += length;
     if (distance < gt4_line_point_distance(cond + 0xda50, 1) ||
         gt4_line_point_distance(cond + 0xda50, -1) < distance)
         return 0;
-    return gt4_pit_stage_fields(lane, GT4_U8(car + 0x5b5), GT4_U16(car + 0x5bc),
-                                GT4_U16(car + 0x5be));
+    return gt4_pit_stage_fields(lane, GT4C_U8(car_p, 0x5b5), GT4C_U16(car_p, 0x5bc),
+                                GT4C_U16(car_p, 0x5be));
 }
 int gt4_pit_refueling(unsigned orders, unsigned timer)
 {
@@ -167,13 +168,15 @@ static unsigned wheel_index(uint32_t car, unsigned role)
 }
 void gt4_pit_wheel_place(uint32_t car, unsigned wheel, int right, float p[4])
 {
-    uint32_t layout = gt4_car_layout(car), params = GT4_U32(car + 0x10);
-    float x = 0, width = 0, z = 0, t = GT4_F32(car + 0x554);
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t layout = gt4_car_layout(car), params = GT4C_U32(car_p, 0x10);
+    uint8_t *layout_p = (uint8_t *)gt4_ptr(layout);
+    float x = 0, width = 0, z = 0, t = GT4C_F32(car_p, 0x554);
     /* 00344AA8 / 00344CE8 / 00344C08, f12=0, exact product order. */
-    if (wheel < GT4_U8(layout + 1)) {
-        x = GT4_F32(car + 0x900 + wheel * 4) * t + GT4_F32(car + 0x16c + wheel * 0xec) * (1.f - t);
-        width = GT4_F32(params + 0x2d4 + GT4_U8(layout + 0x14 + wheel) * 4);
-        int side = (int8_t)GT4_U8(layout + 0x3c + wheel);
+    if (wheel < GT4C_U8(layout_p, 1)) {
+        x = GT4C_F32(car_p, (0x900 + wheel * 4)) * t + GT4C_F32(car_p, (0x16c + wheel * 0xec)) * (1.f - t);
+        width = GT4_F32(params + 0x2d4 + GT4C_U8(layout_p, (0x14 + wheel)) * 4);
+        int side = (int8_t)GT4C_U8(layout_p, (0x3c + wheel));
         z = GT4_F32(params + 0x18) * .5f;
         if (side > 0)
             z = -z;
@@ -206,18 +209,19 @@ static float pit_random(uint32_t *seed, float lo, float hi)
 void gt4_pit_crew_place(gt4_pit_crew *c, uint32_t car, unsigned entry, const gt4_driver_car *g,
                         int variant, uint32_t *rng)
 {
+    uint8_t *car_p = gt4_car_host(car);
     if (!c || !car || !g || !rng)
         return;
     fenv_t env;
     fegetenv(&env);
     gt4_phys_fpu_enter();
-    uint32_t params = GT4_U32(car + 0x10);
+    uint32_t params = GT4C_U32(car_p, 0x10);
     c->car = car;
     c->fuel_height = g->fuel_geometry ? g->fuel_port[1] : 0;
     if (!c->placed) {
         /* 0046BEC0: authored box line point 8-entry, converted x,z,-y.
      Read the line directly; do not allocate scratch space in physics RAM. */
-        uint32_t lines = GT4_U32(car + 4) + 0xda50, table = GT4_U32(lines + 8);
+        uint32_t lines = GT4C_U32(car_p, 4) + 0xda50, table = GT4_U32(lines + 8);
         if (!GT4_U16(lines + 0xc) || !table || entry > 8) {
             fesetenv(&env);
             return;
@@ -239,17 +243,17 @@ void gt4_pit_crew_place(gt4_pit_crew *c, uint32_t car, unsigned entry, const gt4
         memcpy(c->seat, g->seat, 12);
         /* 003CD188 +1EC..26C captures wheel anchors once, independently of
      camera cuts. CC010 only refreshes origin/heading for a new take. */
-        float t = GT4_F32(car + 0x554);
+        float t = GT4C_F32(car_p, 0x554);
         uint32_t layout = gt4_car_layout(car);
         for (unsigned w = 0; w < GT4_U8(layout + 1) && w < 4; w++) {
             float edge[4];
             gt4_pit_wheel_place(car, w, 0, edge);
             unsigned axle = GT4_U8(layout + 0x14 + w);
             c->camera_hub[w][0] =
-                GT4_F32(car + 0x900 + w * 4) * t + GT4_F32(car + 0x16c + w * 0xec) * (1 - t);
+                GT4C_F32(car_p, (0x900 + w * 4)) * t + GT4C_F32(car_p, (0x16c + w * 0xec)) * (1 - t);
             c->camera_hub[w][1] =
                 GT4_F32(params + 0x314 + axle * 0x58) -
-                (GT4_F32(car + 0x8d0 + w * 4) * t + GT4_F32(car + 0x1f8 + w * 0xec) * (1 - t));
+                (GT4C_F32(car_p, (0x8d0 + w * 4)) * t + GT4C_F32(car_p, (0x1f8 + w * 0xec)) * (1 - t));
             c->camera_hub[w][2] = edge[2];
         }
     }
@@ -346,9 +350,9 @@ void gt4_pit_crew_place(gt4_pit_crew *c, uint32_t car, unsigned entry, const gt4
         c->place[5][3] = 0;
     }
     if (c->stage >= 2 && c->stage < 4) {
-        float t = GT4_F32(car + 0x554);
-        c->root[0] = GT4_F32(car + 0x8a4) * t + GT4_F32(car + 0x888) * (1.f - t);
-        c->root[2] = GT4_F32(car + 0x8ac) * t + GT4_F32(car + 0x890) * (1.f - t);
+        float t = GT4C_F32(car_p, 0x554);
+        c->root[0] = GT4C_F32(car_p, 0x8a4) * t + GT4C_F32(car_p, 0x888) * (1.f - t);
+        c->root[2] = GT4C_F32(car_p, 0x8ac) * t + GT4C_F32(car_p, 0x890) * (1.f - t);
     }
     if (!c->fixed) {
         c->fixed = c->stage >= 2;
@@ -385,18 +389,18 @@ void gt4_pit_crew_place(gt4_pit_crew *c, uint32_t car, unsigned entry, const gt4
                     fade[2] = 1;
                 }
             }
-            float t = GT4_F32(car + 0x554);
-            c->camber[role] = GT4_F32(car + 0x910 + wheel * 4) * t +
-                              GT4_F32(car + 0x188 + wheel * 0xec) * (1 - t);
+            float t = GT4C_F32(car_p, 0x554);
+            c->camber[role] = GT4C_F32(car_p, (0x910 + wheel * 4)) * t +
+                              GT4C_F32(car_p, (0x188 + wheel * 0xec)) * (1 - t);
         }
     }
     if (c->stage < 4) {
-        float t = GT4_F32(car + 0x554);
+        float t = GT4C_F32(car_p, 0x554);
         for (unsigned j = 0; j < 3; j++) {
             c->old_root[j] =
-                GT4_F32(car + 0x8a4 + j * 4) * t + GT4_F32(car + 0x888 + j * 4) * (1 - t);
+                GT4C_F32(car_p, (0x8a4 + j * 4)) * t + GT4C_F32(car_p, (0x888 + j * 4)) * (1 - t);
             c->old_euler[j] =
-                GT4_F32(car + 0x8bc + j * 4) * t + GT4_F32(car + 0x66c + j * 4) * (1 - t);
+                GT4C_F32(car_p, (0x8bc + j * 4)) * t + GT4C_F32(car_p, (0x66c + j * 4)) * (1 - t);
         }
         for (unsigned r = 0; r < 4; r++) {
             float p[4];
@@ -409,19 +413,19 @@ void gt4_pit_crew_place(gt4_pit_crew *c, uint32_t car, unsigned entry, const gt4
                 continue;
             }
             c->old_hub[r][0] =
-                GT4_F32(car + 0x900 + w * 4) * t + GT4_F32(car + 0x16c + w * 0xec) * (1 - t);
+                GT4C_F32(car_p, (0x900 + w * 4)) * t + GT4C_F32(car_p, (0x16c + w * 0xec)) * (1 - t);
             c->old_hub[r][1] =
                 GT4_F32(params + 0x314 + axle * 0x58) -
-                (GT4_F32(car + 0x8d0 + w * 4) * t + GT4_F32(car + 0x1f8 + w * 0xec) * (1 - t));
+                (GT4C_F32(car_p, (0x8d0 + w * 4)) * t + GT4C_F32(car_p, (0x1f8 + w * 0xec)) * (1 - t));
             c->old_hub[r][2] = p[2];
         }
     }
     if (c->stage >= 4 && !c->frozen) {
         c->frozen = 1;
-        float t = GT4_F32(car + 0x554);
+        float t = GT4C_F32(car_p, 0x554);
         for (unsigned j = 0; j < 3; j++)
             c->old_euler[j] =
-                GT4_F32(car + 0x8bc + j * 4) * t + GT4_F32(car + 0x66c + j * 4) * (1 - t);
+                GT4C_F32(car_p, (0x8bc + j * 4)) * t + GT4C_F32(car_p, (0x66c + j * 4)) * (1 - t);
     }
     fesetenv(&env);
 }
@@ -432,6 +436,7 @@ static void shot(gt4_pit_crew_sound *out, unsigned id)
 }
 void gt4_pit_crew_step(gt4_pit_crew *c, uint32_t car, float dt, gt4_pit_crew_sound *out)
 {
+    uint8_t *car_p = gt4_car_host(car);
     memset(out, 0, sizeof *out);
     if (!c || !c->motion || !car)
         return;
@@ -439,7 +444,7 @@ void gt4_pit_crew_step(gt4_pit_crew *c, uint32_t car, float dt, gt4_pit_crew_sou
     fegetenv(&saved);
     gt4_phys_fpu_enter();
     int stage = gt4_pit_stage(car);
-    unsigned orders = GT4_U16(car + 0x5bc), timer = GT4_U16(car + 0x5be);
+    unsigned orders = GT4C_U16(car_p, 0x5bc), timer = GT4C_U16(car_p, 0x5be);
     if (!stage) {
         if (c->stage)
             gt4_pit_crew_init(c, c->motion);
@@ -465,11 +470,11 @@ void gt4_pit_crew_step(gt4_pit_crew *c, uint32_t car, float dt, gt4_pit_crew_sou
             rear = (orders & 0x80) != 0;
             fuel = (orders & 0x100) != 0;
         }
-        if (GT4_U8(car + 0x56b) == 4) {
+        if (GT4C_U8(car_p, 0x56b) == 4) {
             front = rear = fuel = 0;
             c->requested[5] = 0;
         }
-        if (GT4_U8(car + 0x56b) == 2) {
+        if (GT4C_U8(car_p, 0x56b) == 2) {
             c->requested[0] = c->requested[1] = front;
             c->requested[2] = c->requested[3] = rear;
             c->requested[4] = fuel;
@@ -528,8 +533,8 @@ void gt4_pit_crew_step(gt4_pit_crew *c, uint32_t car, float dt, gt4_pit_crew_sou
             if (gt4_license_motion_interval(c->motion, role, &label, &begin, &end) && label &&
                 !strcmp(label, "refuel")) {
                 if (control < 2) {
-                    float t = GT4_F32(car + 0x554);
-                    float height = GT4_F32(car + 0x8a8) * t + GT4_F32(car + 0x88c) * (1.f - t);
+                    float t = GT4C_F32(car_p, 0x554);
+                    float height = GT4C_F32(car_p, 0x8a8) * t + GT4C_F32(car_p, 0x88c) * (1.f - t);
                     float ratio =
                         ((height + c->fuel_height) - gt4_f32(0x3f1cac08)) / gt4_f32(0x3e947ae0);
                     /* 003CFF30 uses f28 = 3C23D70A, not zero. */
@@ -692,11 +697,12 @@ int gt4_pit_tire_matrix(const gt4_pit_crew *c, unsigned role, int replacement,
     if (!c || role >= 4 || !marker || !m || !c->car)
         return 0;
     uint32_t car = c->car, params = GT4_U32(car + 0x10), layout = gt4_car_layout(car);
+    uint8_t *car_p = gt4_car_host(car);
     unsigned w = wheel_index(car, role);
-    float t = GT4_F32(car + 0x554), p[3], e[3], hub[3], local[16];
+    float t = GT4C_F32(car_p, 0x554), p[3], e[3], hub[3], local[16];
     for (unsigned j = 0; j < 3; j++) {
-        p[j] = GT4_F32(car + 0x8a4 + j * 4) * t + GT4_F32(car + 0x888 + j * 4) * (1 - t);
-        e[j] = GT4_F32(car + 0x8bc + j * 4) * t + GT4_F32(car + 0x66c + j * 4) * (1 - t);
+        p[j] = GT4C_F32(car_p, (0x8a4 + j * 4)) * t + GT4C_F32(car_p, (0x888 + j * 4)) * (1 - t);
+        e[j] = GT4C_F32(car_p, (0x8bc + j * 4)) * t + GT4C_F32(car_p, (0x66c + j * 4)) * (1 - t);
     }
     float edge[4];
     gt4_pit_wheel_place(car, w, role & 1, edge);
@@ -704,10 +710,10 @@ int gt4_pit_tire_matrix(const gt4_pit_crew *c, unsigned role, int replacement,
     int valid = w < GT4_U8(layout + 1);
     float width = valid ? GT4_F32(params + 0x2d4 + axle * 4) : 0;
     hub[0] =
-        valid ? GT4_F32(car + 0x900 + w * 4) * t + GT4_F32(car + 0x16c + w * 0xec) * (1 - t) : 0;
+        valid ? GT4C_F32(car_p, (0x900 + w * 4)) * t + GT4C_F32(car_p, (0x16c + w * 0xec)) * (1 - t) : 0;
     hub[1] =
         valid ? GT4_F32(params + 0x314 + axle * 0x58) -
-                    (GT4_F32(car + 0x8d0 + w * 4) * t + GT4_F32(car + 0x1f8 + w * 0xec) * (1 - t))
+                    (GT4C_F32(car_p, (0x8d0 + w * 4)) * t + GT4C_F32(car_p, (0x1f8 + w * 0xec)) * (1 - t))
               : 0;
     hub[2] = edge[2];
     pit_identity(m);
@@ -747,10 +753,11 @@ int gt4_pit_car_matrix(const gt4_pit_crew *c, float m[16])
     if (!c || !c->car || !m)
         return 0;
     uint32_t car = c->car;
-    float t = GT4_F32(car + 0x554), p[3], e[3];
+    uint8_t *car_p = gt4_car_host(car);
+    float t = GT4C_F32(car_p, 0x554), p[3], e[3];
     for (unsigned j = 0; j < 3; j++) {
-        p[j] = GT4_F32(car + 0x8a4 + j * 4) * t + GT4_F32(car + 0x888 + j * 4) * (1 - t);
-        e[j] = GT4_F32(car + 0x8bc + j * 4) * t + GT4_F32(car + 0x66c + j * 4) * (1 - t);
+        p[j] = GT4C_F32(car_p, (0x8a4 + j * 4)) * t + GT4C_F32(car_p, (0x888 + j * 4)) * (1 - t);
+        e[j] = GT4C_F32(car_p, (0x8bc + j * 4)) * t + GT4C_F32(car_p, (0x66c + j * 4)) * (1 - t);
     }
     /* 003D6F40 +2C..34 uses literal 42652EE0 for radians to degrees. */
     float degrees = gt4_f32(0x42652ee0);
@@ -769,26 +776,28 @@ int gt4_pit_mounted_matrix(const gt4_pit_crew *c, unsigned role, float m[16])
     CarModel's parent uses 42652EE0, while the carried-wheel path
     003D1488 converts with 180/3.14; preserve those separate originals. */
     uint32_t car = c->car, params = GT4_U32(car + 0x10), layout = gt4_car_layout(car);
+    uint8_t *car_p = gt4_car_host(car);
     unsigned w = wheel_index(car, role);
     if (w >= GT4_U8(layout + 1))
         return 1;
-    float t = GT4_F32(car + 0x554), edge[4];
+    float t = GT4C_F32(car_p, 0x554), edge[4];
     gt4_pit_wheel_place(car, w, role & 1, edge);
     unsigned axle = GT4_U8(layout + 0x14 + w);
-    float x = GT4_F32(car + 0x900 + w * 4) * t + GT4_F32(car + 0x16c + w * 0xec) * (1 - t);
+    float x = GT4C_F32(car_p, (0x900 + w * 4)) * t + GT4C_F32(car_p, (0x16c + w * 0xec)) * (1 - t);
     float y = GT4_F32(params + 0x314 + axle * 0x58) -
-              (GT4_F32(car + 0x8d0 + w * 4) * t + GT4_F32(car + 0x1f8 + w * 0xec) * (1 - t));
+              (GT4C_F32(car_p, (0x8d0 + w * 4)) * t + GT4C_F32(car_p, (0x1f8 + w * 0xec)) * (1 - t));
     pit_translate(m, x, y, edge[2]);
     return 1;
 }
 static void tire_turns(uint32_t car, unsigned w, float weight, float camber, float m[16])
 {
-    float t = GT4_F32(car + 0x554);
+    uint8_t *car_p = gt4_car_host(car);
+    float t = GT4C_F32(car_p, 0x554);
     float pi = gt4_f32(0x4048f5c2);
     /* 003D2C48, 003D2F20..003D2FC8: live rotation fade, frozen camber. */
     if (weight > 0) {
-        float steer = GT4_F32(car + 0x8e0 + w * 4) * t + GT4_F32(car + 0x164 + w * 0xec) * (1 - t),
-              spin = GT4_F32(car + 0x8f0 + w * 4) * t + GT4_F32(car + 0x168 + w * 0xec) * (1 - t);
+        float steer = GT4C_F32(car_p, (0x8e0 + w * 4)) * t + GT4C_F32(car_p, (0x164 + w * 0xec)) * (1 - t),
+              spin = GT4C_F32(car_p, (0x8f0 + w * 4)) * t + GT4C_F32(car_p, (0x168 + w * 0xec)) * (1 - t);
         pit_rotate(m, 1, ((weight * steer) * 180) / pi);
         pit_rotate(m, 0, ((weight * spin) * 180) / pi);
     }
@@ -831,9 +840,10 @@ int gt4_pit_tire_draw_matrix(const gt4_pit_crew *c, unsigned role, int replaceme
 }
 static void pit_car_position(uint32_t car, float p[3])
 {
-    float t = GT4_F32(car + 0x554);
+    uint8_t *car_p = gt4_car_host(car);
+    float t = GT4C_F32(car_p, 0x554);
     for (unsigned i = 0; i < 3; i++)
-        p[i] = GT4_F32(car + 0x8a4 + i * 4) * t + GT4_F32(car + 0x888 + i * 4) * (1 - t);
+        p[i] = GT4C_F32(car_p, (0x8a4 + i * 4)) * t + GT4C_F32(car_p, (0x888 + i * 4)) * (1 - t);
 }
 void gt4_pit_camera_step(gt4_pit_crew *c, float dt)
 {

@@ -134,14 +134,16 @@ static void wheel_slip(uint32_t w, uint32_t params, uint32_t tyre, float v)
 /* func_00351778 */
 void gt4_car_slip(uint32_t car)
 {
-    uint32_t params = GT4_U32(car + CAR_PARAMS);
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS);
     int n = GT4_U8(gt4_car_layout(car) + LAYOUT_WHEELS);
     for (int i = 0; i < n; i++) {
         uint32_t w = gt4_car_wheel(car, i),
                  tyre = gt4_tyre_params(params, i, GT4_U8(w + WHEEL_SURFACE));
-        float st = GT4_F32(w + WHEEL_STEER);
-        float a = gt4_cosf(st) * GT4_F32(w + WHEEL_VEL_X),
-              b = gt4_sinf(st) * GT4_F32(w + WHEEL_VEL_Y);
+        uint8_t *w_p = (uint8_t *)gt4_ptr(w);
+        float st = GT4C_F32(w_p, WHEEL_STEER);
+        float a = gt4_cosf(st) * GT4C_F32(w_p, WHEEL_VEL_X),
+              b = gt4_sinf(st) * GT4C_F32(w_p, WHEEL_VEL_Y);
         wheel_slip(w, params, tyre, a - b);
     }
 }

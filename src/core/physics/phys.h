@@ -39,6 +39,16 @@ static inline void *gt4_ptr(uint32_t addr)
         base = gt4_ram_fault(addr);
     return (void *)(base + addr);
 }
+#ifdef MOON_RAM_PROFILE
+/* Measurement builds only: lookups counted per source line. */
+void gt4_ram_count(const char *file, int line);
+static inline void *gt4_ptr_counted(uint32_t addr, const char *file, int line)
+{
+    gt4_ram_count(file, line);
+    return gt4_ptr(addr);
+}
+#define gt4_ptr(a) gt4_ptr_counted((a), __FILE__, __LINE__)
+#endif
 static inline float gt4_f32(uint32_t bits)
 {
     float f;
@@ -67,6 +77,24 @@ static inline float gt4_select(int c, float a, float b)
 #define GT4_U32(a) (*(uint32_t *)gt4_ptr(a))
 #define GT4_U16(a) (*(uint16_t *)gt4_ptr(a))
 #define GT4_U8(a) (*(uint8_t *)gt4_ptr(a))
+
+/* A car block (CAR_SIZE bytes, one contiguous block: the conductor's car
+   array is mapped so) resolved once; GT4C_* then read it with no lookup.
+   off is a guest offset from the car, wrapped like the guest's own math. */
+#ifdef MOON_RAM_CHECK
+uint8_t *gt4_car_host_checked(uint32_t car);
+#define gt4_car_host gt4_car_host_checked
+#else
+static inline uint8_t *gt4_car_host(uint32_t car)
+{
+    return (uint8_t *)gt4_ptr(car);
+}
+#endif
+#define GT4C_AT(p, off) ((p) + (int32_t)(uint32_t)(off))
+#define GT4C_F32(p, off) (*(float *)GT4C_AT(p, off))
+#define GT4C_U32(p, off) (*(uint32_t *)GT4C_AT(p, off))
+#define GT4C_U16(p, off) (*(uint16_t *)GT4C_AT(p, off))
+#define GT4C_U8(p, off) (*(uint8_t *)GT4C_AT(p, off))
 
 void gt4_phys_fpu_enter(void);
 

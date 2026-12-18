@@ -6,16 +6,17 @@ void disc_checkpoint_restore(uint32_t cond, unsigned index, const uint8_t *state
     /* 0035ABA8 +2C..80 -> 003F85F0: copy car state, preserve object
        links (003F84E0/003F8510), then reconnect driver 00463930. */
     uint32_t car = cond + 0x6698 + index * 0x10a0, b = car + 0x104, keep[5];
-    uint8_t slot = GT4_U8(car + 0x544), flags = GT4_U8(car + 0x545);
-    memcpy(keep, gt4_ptr(car), sizeof keep);
-    memcpy(gt4_ptr(car), state + 0x54, 0x10a0);
-    memcpy(gt4_ptr(car), keep, sizeof keep);
+    uint8_t *car_p = gt4_car_host(car);
+    uint8_t slot = GT4C_U8(car_p, 0x544), flags = GT4C_U8(car_p, 0x545);
+    memcpy(keep, (void *)GT4C_AT(car_p, 0), sizeof keep);
+    memcpy((void *)GT4C_AT(car_p, 0), state + 0x54, 0x10a0);
+    memcpy((void *)GT4C_AT(car_p, 0), keep, sizeof keep);
     /* Driver begins at +14: +E4 conductor, +E8 car, +EC line manager. */
-    GT4_U32(car + 0xf8) = cond;
-    GT4_U32(car + 0xfc) = car;
-    GT4_U32(car + 0x100) = cond + 0xda50;
-    GT4_U8(car + 0x544) = slot;
-    GT4_U8(car + 0x545) = flags;
+    GT4C_U32(car_p, 0xf8) = cond;
+    GT4C_U32(car_p, 0xfc) = car;
+    GT4C_U32(car_p, 0x100) = cond + 0xda50;
+    GT4C_U8(car_p, 0x544) = slot;
+    GT4C_U8(car_p, 0x545) = flags;
     /* 003455F0 resets the camera/history sample for this slot. */
     uint32_t v = cond + 0xcab8 + slot * 48;
     GT4_U32(b + 0x5fc) = GT4_U32(b + 0x600) = 0;

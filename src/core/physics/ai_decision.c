@@ -226,6 +226,7 @@ int gt4_race_run_ai_aware(gt4_race_run *r, gt4_ai_awareness *out, int aggression
         gt4_ai_car *c = &out->car[i];
         uint32_t car = i < gt4_race_run_cars(r) ? gt4_race_run_car(r, i)
                                                 : gt4_race_run_phantom_car(r, i - gt4_race_run_cars(r));
+        uint8_t *car_p = gt4_car_host(car);
         int line_ok = 0;
         c->id = i;
         c->official = i < gt4_race_run_cars(r);
@@ -240,14 +241,14 @@ int gt4_race_run_ai_aware(gt4_race_run *r, gt4_ai_awareness *out, int aggression
             out->official_n++;
         else
             out->phantom_n++;
-        c->x = GT4_F32(car + CAR_POSITION);
-        c->y = GT4_F32(car + CAR_POSITION + 8);
-        c->z = -GT4_F32(car + CAR_POSITION + 4);
-        c->speed = shz_fabsf(GT4_F32(car + CAR_SPEED));
-        c->heading = GT4_F32(car + CAR_BLOCK_HEADING);
-        c->dist = GT4_F32(car + CAR_FIELD_COURSE_DISTANCE);
-        c->line = (int)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1c);
-        c->progress = (float)(int16_t)GT4_U16(car + CAR_POSITION + CAR_BLOCK_LAP_COUNT) * course +
+        c->x = GT4C_F32(car_p, CAR_POSITION);
+        c->y = GT4C_F32(car_p, (CAR_POSITION + 8));
+        c->z = -GT4C_F32(car_p, (CAR_POSITION + 4));
+        c->speed = shz_fabsf(GT4C_F32(car_p, CAR_SPEED));
+        c->heading = GT4C_F32(car_p, CAR_BLOCK_HEADING);
+        c->dist = GT4C_F32(car_p, CAR_FIELD_COURSE_DISTANCE);
+        c->line = (int)GT4C_U8(car_p, (CAR_FIELD_DRIVER_MODEL + 0x1c));
+        c->progress = (float)(int16_t)GT4C_U16(car_p, (CAR_POSITION + CAR_BLOCK_LAP_COUNT)) * course +
                       c->dist;
         c->lateral = line_lateral(lines, c->line, c->dist, c->x, &line_ok);
         if (!line_ok)

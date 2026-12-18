@@ -24,9 +24,10 @@ enum {
 static float wheel_angle(uint32_t params, int i, float steer)
 {
     uint32_t layout = GT4_LAYOUTS + GT4_U8(params + PARAMS_LAYOUT) * 84u;
-    int n = GT4_U8(layout + LAYOUT_WHEELS);
-    int8_t pos = i < n ? (int8_t)GT4_U8(layout + LAYOUT_HANDBRAKE + i) : 0;
-    uint8_t side = GT4_U8(layout + LAYOUT_SIDE + i);
+    uint8_t *layout_p = (uint8_t *)gt4_ptr(layout);
+    int n = GT4C_U8(layout_p, LAYOUT_WHEELS);
+    int8_t pos = i < n ? (int8_t)GT4C_U8(layout_p, (LAYOUT_HANDBRAKE + i)) : 0;
+    uint8_t side = GT4C_U8(layout_p, (LAYOUT_SIDE + i));
     float a = 0;
     if (pos > 0) {
         a = steer;
@@ -38,7 +39,7 @@ static float wheel_angle(uint32_t params, int i, float steer)
             a = a * GT4_F32(params + 0x10c + (0 <= steer ? side : 1u - side) * 4u);
     }
     {
-        float toe = GT4_F32(params + 0x1008 + (i < n ? GT4_U8(layout + 0x14 + i) : 0) * 4u);
+        float toe = GT4_F32(params + 0x1008 + (i < n ? GT4C_U8(layout_p, (0x14 + i)) : 0) * 4u);
         if (side == 0)
             a = a - toe;
         else if (side == 1)
@@ -63,18 +64,21 @@ static float angle_blend(float ka, float a, float kb, float b)
    spring (car+0x768 angle, +0x76c rate, +0x770 acceleration). */
 static void steering_wheel(uint32_t car)
 {
-    float a = GT4_F32(car + CAR_FIELD_UNK_768), v = GT4_F32(car + 0x76c), acc,
+    uint8_t *car_p = gt4_car_host(car);
+    float a = GT4C_F32(car_p, CAR_FIELD_UNK_768), v = GT4C_F32(car_p, 0x76c), acc,
           step = K(0x3c888888u);
-    acc = ((GT4_F32(car + CAR_56C) * 11.25f - a) * 200.0f) - v * 20.0f;
-    GT4_F32(car + 0x770) = acc;
+    acc = ((GT4C_F32(car_p, CAR_56C) * 11.25f - a) * 200.0f) - v * 20.0f;
+    GT4C_F32(car_p, 0x770) = acc;
     v = v + acc * step;
-    GT4_F32(car + 0x76c) = v;
-    GT4_F32(car + CAR_FIELD_UNK_768) = a + v * step;
+    GT4C_F32(car_p, 0x76c) = v;
+    GT4C_F32(car_p, CAR_FIELD_UNK_768) = a + v * step;
 }
 
 void gt4_car_steer_geometry(uint32_t car)
 {
-    uint32_t params = GT4_U32(car + CAR_PARAMS), layout = gt4_car_layout(car);
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS), layout = gt4_car_layout(car);
+    uint8_t *params_p = (uint8_t *)gt4_ptr(params);
     int n = GT4_U8(layout + LAYOUT_WHEELS);
     uint32_t mode;
 
@@ -83,7 +87,7 @@ void gt4_car_steer_geometry(uint32_t car)
         if (GT4_U8(layout + LAYOUT_KIND) == 1)
             GT4_F32(w + WHEEL_STEER) = gt4_orig_call(0x003f7e20u, car, (uint32_t)i, 0, 0);
         else
-            GT4_F32(w + WHEEL_STEER) = wheel_angle(params, i, GT4_F32(car + CAR_56C));
+            GT4_F32(w + WHEEL_STEER) = wheel_angle(params, i, GT4C_F32(car_p, CAR_56C));
     }
     steering_wheel(car);
 
@@ -91,7 +95,7 @@ void gt4_car_steer_geometry(uint32_t car)
     if (mode) {
         /* the column: each wheel's angle lags on a spring toward where the
            wheel is pointed (or where it rolls, on loose surfaces) */
-        float dt = GT4_F32(car + CAR_DT);
+        float dt = GT4C_F32(car_p, CAR_DT);
         for (int i = 0; i < n; i++) {
             uint32_t w = gt4_car_wheel(car, i);
             int pos = GT4_U8(layout + 0x2c + i);
@@ -116,7 +120,7 @@ void gt4_car_steer_geometry(uint32_t car)
                     float l = GT4_F32(COLUMN + 8 + (uint32_t)pos * 4);
                     target =
                         cur -
-                        (GT4_F32(w + WHEEL_STEER) - GT4_F32(car + 0x8e0 + (uint32_t)i * 4)) * 0.5f;
+                        (GT4_F32(w + WHEEL_STEER) - GT4C_F32(car_p, (0x8e0 + (uint32_t)i * 4))) * 0.5f;
                     if (target < -l)
                         target = -l;
                     else if (l < target)
@@ -134,7 +138,7 @@ void gt4_car_steer_geometry(uint32_t car)
             scale = GT4_U32(COLUMN + 4);
             if (scale)
                 f = (GT4_F32(w + 0x4c) * (float)(int32_t)GT4_U8(layout + 8 + pos)) /
-                    GT4_F32(params + 0x1040 + (uint32_t)pos * 4);
+                    GT4C_F32(params_p, (0x1040 + (uint32_t)pos * 4));
             if (scale == 2 || scale == 3)
                 acc = acc * f;
             if (scale == 1 || scale == 3)
@@ -170,9 +174,9 @@ void gt4_car_steer_geometry(uint32_t car)
         for (int i = 0; i < n; i++) {
             uint32_t w = gt4_car_wheel(car, i);
             int pos = GT4_U8(layout + 0x2c + i);
-            float force = GT4_F32(w + 0x68) * GT4_F32(params + 0x1058 + (uint32_t)pos * 4);
-            float load = GT4_F32(params + 0x1050 + (uint32_t)pos * 4) +
-                         gt4_curve_eval(gt4_ptr(COMPLIANCE + 0x34), GT4_F32(car + 0x6ec));
+            float force = GT4_F32(w + 0x68) * GT4C_F32(params_p, (0x1058 + (uint32_t)pos * 4));
+            float load = GT4C_F32(params_p, (0x1050 + (uint32_t)pos * 4)) +
+                         gt4_curve_eval(gt4_ptr(COMPLIANCE + 0x34), GT4C_F32(car_p, 0x6ec));
             float dead = gt4_curve_eval(gt4_ptr(COMPLIANCE + 0x50), load), toe, cur;
             if (0 <= force) {
                 toe = force - dead;
@@ -192,7 +196,7 @@ void gt4_car_steer_geometry(uint32_t car)
                     toe = -toe;
             }
             cur = GT4_F32(w + WHEEL_TOE_OUT);
-            dt = GT4_F32(car + CAR_DT);
+            dt = GT4C_F32(car_p, CAR_DT);
             {
                 float v = GT4_F32(w + WHEEL_TOE_RATE);
                 float acc =

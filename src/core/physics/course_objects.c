@@ -422,7 +422,8 @@ void gt4_course_objects_step(gt4_course_gadgets *g, uint32_t cond, float dt)
                against each authored support vertex; type 2/detail 9. */
             for (int i = 0; i < cars; i++) {
                 uint32_t car = GT4_U32(hull[i] + 0x450);
-                if (!car || GT4_U8(car + CAR_VIBRATION_ON))
+                uint8_t *car_p = gt4_car_host(car);
+                if (!car || GT4C_U8(car_p, CAR_VIBRATION_ON))
                     continue;
                 int inside = 1;
                 float reach = readf(d + 0x90);

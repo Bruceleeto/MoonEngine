@@ -26,9 +26,10 @@
    the light's colour (D_006208A0) changes. */
 static void damage_light(uint32_t car, int lit, int hold)
 {
+    uint8_t *car_p = gt4_car_host(car);
     uint32_t s = car + CAR_FIELD_UNK_788;
     int cur;
-    if (GT4_U8(GT4_U32(car + CAR_PARAMS) + 0x32) != 1)
+    if (GT4_U8(GT4C_U32(car_p, CAR_PARAMS) + 0x32) != 1)
         return; /* func_0035C7C8 */
     if ((int8_t)GT4_U8(s + 3) > 0) {
         if (hold != 0xff)
@@ -38,7 +39,7 @@ static void damage_light(uint32_t car, int lit, int hold)
         return;
     if (hold == 0 && GT4_U8(s + 2))
         return;
-    cur = GT4_U8(car + 0x789) & 0xf;
+    cur = GT4C_U8(car_p, 0x789) & 0xf;
     if (cur != lit) {
         GT4_U8(s + 6) = (uint8_t)lit;
         GT4_U8(s + 1) = (uint8_t)((cur << 4) | lit);
@@ -53,7 +54,8 @@ static void damage_light(uint32_t car, int lit, int hold)
    detail. */
 static void knock_light(uint32_t car, int32_t detail)
 {
-    if (GT4_U8(GT4_U32(car + CAR_PARAMS) + 0x32) != 1)
+    uint8_t *car_p = gt4_car_host(car);
+    if (GT4_U8(GT4C_U32(car_p, CAR_PARAMS) + 0x32) != 1)
         return;
     if ((uint32_t)(detail - 1) < 2)
         damage_light(car, 5, -1);
@@ -75,7 +77,9 @@ static void knock_light(uint32_t car, int32_t detail)
    50 at least 0.2; up to 1, nothing under 0.2. */
 static void impact_vibration(uint32_t car, int32_t kind, int32_t detail, float force)
 {
+    uint8_t *car_p = gt4_car_host(car);
     uint32_t b = car + CAR_POSITION;
+    uint8_t *b_p = (uint8_t *)gt4_ptr(b);
     float v = 0;
     if (kind == -1)
         return;
@@ -84,7 +88,7 @@ static void impact_vibration(uint32_t car, int32_t kind, int32_t detail, float f
     else if (kind == 1)
         v = force + force;
     else if (kind == 2) {
-        if (!GT4_U8(GT4_U32(car + CAR_SESSION) + CONDUCTOR_FIELD_UNK_10000_U - 0x7a2u))
+        if (!GT4_U8(GT4C_U32(car_p, CAR_SESSION) + CONDUCTOR_FIELD_UNK_10000_U - 0x7a2u))
             return; /* func_0035DF00 */
         v = force / K(0x42480000u);
         if (v < 0)
@@ -96,10 +100,10 @@ static void impact_vibration(uint32_t car, int32_t kind, int32_t detail, float f
         v = K(0x3f800000u);
     if (v < K(0x3e4ccccc))
         v = 0;
-    if (GT4_F32(b + 0x608) < v) {
-        GT4_U8(b + 0x60d) = (uint8_t)detail;
-        GT4_F32(b + 0x608) = v;
-        GT4_U8(b + 0x60c) = (uint8_t)kind;
+    if (GT4C_F32(b_p, 0x608) < v) {
+        GT4C_U8(b_p, 0x60d) = (uint8_t)detail;
+        GT4C_F32(b_p, 0x608) = v;
+        GT4C_U8(b_p, 0x60c) = (uint8_t)kind;
     }
 }
 
@@ -109,21 +113,23 @@ static void impact_vibration(uint32_t car, int32_t kind, int32_t detail, float f
    penalty (method 0x190) and the vibration. */
 void gt4_car_impact(uint32_t car, int32_t kind, int32_t detail, float force)
 {
+    uint8_t *car_p = gt4_car_host(car);
     uint32_t b = car + CAR_POSITION;
+    uint8_t *b_p = (uint8_t *)gt4_ptr(b);
     if (kind == 0)
         damage_light(car, 9, -1); /* func_0035CF40 */
     else if (kind == 1)
         knock_light(car, detail);
     else if (kind == 2)
         damage_light(car, 5, -1); /* func_0035D0C0 */
-    if (!GT4_U8(b + CAR_BLOCK_PIT_LANE_STATE)) {
-        uint8_t f = GT4_U8(b + 0x630);
-        if (!(f & 2) && GT4_U8(b + CAR_BLOCK_UNK_62F) < 100)
-            GT4_U8(b + CAR_BLOCK_UNK_62F) = (uint8_t)(GT4_U8(b + CAR_BLOCK_UNK_62F) + 1);
-        GT4_U8(b + 0x631) = 60;
-        GT4_U8(b + 0x630) = (uint8_t)(f | 2);
+    if (!GT4C_U8(b_p, CAR_BLOCK_PIT_LANE_STATE)) {
+        uint8_t f = GT4C_U8(b_p, 0x630);
+        if (!(f & 2) && GT4C_U8(b_p, CAR_BLOCK_UNK_62F) < 100)
+            GT4C_U8(b_p, CAR_BLOCK_UNK_62F) = (uint8_t)(GT4C_U8(b_p, CAR_BLOCK_UNK_62F) + 1);
+        GT4C_U8(b_p, 0x631) = 60;
+        GT4C_U8(b_p, 0x630) = (uint8_t)(f | 2);
     }
-    gt4_session_x(GT4_U32(car + CAR_SESSION), 0x190, car, (uint32_t)kind, (uint32_t)detail, 0, 0, 0,
+    gt4_session_x(GT4C_U32(car_p, CAR_SESSION), 0x190, car, (uint32_t)kind, (uint32_t)detail, 0, 0, 0,
                   force, NULL);
     impact_vibration(car, kind, detail, force);
 }
@@ -894,8 +900,9 @@ void gt4_walls_corner_hit(uint32_t h)
 static void wall_turn(uint32_t h, float t)
 {
     uint32_t car = HU(H_CAR);
+    uint8_t *car_p = gt4_car_host(car);
     int touching;
-    if (GT4_U8(car + CAR_56A) || GT4_U8(car + CAR_56B))
+    if (GT4C_U8(car_p, CAR_56A) || GT4C_U8(car_p, CAR_56B))
         return; /* func_003451B8 */
     touching = HU(H_HIT_CORNER) || HU(H_HIT_POINT) || HU(H_HIT_ANY);
     for (int k = 0; !touching && k < 8; k++) {
@@ -906,7 +913,7 @@ static void wall_turn(uint32_t h, float t)
     if (!(shz_fabsf(HF(H_VEL)) < 1.0f) || !(shz_fabsf(HF(H_VEL + 4)) < 1.0f) || !(t < K(0x3dcccccc)) ||
         !touching)
         return;
-    HF(H_YAW_RATE) = HF(H_YAW_RATE) + (GT4_F32(car + 0x560) * 20.0f) * HF(H_DT); /* func_00344680 */
+    HF(H_YAW_RATE) = HF(H_YAW_RATE) + (GT4C_F32(car_p, 0x560) * 20.0f) * HF(H_DT); /* func_00344680 */
     predict(h);
 }
 
@@ -939,6 +946,7 @@ static void finish(uint32_t h)
 /* func_0045CC60: strength of the last hit for the view shake. */
 static void shake(uint32_t h, uint32_t car)
 {
+    uint8_t *car_p = gt4_car_host(car);
     float f = HF(H_IMPACT);
     if (0 < f && (!HU(H_IMPACT_TIME) || HF(H_IMPACT_PEAK) < f)) {
         HU(H_IMPACT_TIME) = 60;
@@ -956,8 +964,8 @@ static void shake(uint32_t h, uint32_t car)
     if ((int32_t)HU(H_SHAKE_TIME) > 0) {
         int32_t t = (int32_t)HU(H_SHAKE_TIME) - 1;
         if (HF(H_SHAKE) < f) {
-            if (GT4_F32(car + CAR_VIEW_SHAKE) < f) {
-                GT4_F32(car + CAR_VIEW_SHAKE) = f;
+            if (GT4C_F32(car_p, CAR_VIEW_SHAKE) < f) {
+                GT4C_F32(car_p, CAR_VIEW_SHAKE) = f;
                 f = HF(H_IMPACT);
             }
             HF(H_SHAKE) = f;
@@ -965,10 +973,10 @@ static void shake(uint32_t h, uint32_t car)
         } else {
             HU(H_SHAKE_TIME) = t;
             if (!t)
-                GT4_U32(car + CAR_VIEW_SHAKE) = 0;
+                GT4C_U32(car_p, CAR_VIEW_SHAKE) = 0;
         }
     } else if (0 < f) {
-        GT4_F32(car + CAR_VIEW_SHAKE) = f;
+        GT4C_F32(car_p, CAR_VIEW_SHAKE) = f;
         HU(H_SHAKE_TIME) = 23;
         HF(H_SHAKE) = HF(H_IMPACT);
     }
@@ -979,8 +987,9 @@ static void car_walls(uint32_t conductor, int i)
 {
     uint32_t h = conductor + WALLS + 0xc + (uint32_t)i * HULL_SIZE;
     uint32_t car = conductor + CONDUCTOR_FIELD_CARS + (uint32_t)i * CAR_SIZE;
+    uint8_t *car_p = gt4_car_host(car);
     float t = 1.0f;
-    begin(h, GT4_F32(car + CAR_DT));
+    begin(h, GT4C_F32(car_p, CAR_DT));
     set_cars(h, 0);
     for (int pass = 0; pass < 2; pass++) {
         car_contacts(h);
@@ -1428,8 +1437,9 @@ static void pair_test(uint32_t h, uint32_t j)
    kind 4) */
 static int passable(uint32_t car)
 {
-    return GT4_U8(car + CAR_VIBRATION_ON) ||
-           GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1c) == 4; /* func_00463BA8 */
+    uint8_t *car_p = gt4_car_host(car);
+    return GT4C_U8(car_p, CAR_VIBRATION_ON) ||
+           GT4C_U8(car_p, (CAR_FIELD_DRIVER_MODEL + 0x1c)) == 4; /* func_00463BA8 */
 }
 
 /* func_0045BB60: all the cars' frame together, against the walls and each
@@ -1443,8 +1453,9 @@ static void cars_walls(uint32_t solver)
 #define HULL(i) (solver + 0xc + (uint32_t)(i) * HULL_SIZE)
     for (int i = 0; i < n; i++) {
         uint32_t car =
-            conductor + CONDUCTOR_FIELD_CARS + (uint32_t)i * CAR_SIZE; /* func_0045B8A8 */
-        begin(HULL(i), GT4_F32(car + CAR_DT));
+            conductor + CONDUCTOR_FIELD_CARS + (uint32_t)i * CAR_SIZE;
+        uint8_t *car_p = gt4_car_host(car); /* func_0045B8A8 */
+        begin(HULL(i), GT4C_F32(car_p, CAR_DT));
         set_cars(HULL(i), !passable(car));
     }
     for (int pass = 0; pass < 2; pass++) {
@@ -1515,17 +1526,18 @@ static void walls_in(uint32_t conductor)
     for (int i = 0; i < n; i++) {
         uint32_t car = conductor + CONDUCTOR_FIELD_CARS + (uint32_t)i * CAR_SIZE,
                  h = conductor + WALLS + 0xc + (uint32_t)i * HULL_SIZE;
+        uint8_t *car_p = gt4_car_host(car);
         for (int k = 0; k < 3; k++) {
-            HF(H_IN_POS + k * 4) = GT4_F32(car + CAR_POSITION + k * 4);
-            HF(H_IN_VEL + k * 4) = GT4_F32(car + CAR_VELOCITY + k * 4);
+            HF(H_IN_POS + k * 4) = GT4C_F32(car_p, (CAR_POSITION + k * 4));
+            HF(H_IN_VEL + k * 4) = GT4C_F32(car_p, (CAR_VELOCITY + k * 4));
         }
-        HF(H_IN_ANGLES + 4) = GT4_F32(car + CAR_ANGLES + 4);
-        HF(H_IN_RATES + 8) = GT4_F32(car + CAR_YAW_RATE);
-        HF(H_IN_ANGLES + 0) = GT4_F32(car + CAR_ANGLES + 0);
-        HF(H_IN_RATES + 4) = GT4_F32(car + CAR_ROLL_RATE);
-        HF(H_IN_ANGLES + 8) = GT4_F32(car + CAR_ANGLES + 8);
-        HF(H_IN_RATES + 0) = GT4_F32(car + CAR_PITCH_RATE);
-        HU(H_GROUND_ID) = GT4_U32(car + CAR_FIELD_UNK_5AC);
+        HF(H_IN_ANGLES + 4) = GT4C_F32(car_p, (CAR_ANGLES + 4));
+        HF(H_IN_RATES + 8) = GT4C_F32(car_p, CAR_YAW_RATE);
+        HF(H_IN_ANGLES + 0) = GT4C_F32(car_p, (CAR_ANGLES + 0));
+        HF(H_IN_RATES + 4) = GT4C_F32(car_p, CAR_ROLL_RATE);
+        HF(H_IN_ANGLES + 8) = GT4C_F32(car_p, (CAR_ANGLES + 8));
+        HF(H_IN_RATES + 0) = GT4C_F32(car_p, CAR_PITCH_RATE);
+        HU(H_GROUND_ID) = GT4C_U32(car_p, CAR_FIELD_UNK_5AC);
     }
 }
 
@@ -1677,6 +1689,7 @@ static void walls_out(uint32_t conductor)
     for (int i = 0; i < n; i++) {
         uint32_t car = conductor + CONDUCTOR_FIELD_CARS + (uint32_t)i * CAR_SIZE,
                  h = conductor + WALLS + 0xc + (uint32_t)i * HULL_SIZE;
+        uint8_t *car_p = gt4_car_host(car);
         uint32_t b = conductor + SHAKE_BLOCK + (uint32_t)i * 0x30;
         if (!GT4_U8(SHAKE_ON))
             GT4_U32(b + 0x24) = 0;
@@ -1685,10 +1698,10 @@ static void walls_out(uint32_t conductor)
         else {
             float d[3], fx = 0, fy = 0, m;
             for (int k = 0; k < 3; k++)
-                d[k] = HF(H_IN_VEL + k * 4) - GT4_F32(car + CAR_VELOCITY + k * 4);
+                d[k] = HF(H_IN_VEL + k * 4) - GT4C_F32(car_p, (CAR_VELOCITY + k * 4));
             for (int k = 0; k < 3; k++) {
-                fy = fy + GT4_F32(car + CAR_MATRIX + 0xc + k * 4) * d[k];
-                fx = fx + GT4_F32(car + CAR_MATRIX + k * 4) * d[k];
+                fy = fy + GT4C_F32(car_p, (CAR_MATRIX + 0xc + k * 4)) * d[k];
+                fx = fx + GT4C_F32(car_p, (CAR_MATRIX + k * 4)) * d[k];
             }
             m = fx * fx + fy * fy;
             m = m == 0 ? m : shz_sqrtf(shz_fabsf(m));
@@ -1707,11 +1720,11 @@ static void walls_out(uint32_t conductor)
             }
         }
         for (int k = 0; k < 3; k++) {
-            GT4_F32(car + CAR_POSITION + k * 4) = HF(H_IN_POS + k * 4);
-            GT4_F32(car + CAR_VELOCITY + k * 4) = HF(H_IN_VEL + k * 4);
+            GT4C_F32(car_p, (CAR_POSITION + k * 4)) = HF(H_IN_POS + k * 4);
+            GT4C_F32(car_p, (CAR_VELOCITY + k * 4)) = HF(H_IN_VEL + k * 4);
         }
-        GT4_F32(car + CAR_ANGLES + 8) = HF(H_IN_ANGLES + 8);
-        GT4_F32(car + CAR_YAW_RATE) = HF(H_IN_RATES + 8);
+        GT4C_F32(car_p, (CAR_ANGLES + 8)) = HF(H_IN_ANGLES + 8);
+        GT4C_F32(car_p, CAR_YAW_RATE) = HF(H_IN_RATES + 8);
     }
 }
 

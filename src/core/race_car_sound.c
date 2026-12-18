@@ -31,13 +31,14 @@ static uint32_t wheel_at(uint32_t car, int w)
 /* func_00366678: 3 when the car sounds as driven */
 static int sound_kind(uint32_t car)
 {
+    uint8_t *car_p = gt4_car_host(car);
     uint32_t a1 = car + 0x104;
     if (!GT4_U8(a1 + 0x441))
         return 3;
     int8_t k = (int8_t)GT4_U8(a1 + 0x466);
     if (k == 4)
         return GT4_U8(a1 + 0x4b2) ? 0 : 2;
-    uint32_t a0 = GT4_U32(car);
+    uint32_t a0 = GT4C_U32(car_p, 0);
     if (!GT4_U32(a0 + 0xe0) && !GT4_U32(GT4_U32(a0 + 0x84) + 0xf050u))
         return 1;
     if (k == 2)
@@ -51,11 +52,12 @@ static int sound_kind(uint32_t car)
 /* func_0034FA90: the rolling noise and the road-noise ENGN's rpm */
 static float rolling(uint32_t car, uint16_t *rpm)
 {
+    uint8_t *car_p = gt4_car_host(car);
     if (sound_kind(car) != 3)
         return 0;
-    float v = GT4_F32(car + 0x640), f5 = v < 0 ? -v : v, r;
-    float f6 = ((C(0) * GT4_F32(GT4_U32(car + 0x10) + 0x1064)) * v) * v;
-    f6 = f6 * (K(0x3f800000) - GT4_F32(car + 0x6a0));
+    float v = GT4C_F32(car_p, 0x640), f5 = v < 0 ? -v : v, r;
+    float f6 = ((C(0) * GT4_F32(GT4C_U32(car_p, 0x10) + 0x1064)) * v) * v;
+    f6 = f6 * (K(0x3f800000) - GT4C_F32(car_p, 0x6a0));
     if (f5 < C(4))
         r = C(0xc);
     else if (C(8) < f5)
@@ -71,11 +73,12 @@ static float rolling(uint32_t car, uint16_t *rpm)
 /* func_0034FBC0: the wind inside the car */
 static float wind(uint32_t car, float *pitch)
 {
+    uint8_t *car_p = gt4_car_host(car);
     if (sound_kind(car) != 3)
         return 0;
-    float v = GT4_F32(car + 0x640), f5 = v < 0 ? -v : v;
-    float f6 = ((C(0x18) * GT4_F32(GT4_U32(car + 0x10) + 0x1064)) * v) * v;
-    f6 = f6 * (K(0x3f800000) - GT4_F32(car + 0x6a4));
+    float v = GT4C_F32(car_p, 0x640), f5 = v < 0 ? -v : v;
+    float f6 = ((C(0x18) * GT4_F32(GT4C_U32(car_p, 0x10) + 0x1064)) * v) * v;
+    f6 = f6 * (K(0x3f800000) - GT4C_F32(car_p, 0x6a4));
     if (f5 < C(0x1c))
         *pitch = C(0x24);
     else if (C(0x20) < f5)
@@ -88,12 +91,13 @@ static float wind(uint32_t car, float *pitch)
 /* func_00350DA0: the driven shaft's rpm, by the drive (jump table 0069F650) */
 static float shaft(uint32_t car)
 {
-    uint32_t p = GT4_U32(car + 0x10) + 0x234;
+    uint8_t *car_p = gt4_car_host(car);
+    uint32_t p = GT4C_U32(car_p, 0x10) + 0x234;
     unsigned kind = GT4_U8(p);
     if (kind >= 11)
         return 0;
     uint32_t branch = GT4_U32(0x0069f650u + kind * 4);
-    float r = GT4_F32(car + 0x634), f = GT4_F32(car + 0x630);
+    float r = GT4C_F32(car_p, 0x634), f = GT4C_F32(car_p, 0x630);
     if (branch == 0x00350dd8u)
         return r;
     if (branch == 0x00350de0u)
@@ -109,9 +113,10 @@ static float shaft(uint32_t car)
    the transmission whine. */
 static float whine(uint32_t car, float *pitch)
 {
+    uint8_t *car_p = gt4_car_host(car);
     if (sound_kind(car) != 3)
         return 0;
-    uint32_t params = GT4_U32(car + 0x10);
+    uint32_t params = GT4C_U32(car_p, 0x10);
     if (GT4_U8(params + 0x234) == 7) {
         float s = 0;
         for (int w = 0; w < 2; w++) {
@@ -120,16 +125,17 @@ static float whine(uint32_t car, float *pitch)
         }
         s = s * K(0x3f000000);
         *pitch = s * K(0x3c449ba6) + K(0x3ecccccc);
-        return GT4_F32(car + 0x620) * K(0x3e800000);
+        return GT4C_F32(car_p, 0x620) * K(0x3e800000);
     }
     if (GT4_U8(params + 0x246) == 3) {
-        if (GT4_F32(car + 0x590) == 0 || GT4_F32(car + 0x618) == 0) {
+        if (GT4C_F32(car_p, 0x590) == 0 || GT4C_F32(car_p, 0x618) == 0) {
             *pitch = K(0x3f800000);
             return 0;
         }
         uint32_t layout = gt4_car_layout(car);
-        unsigned group = GT4_U8(layout + 0xc + GT4_U8(params + 0x237));
-        unsigned other = GT4_U8(layout + 0x24 + group);
+        uint8_t *layout_p = (uint8_t *)gt4_ptr(layout);
+        unsigned group = GT4C_U8(layout_p, (0xc + GT4_U8(params + 0x237)));
+        unsigned other = GT4C_U8(layout_p, (0x24 + group));
         uint32_t w0 = wheel_at(car, (int)group), w1 = wheel_at(car, (int)other);
         float s = (GT4_F32(w0 + 0x20) + GT4_F32(w1 + 0x20)) * K(0x3f000000);
         if (s < 0)
@@ -137,17 +143,17 @@ static float whine(uint32_t car, float *pitch)
         *pitch = s * K(0x3c449ba6) + K(0x3e999999);
         return (GT4_F32(w0 + 0x64) + GT4_F32(w1 + 0x64)) * K(0x3e4ccccc);
     }
-    if (!GT4_U8(params + 0x10d1) || !GT4_U8(car + 0x626)) {
+    if (!GT4_U8(params + 0x10d1) || !GT4C_U8(car_p, 0x626)) {
         *pitch = K(0x3f800000);
         return 0;
     }
-    float t = GT4_F32(car + 0x620);
+    float t = GT4C_F32(car_p, 0x620);
     if (t < 0)
         t = -t;
     if (C(0x58) < t)
         t = C(0x58);
     float d = C(0x58) * GT4_F32(params + 0x278);
-    t = (t * GT4_F32(params + 0x274 + GT4_U8(car + 0x624) * 4u)) / d;
+    t = (t * GT4_F32(params + 0x274 + GT4C_U8(car_p, 0x624) * 4u)) / d;
     if (t < 0)
         t = -t;
     t = C(0x50) + (C(0x54) - C(0x50)) * t;
@@ -161,9 +167,10 @@ static float whine(uint32_t car, float *pitch)
 /* func_0034FCC0: the tyre on tarmac */
 static float on_road(uint32_t car, int w, float *pitch)
 {
+    uint8_t *car_p = gt4_car_host(car);
     if (sound_kind(car) != 3)
         return 0;
-    uint32_t params = GT4_U32(car + 0x10), layout = gt4_car_layout(car), wheel = wheel_at(car, w);
+    uint32_t params = GT4C_U32(car_p, 0x10), layout = gt4_car_layout(car), wheel = wheel_at(car, w);
     unsigned s = GT4_U8(wheel + 0x89);
     int on = GT4_U8(wheel + 0xb3) && (s < 2 || (s < 13 && s >= 7));
     if (!on) {
@@ -210,9 +217,10 @@ static float bound(uint32_t car, int w)
 /* func_00344798 family: the car's place at its interpolation plus t */
 static float place(uint32_t car, int axis, float t)
 {
-    t = t + GT4_F32(car + 0x554);
-    return GT4_F32(car + 0x8a4 + axis * 4) * t +
-           GT4_F32(car + 0x888 + axis * 4) * (K(0x3f800000) - t);
+    uint8_t *car_p = gt4_car_host(car);
+    t = t + GT4C_F32(car_p, 0x554);
+    return GT4C_F32(car_p, (0x8a4 + axis * 4)) * t +
+           GT4C_F32(car_p, (0x888 + axis * 4)) * (K(0x3f800000) - t);
 }
 
 /* func_004A7AA8 with the camera's matrix in VU0 (vmulax/vmadday/vmaddaz/
@@ -274,6 +282,7 @@ void gt4_car_sound_frame_build(gt4_car_sound_frame *frame, gt4_car_sound_state *
     /* 003B5F44..D8: Battle2P selects the human entry's viewport before
        building this frame. The host supplies that listener explicitly. */
     uint32_t car = GT4_U32(entry + 0x18), s4 = car + 0x104;
+    uint8_t *car_p = gt4_car_host(car);
     float one = K(0x3f800000), f22 = one;
     float x = place(car, 0, 0), y = place(car, 1, 0), z = place(car, 2, 0);
     float p[4] = {x, y, z, one};
@@ -293,7 +302,7 @@ void gt4_car_sound_frame_build(gt4_car_sound_frame *frame, gt4_car_sound_state *
         float c = dx * (cam->eye_previous[0] - cam->eye[0]);
         c = c + dy * (cam->eye_previous[1] - cam->eye[1]);
         c = c + dz * (cam->eye_previous[2] - cam->eye[2]);
-        float t = GT4_F32(GT4_U32(car + 4) + 0xcbf8u); /* func_00344720 */
+        float t = GT4_F32(GT4C_U32(car_p, 4) + 0xcbf8u); /* func_00344720 */
         float v = dx * (x - place(car, 0, t));
         v = v + dy * (y - place(car, 1, t));
         v = v + dz * (z - place(car, 2, t));
@@ -329,7 +338,7 @@ void gt4_car_sound_frame_build(gt4_car_sound_frame *frame, gt4_car_sound_state *
         for (int k = 0; k < 3; k++)
             turn((float *)(f->b + 0x10 + k * 16), a);
     }
-    unsigned where = GT4_U8(GT4_U32(car + 0x10) + 0x10d2); /* func_003FA910 */
+    unsigned where = GT4_U8(GT4C_U32(car_p, 0x10) + 0x10d2); /* func_003FA910 */
     I(0x40) = (int32_t)(where != 4 ? where : 1) - 1;
     I(0x44) = 1;
     I(0x48) = 2;
@@ -360,7 +369,7 @@ void gt4_car_sound_frame_build(gt4_car_sound_frame *frame, gt4_car_sound_state *
     F(0x60) = (float)rpm;
     F(0x88) = 0;
     F(0x8c) = f22;
-    F(0x90) = !mode && GT4_F32(car + 0x5e0) != 0 ? one : 0; /* 00354EB0: nitrous */
+    F(0x90) = !mode && GT4C_F32(car_p, 0x5e0) != 0 ? one : 0; /* 00354EB0: nitrous */
     F(0x94) = one;
     /* +0x6B4..+0x718: backfire, one of two at random (00579358 & 1),
        when the car model posts it (003B6B78: the interface +0x64, read
@@ -385,7 +394,7 @@ void gt4_car_sound_frame_build(gt4_car_sound_frame *frame, gt4_car_sound_state *
     }
     F(0x2bc) = b;
     F(0x2c8) =
-        !mode && GT4_U8(GT4_U32(car + 0x10) + 0x32) == 3 ? GT4_F32(car + 0x78c) : 0; /* 00355950 */
+        !mode && GT4_U8(GT4C_U32(car_p, 0x10) + 0x32) == 3 ? GT4C_F32(car_p, 0x78c) : 0; /* 00355950 */
     F(0x2a0) = level(mode, 3) * GT4_F32(s4 + 0x504);
     if (target && !replay) {
         /* 00350500 -> 00350468: the hit's strength, its class consumed */
@@ -423,10 +432,10 @@ void gt4_car_sound_frame_build(gt4_car_sound_frame *frame, gt4_car_sound_state *
         {
             uint32_t g =
                 (uint32_t)(int32_t)(int8_t)GT4_U8(gt4_car_layout(car) + 0x4c + (uint32_t)w);
-            float t = GT4_F32(car + 0x554), u = one - t;
-            q[0] = GT4_F32(car + 0x950 + g * 12) * t + GT4_F32(car + 0x7b8 + g * 52) * u;
-            q[1] = GT4_F32(car + 0x954 + g * 12) * t + GT4_F32(car + 0x1f0 + g * 0xec) * u;
-            q[2] = GT4_F32(car + 0x958 + g * 12) * t + GT4_F32(car + 0x7c0 + g * 52) * u;
+            float t = GT4C_F32(car_p, 0x554), u = one - t;
+            q[0] = GT4C_F32(car_p, (0x950 + g * 12)) * t + GT4C_F32(car_p, (0x7b8 + g * 52)) * u;
+            q[1] = GT4C_F32(car_p, (0x954 + g * 12)) * t + GT4C_F32(car_p, (0x1f0 + g * 0xec)) * u;
+            q[2] = GT4C_F32(car_p, (0x958 + g * 12)) * t + GT4C_F32(car_p, (0x7c0 + g * 52)) * u;
             q[3] = one;
         }
         transform(cam->view, q);
@@ -666,8 +675,9 @@ static void speaker(gt4_ambient_state *s, int index, uint32_t sp, uint32_t race,
         gate = 0;
         for (uint32_t e = GT4_U32(GT4_U32(race + 0x60) + 0x14); e; e = GT4_U32(e + 0x10)) {
             uint32_t car = GT4_U32(e + 0x18);
-            float t = GT4_F32(car + 0x554);
-            float p = GT4_F32(car + 0x99c) * t + GT4_F32(car + 0x5a8) * (one - t); /* 003447C8 */
+            uint8_t *car_p = gt4_car_host(car);
+            float t = GT4C_F32(car_p, 0x554);
+            float p = GT4C_F32(car_p, 0x99c) * t + GT4C_F32(car_p, 0x5a8) * (one - t); /* 003447C8 */
             if (!wrap) {
                 if (first <= p && p <= last)
                     gate = gate + w;
@@ -885,10 +895,11 @@ void gt4_car_backfire_init(gt4_car_backfire *s)
 }
 void gt4_car_backfire_step(gt4_car_backfire *s, uint32_t car, float dt)
 {
+    uint8_t *car_p = gt4_car_host(car);
     if (!s || !car)
         return;
     /* 003F33A8 +8..1c: existing physical signal and authored engine rate. */
-    float rate = (int8_t)GT4_U8(car + 0x6c4) == 1 ? GT4_F32(GT4_U32(car + 0x10) + 0x10dc) : 0;
+    float rate = (int8_t)GT4C_U8(car_p, 0x6c4) == 1 ? GT4_F32(GT4C_U32(car_p, 0x10) + 0x10dc) : 0;
     uint32_t prior;
     memcpy(&prior, s->b + 0x60, 4);
     uint32_t on = K(0x3dcccccc) < rate, fire = on && !prior;

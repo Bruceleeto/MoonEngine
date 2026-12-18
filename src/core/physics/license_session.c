@@ -68,7 +68,8 @@ void gt4_license_fail(uint32_t c, uint32_t car, int reason)
    economy, not velocity. Same constants and operation order as clutch.c. */
 static int32_t economy(uint32_t car)
 {
-    float d = GT4_F32(car + CAR_ECONOMY_DIST), fuel = GT4_F32(car + CAR_ECONOMY_FUEL), v;
+    uint8_t *car_p = gt4_car_host(car);
+    float d = GT4C_F32(car_p, CAR_ECONOMY_DIST), fuel = GT4C_F32(car_p, CAR_ECONOMY_FUEL), v;
     uint32_t unit = GT4_U32(0x6244e8);
     if (unit == 1)
         fuel = fuel * K(0x3e874251u);
@@ -115,15 +116,17 @@ void gt4_session_best(uint32_t c, uint32_t i, uint32_t elapsed)
 /* func_0035E740: gap against the best recorded attempt. */
 static void gap(uint32_t c, uint32_t car, uint32_t t)
 {
+    uint8_t *car_p = gt4_car_host(car);
     uint32_t r = GT4_U32(c);
-    if (!GT4_U8(c + CONDUCTOR_FIELD_DRIVING_MODE) && !GT4_U8(car + CAR_FIELD_UNK_5B7) &&
+    if (!GT4_U8(c + CONDUCTOR_FIELD_DRIVING_MODE) && !GT4C_U8(car_p, CAR_FIELD_UNK_5B7) &&
         GT4_U32(r + 0x968) != NONE)
-        gt4_race_gap(r, GT4_U8(car + CAR_PLAYER), t - GT4_U32(r + 0x968));
+        gt4_race_gap(r, GT4C_U8(car_p, CAR_PLAYER), t - GT4_U32(r + 0x968));
 }
 /* func_003F8AB0: elapsed time thresholds include zero at indices 0/4;
    1/2/3 are gold/silver/bronze (003C0B88 -> 00447670/B0/F0). */
 void gt4_license_finish(uint32_t c, uint32_t car, uint32_t elapsed)
 {
+    uint8_t *car_p = gt4_car_host(car);
     uint32_t r = GT4_U32(c), b = car + CAR_POSITION;
     gt4_car_finish_drive(car, gt4_license_finish_mode(c, 0));
     if ((int8_t)GT4_U8(b + CAR_BLOCK_DRIVING_CONTROL_MODE) == 2)
@@ -184,19 +187,20 @@ void gt4_license_finish(uint32_t c, uint32_t car, uint32_t elapsed)
     if (!GT4_U8(c + CONDUCTOR_FIELD_ALL_CAR_FINISH) || GT4_U8(c + CONDUCTOR_FIELD_RULE_KIND) == 6)
         gap(c, car, elapsed);
     gt4_race_lap_event(c, GT4_U8(b + CAR_BLOCK_PLAYER), 1, elapsed,
-                       GT4_U8(car + CAR_FIELD_UNK_5B7));
+                       GT4C_U8(car_p, CAR_FIELD_UNK_5B7));
 }
 /* func_003F91F0: every wheel on surface bit 4, velocity length <= 1 km/h. */
 int gt4_license_stop(uint32_t car, float *fraction)
 {
+    uint8_t *car_p = gt4_car_host(car);
     uint32_t n = GT4_U8(gt4_car_layout(car) + LAYOUT_WHEELS), last = 0;
     *fraction = 0;
     for (uint32_t i = 0; i < n; i++)
-        if (GT4_U8(car + 0x7eb + i * 0x34) & 4)
+        if (GT4C_U8(car_p, (0x7eb + i * 0x34)) & 4)
             last++;
     if (last < n)
         return 0;
-    float x = GT4_F32(car + CAR_VELOCITY), y = GT4_F32(car + 0x64c), z = GT4_F32(car + 0x650);
+    float x = GT4C_F32(car_p, CAR_VELOCITY), y = GT4C_F32(car_p, 0x64c), z = GT4C_F32(car_p, 0x650);
     float v = shz_sqrtf(shz_fabsf((x * x + y * y) + z * z)), limit = K(0x3e8e38e3u);
     if (limit < v)
         return 0;
@@ -221,16 +225,18 @@ int gt4_license_wait(uint32_t c, int advance)
    Wall contacts use mass; other cars additionally use 0035FBC8's classes. */
 void gt4_license_collision(uint32_t c, uint32_t car, uint32_t kind, uint32_t detail, float force)
 {
+    uint8_t *car_p = gt4_car_host(car);
     static const uint8_t cls[16] = {2, 1, 1, 2, 3, 4, 4, 3, 1, 1, 1, 3, 4, 4, 4, 3};
     uint32_t b = car + CAR_POSITION, threshold = 255;
+    uint8_t *b_p = (uint8_t *)gt4_ptr(b);
     float f = 0;
     int hit = 0;
-    if ((int8_t)GT4_U8(b + CAR_BLOCK_DRIVING_CONTROL_MODE) ||
-        GT4_U8(b + CAR_BLOCK_PIT_LANE_STATE) || GT4_U8(b + CAR_BLOCK_FINISH_DRIVE_STARTED))
+    if ((int8_t)GT4C_U8(b_p, CAR_BLOCK_DRIVING_CONTROL_MODE) ||
+        GT4C_U8(b_p, CAR_BLOCK_PIT_LANE_STATE) || GT4C_U8(b_p, CAR_BLOCK_FINISH_DRIVE_STARTED))
         return;
     if (kind == 0) {
         threshold = GT4_U8(c + CONDUCTOR_FIELD_UNK_F861);
-        f = force / GT4_F32(GT4_U32(car + CAR_PARAMS) + 0x48);
+        f = force / GT4_F32(GT4C_U32(car_p, CAR_PARAMS) + 0x48);
     } else if (kind == 1 && (detail < 16 ? cls[detail] : 4) < 3) {
         threshold = GT4_U8(c + CONDUCTOR_FIELD_UNK_F860);
         f = force * K(0x42c80000u);
@@ -245,15 +251,17 @@ void gt4_license_collision(uint32_t c, uint32_t car, uint32_t kind, uint32_t det
     if (!threshold || (threshold != 255 && (int32_t)f >= (int32_t)threshold))
         hit = 1;
     if (hit)
-        GT4_U8(b + CAR_BLOCK_UNK_4B3) |= 1;
+        GT4C_U8(b_p, CAR_BLOCK_UNK_4B3) |= 1;
 }
 /* func_003F8D70: per-frame stop, contact, track and leading checks. */
 void gt4_license_evaluate(uint32_t c, uint32_t car)
 {
+    uint8_t *car_p = gt4_car_host(car);
     uint32_t b = car + CAR_POSITION;
-    if (GT4_U8(b + CAR_BLOCK_FINISH_DRIVE_STARTED))
+    uint8_t *b_p = (uint8_t *)gt4_ptr(b);
+    if (GT4C_U8(b_p, CAR_BLOCK_FINISH_DRIVE_STARTED))
         return;
-    uint8_t flags = GT4_U8(b + CAR_BLOCK_UNK_4B3);
+    uint8_t flags = GT4C_U8(b_p, CAR_BLOCK_UNK_4B3);
     int kind = GT4_U8(c + CONDUCTOR_FIELD_RULE_KIND);
     float fraction;
     if (flags & 2) {
@@ -272,21 +280,21 @@ void gt4_license_evaluate(uint32_t c, uint32_t car)
         uint32_t t = (GT4_U32(c + CONDUCTOR_FIELD_RACE_CLOCK) +
                       (uint32_t)(int32_t)(fraction * K(0x42480000u))) /
                          3 -
-                     GT4_U32(b + CAR_BLOCK_LAP_TIMING_REFERENCE);
+                     GT4C_U32(b_p, CAR_BLOCK_LAP_TIMING_REFERENCE);
         /* Replay timed-point buffers (00359C10) are owned by the replay
            recorder; native sessions currently have race+0xe0 = 0. */
         gt4_license_finish(c, car, t);
         return;
     }
-    if (kind == 6 && (int8_t)GT4_U8(car + CAR_FIELD_POSITION) == 1)
+    if (kind == 6 && (int8_t)GT4C_U8(car_p, CAR_FIELD_POSITION) == 1)
         gt4_license_fail(c, car, 6);
     int limit = GT4_U8(c + CONDUCTOR_FIELD_UNK_F85E);
     uint32_t t = (GT4_U32(c + CONDUCTOR_FIELD_RACE_CLOCK) + 50) / 3 -
-                 GT4_U32(b + CAR_BLOCK_LAP_TIMING_REFERENCE);
+                 GT4C_U32(b_p, CAR_BLOCK_LAP_TIMING_REFERENCE);
     if (limit > 0 && limit == (int16_t)GT4_U16(c + CONDUCTOR_FIELD_UNK_1003C))
         gt4_license_finish(c, car, t);
-    if (GT4_U8(c + 0xf85c) && !GT4_U8(b + CAR_BLOCK_PLAYER)) {
-        if (GT4_U8(b + CAR_BLOCK_UNK_4AF) == 1)
+    if (GT4_U8(c + 0xf85c) && !GT4C_U8(b_p, CAR_BLOCK_PLAYER)) {
+        if (GT4C_U8(b_p, CAR_BLOCK_UNK_4AF) == 1)
             gt4_license_wait(c, 1);
         else
             GT4_U16(c + CONDUCTOR_FIELD_UNK_1003E) = 0;

@@ -52,64 +52,67 @@ static struct feel feel_term(uint32_t flags, uint32_t curves, int cls, float a, 
 
 void gt4_car_surface_feel(uint32_t car)
 {
+    uint8_t *car_p = gt4_car_host(car);
     uint32_t layout = gt4_car_layout(car);
+    uint8_t *layout_p = (uint8_t *)gt4_ptr(layout);
     float total = 0, wear;
 
-    for (int i = 0; i < GT4_U8(layout + LAYOUT_WHEELS); i++) {
+    for (int i = 0; i < GT4C_U8(layout_p, LAYOUT_WHEELS); i++) {
         uint32_t w = gt4_car_wheel(car, i);
+        uint8_t *w_p = (uint8_t *)gt4_ptr(w);
         uint8_t kind;
         int cls;
         float slip, along, across, sa, ca, t;
 
-        if (GT4_F32(w + WHEEL_LOAD) != 0) {
-            GT4_U8(w + WHEEL_CONTACT_TIMER) = 6;
-        } else if (GT4_U8(w + WHEEL_CONTACT_TIMER)) {
-            GT4_U8(w + WHEEL_CONTACT_TIMER) = GT4_U8(w + WHEEL_CONTACT_TIMER) - 1;
+        if (GT4C_F32(w_p, WHEEL_LOAD) != 0) {
+            GT4C_U8(w_p, WHEEL_CONTACT_TIMER) = 6;
+        } else if (GT4C_U8(w_p, WHEEL_CONTACT_TIMER)) {
+            GT4C_U8(w_p, WHEEL_CONTACT_TIMER) = GT4C_U8(w_p, WHEEL_CONTACT_TIMER) - 1;
         }
-        if (!GT4_U8(w + WHEEL_CONTACT_TIMER)) {
-            GT4_F32(w + WHEEL_BC) = 0;
-            GT4_F32(w + WHEEL_B8) = ONE;
-            GT4_F32(w + WHEEL_B4) = 0;
+        if (!GT4C_U8(w_p, WHEEL_CONTACT_TIMER)) {
+            GT4C_F32(w_p, WHEEL_BC) = 0;
+            GT4C_F32(w_p, WHEEL_B8) = ONE;
+            GT4C_F32(w_p, WHEEL_B4) = 0;
             continue;
         }
-        kind = GT4_U8(w + WHEEL_SURFACE);
+        kind = GT4C_U8(w_p, WHEEL_SURFACE);
         cls = surface_class(kind);
 
-        slip = GT4_F32(w + WHEEL_SLIP);
+        slip = GT4C_F32(w_p, WHEEL_SLIP);
         if (slip < 0)
             slip = -slip;
-        sa = gt4_cosf(GT4_F32(w + WHEEL_STEER));
-        ca = gt4_sinf(GT4_F32(w + WHEEL_STEER));
-        along = sa * GT4_F32(w + WHEEL_VEL_Y) + ca * GT4_F32(w + WHEEL_VEL_X);
+        sa = gt4_cosf(GT4C_F32(w_p, WHEEL_STEER));
+        ca = gt4_sinf(GT4C_F32(w_p, WHEEL_STEER));
+        along = sa * GT4C_F32(w_p, WHEEL_VEL_Y) + ca * GT4C_F32(w_p, WHEEL_VEL_X);
         if (along < 0)
             along = -along;
         {
-            float s2 = gt4_cosf(GT4_F32(w + WHEEL_STEER)), c2 = gt4_sinf(GT4_F32(w + WHEEL_STEER));
+            float s2 = gt4_cosf(GT4C_F32(w_p, WHEEL_STEER)), c2 = gt4_sinf(GT4C_F32(w_p, WHEEL_STEER));
             int neg;
-            across = s2 * GT4_F32(w + WHEEL_VEL_X) - c2 * GT4_F32(w + WHEEL_VEL_Y);
+            across = s2 * GT4C_F32(w_p, WHEEL_VEL_X) - c2 * GT4C_F32(w_p, WHEEL_VEL_Y);
             neg = across < 0;
-            across = across - GT4_F32(w + WHEEL_SPIN);
+            across = across - GT4C_F32(w_p, WHEEL_SPIN);
             if (neg)
                 across = -across;
         }
-        t = GT4_F32(w + WHEEL_38);
+        t = GT4C_F32(w_p, WHEEL_38);
 
         if (kind == 1 || kind == 10 || kind == 11 || kind == 21) {
             /* loose surfaces */
-            float load = GT4_F32(w + WHEEL_LOAD) / K(0x45191fffu) - K(0x3e800000u); /* 2450 N */
-            float spin = GT4_F32(w + WHEEL_SPIN), k;
+            float load = GT4C_F32(w_p, WHEEL_LOAD) / K(0x45191fffu) - K(0x3e800000u); /* 2450 N */
+            float spin = GT4C_F32(w_p, WHEEL_SPIN), k;
             load = gt4_select(load < 0, 0.0f, gt4_select(ONE < load, ONE, load));
             if (spin < 0)
                 spin = -spin;
             k = (spin - K(0x3fb1c71bu)) * K(0x3e1374bdu);
             k = gt4_select(k < 0, 0.0f, gt4_select(ONE < k, ONE, k));
-            GT4_F32(w + WHEEL_B4) = k * load * GT4_F32(LOOSE_SURFACE);
+            GT4C_F32(w_p, WHEEL_B4) = k * load * GT4_F32(LOOSE_SURFACE);
             if (spin <= GT4_F32(LOOSE_SURFACE + 4))
-                GT4_F32(w + WHEEL_B8) = GT4_F32(LOOSE_SURFACE + 8);
+                GT4C_F32(w_p, WHEEL_B8) = GT4_F32(LOOSE_SURFACE + 8);
             else if (GT4_F32(LOOSE_SURFACE + 0xc) <= spin)
-                GT4_F32(w + WHEEL_B8) = GT4_F32(LOOSE_SURFACE + 0x10);
+                GT4C_F32(w_p, WHEEL_B8) = GT4_F32(LOOSE_SURFACE + 0x10);
             else
-                GT4_F32(w + WHEEL_B8) =
+                GT4C_F32(w_p, WHEEL_B8) =
                     GT4_F32(LOOSE_SURFACE + 8) +
                     (spin - GT4_F32(LOOSE_SURFACE + 4)) *
                         (GT4_F32(LOOSE_SURFACE + 0x10) - GT4_F32(LOOSE_SURFACE + 8)) /
@@ -117,26 +120,26 @@ void gt4_car_surface_feel(uint32_t car)
         } else {
             uint32_t e = SURFACE_CURVES + cls * 0x84 + 0x4c;
             struct feel f = feel_term(SURFACE_FLAGS + cls * 40, SURFACE_CURVES, cls, along, slip,
-                                      across, t, GT4_F32(w + WHEEL_40));
+                                      across, t, GT4C_F32(w_p, WHEEL_40));
             float v = f.value, v2;
             int settled = 0;
             if (0 < f.above)
                 v = v + f.above * GT4_F32(e + 0x14);
             if (v != 0)
                 v = v + GT4_F32(e + 0xc);
-            if (GT4_F32(w + WHEEL_B4) == GT4_F32(e + 0xc) && v != GT4_F32(e + 0xc))
+            if (GT4C_F32(w_p, WHEEL_B4) == GT4_F32(e + 0xc) && v != GT4_F32(e + 0xc))
                 settled = 1;
-            GT4_F32(w + WHEEL_B4) = v;
+            GT4C_F32(w_p, WHEEL_B4) = v;
 
             e = SURFACE_CURVES + 0x210 + cls * 0x84 + 0x4c;
             f = feel_term(SURFACE_FLAGS + 0xa0 + cls * 40, SURFACE_CURVES + 0x210, cls, along, slip,
-                          across, t, GT4_F32(w + WHEEL_40));
+                          across, t, GT4C_F32(w_p, WHEEL_40));
             v2 = GT4_F32(e + 0xc) + f.value;
             if (0 < f.above)
                 v2 = v2 + f.above * GT4_F32(e + 0x14);
             if (settled && (i & 1))
                 v2 = v2 * K(0x3f400000u);
-            GT4_F32(w + WHEEL_B8) = v2;
+            GT4C_F32(w_p, WHEEL_B8) = v2;
         }
 
         if (kind == 12)
@@ -144,7 +147,7 @@ void gt4_car_surface_feel(uint32_t car)
         {
             uint32_t e = SURFACE_CURVES + 0x420 + cls * 0x84 + 0x4c;
             struct feel f = feel_term(SURFACE_FLAGS + 0x140 + cls * 40, SURFACE_CURVES + 0x420, cls,
-                                      along, slip, across, t, GT4_F32(w + WHEEL_40));
+                                      along, slip, across, t, GT4C_F32(w_p, WHEEL_40));
             float v = f.value;
             if (0 < f.above)
                 v = v + f.above * GT4_F32(e + 0x14);
@@ -154,7 +157,7 @@ void gt4_car_surface_feel(uint32_t car)
                 v = v + GT4_F32(e + 0xc);
             if (ONE < v)
                 v = ONE;
-            GT4_F32(w + WHEEL_BC) = v;
+            GT4C_F32(w_p, WHEEL_BC) = v;
             if (cls)
                 total = total + v;
         }
@@ -162,16 +165,16 @@ void gt4_car_surface_feel(uint32_t car)
 
     /* func_0034C968: session byte (0xff = none); none or zero = four times the wear */
     {
-        uint8_t s = GT4_U8(GT4_U32(car + CAR_SESSION) + CONDUCTOR_FIELD_UNK_10000 - 0x3423);
+        uint8_t s = GT4_U8(GT4C_U32(car_p, CAR_SESSION) + CONDUCTOR_FIELD_UNK_10000 - 0x3423);
         if (s == 0xff || s == 0)
             total = total * K(0x40800000u);
     }
-    wear = total * K(0x3a03126eu) * GT4_F32(car + CAR_DT); /* 0.0005 */
+    wear = total * K(0x3a03126eu) * GT4C_F32(car_p, CAR_DT); /* 0.0005 */
     /* func_003438C8 */
-    if (!GT4_U8(car + CAR_ENGINE_WEAR + 0x14)) {
-        float v = GT4_F32(car + CAR_ENGINE_WEAR + 0xc) + wear;
-        GT4_F32(car + CAR_ENGINE_WEAR + 0xc) = v;
+    if (!GT4C_U8(car_p, (CAR_ENGINE_WEAR + 0x14))) {
+        float v = GT4C_F32(car_p, (CAR_ENGINE_WEAR + 0xc)) + wear;
+        GT4C_F32(car_p, (CAR_ENGINE_WEAR + 0xc)) = v;
         if (K(0x3f4ccccc) < v)
-            GT4_F32(car + CAR_ENGINE_WEAR + 0xc) = K(0x3f4ccccc);
+            GT4C_F32(car_p, (CAR_ENGINE_WEAR + 0xc)) = K(0x3f4ccccc);
     }
 }
