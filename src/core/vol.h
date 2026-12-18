@@ -26,6 +26,9 @@ size_t gt4_vol_count(const gt4_vol *v);
 uint8_t *gt4_vol_read(gt4_vol *v, const char *path, size_t *size);
 /* The volume's own copy, no mod overlay (make assets). */
 uint8_t *gt4_vol_read_disc(gt4_vol *v, const char *path, size_t *size);
+/* Where a folder copy's file is on the host, to read parts of it; 0 when the
+   volume is a disc image. */
+int gt4_vol_host_path(gt4_vol *v, const char *path, char *out, size_t cap);
 
 /* The mod source (docs/vulcan4/MODS-DESIGN.md): with MOON_OVERLAY set to a
    ';'-separated list of folders, the first folder holding <path> is served

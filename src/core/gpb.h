@@ -18,6 +18,11 @@ const uint8_t *gpb_find(const uint8_t *pkg, size_t pkg_size, const char *name, s
    inflated. Free with free(). */
 uint8_t *gpb_load(const uint8_t *pkg, size_t pkg_size, const char *name, size_t *size);
 
+/* A package opened for its index alone: the pairs and names stay in memory,
+   gpb_load reads an asset from the file at `path`. For the calls here it
+   stands for the whole package, but gpb_find's pointer is only good as a yes. */
+uint8_t *gpb_open_index(const char *path, size_t *size);
+
 /* Number of assets, and the name of asset i (or NULL). */
 int gpb_count(const uint8_t *pkg, size_t pkg_size);
 const char *gpb_name(const uint8_t *pkg, size_t pkg_size, int i);

@@ -290,6 +290,9 @@ void gt4_sound_gain(gt4_sound *s, float gain)
 }
 int gt4_sound_play(gt4_sound *s, const char *name)
 {
+#ifdef MOON_DC /* no sound yet, and mixing an effect takes 6 MB */
+    return 1;
+#endif
     unsigned count = u32(s->names + 12);
     if (count > (s->names_size - 16) / 8)
         return 0;

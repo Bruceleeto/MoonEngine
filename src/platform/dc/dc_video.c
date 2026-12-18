@@ -6,6 +6,7 @@
  */
 #include <dc/pvr.h>
 #include <dc/video.h>
+#include <malloc.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -174,8 +175,8 @@ static void run_script(void)
         }
         if (f)
             fclose(f);
-        printf("script: %s frame %d, %u KB VRAM free\n", path, frames_presented,
-               (unsigned)(pvr_mem_available() / 1024));
+        printf("script: %s frame %d, %u KB VRAM free, %u KB heap used\n", path, frames_presented,
+               (unsigned)(pvr_mem_available() / 1024), (unsigned)(mallinfo().uordblks / 1024));
     }
 }
 

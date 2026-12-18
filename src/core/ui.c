@@ -326,6 +326,18 @@ const char *ui_root_name(const ui_project *p, int i)
     return p && i >= 0 && i < p->nroots ? mp_string(p->roots[i], "name") : "";
 }
 
+/* A page's package; on the Dreamcast only its index stays in memory. */
+static uint8_t *read_package(ui_project *p, const char *path, size_t *size)
+{
+#ifdef MOON_DC
+    char file[1400];
+    uint8_t *index = gt4_vol_host_path(p->vol, path, file, sizeof file) ? gpb_open_index(file, size) : NULL;
+    if (index)
+        return index;
+#endif
+    return gt4_vol_read(p->vol, path, size);
+}
+
 static ui_package *package(ui_project *p, int root)
 {
     ui_package *pk = &p->pkgs[root];
@@ -335,7 +347,7 @@ static ui_package *package(ui_project *p, int root)
         pk->name = strdup(rn ? rn : "");
         /* Packages sit next to the project, per language; US for this disc. */
         snprintf(path, sizeof path, "/projects/%s/US/%s.gpb", p->name, pk->name);
-        pk->gpb = gt4_vol_read(p->vol, path, &pk->gpb_size);
+        pk->gpb = read_package(p, path, &pk->gpb_size);
     }
     return pk;
 }
@@ -350,7 +362,7 @@ int ui_load_package(ui_project *p, const char *directory, const char *name)
         if (!strcmp(p->extra[i].name, path))
             return 1;
     size_t size = 0;
-    uint8_t *data = gt4_vol_read(p->vol, path, &size);
+    uint8_t *data = read_package(p, path, &size);
     if (!data)
         return 0;
     ui_package *next = realloc(p->extra, (p->nextra + 1) * sizeof *next);

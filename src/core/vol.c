@@ -689,31 +689,34 @@ uint8_t *gt4_overlay_read(const char *path, size_t *size)
     return NULL;
 }
 
+/* A folder copy's file on the host: the folder, then each name down to it. */
+static int host_path(const gt4_vol *v, const vol_entry *e, char *out, size_t cap)
+{
+    char full[1400], *at = full + sizeof full - 1;
+    *at = 0;
+    for (const vol_entry *p = e; p != v->e; p = &v->e[p->page]) {
+        size_t n = strlen(p->name);
+        if ((size_t)(at - full) < n + 1)
+            return 0;
+        at -= n;
+        memcpy(at, p->name, n);
+        *--at = '/';
+    }
+    int n = snprintf(out, cap, "%s/%s%s", v->source, v->folder == 2 ? "movies" : "vol", at);
+    return n > 0 && (size_t)n < cap;
+}
+int gt4_vol_host_path(gt4_vol *v, const char *path, char *out, size_t cap)
+{
+    const vol_entry *e = v ? lookup(v, path, NULL) : NULL;
+    return e && e->type == 3 && host_path(v, e, out, cap);
+}
+
 /* The disc's own copy. Unchanged from before the mod source existed. */
 static uint8_t *read_entry(gt4_vol *v, const vol_entry *e, size_t *size)
 {
     if (e->type == 3) {
-        /* the path, written from its end: its name, then each folder's */
-        char full[1400], *at = full + sizeof full - 1;
-        const char *top = v->folder == 2 ? "movies" : "vol";
-        size_t n;
-        *at = 0;
-        for (const vol_entry *p = e; p != v->e; p = &v->e[p->page]) {
-            n = strlen(p->name);
-            if ((size_t)(at - full) < n + 1)
-                return NULL;
-            at -= n;
-            memcpy(at, p->name, n);
-            *--at = '/';
-        }
-        n = strlen(v->source) + 1 + strlen(top);
-        if ((size_t)(at - full) < n)
-            return NULL;
-        at -= n;
-        memcpy(at, v->source, strlen(v->source));
-        at[strlen(v->source)] = '/';
-        memcpy(at + strlen(v->source) + 1, top, strlen(top));
-        return read_host_file(at, size);
+        char full[1400];
+        return host_path(v, e, full, sizeof full) ? read_host_file(full, size) : NULL;
     }
     uint8_t *out = malloc(e->size ? e->size : 1);
     if (!out)
