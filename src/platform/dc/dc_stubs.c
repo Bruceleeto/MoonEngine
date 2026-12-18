@@ -151,21 +151,6 @@ sdl_movie * sdl_movie_open(const uint8_t *data, size_t size, int interlace, int 
                           int audio_track) { return NULL; }
 int sdl_movie_ready(sdl_movie *m) { return 0; }
 void sdl_movie_release_texture(sdl_movie *m) {}
-const char * showroom_caption(showroom *s) { return NULL; }
-void showroom_close(showroom *s) {}
-void showroom_color(showroom *s, int delta) {}
-int showroom_color_index(showroom *s) { return 0; }
-int showroom_draw(showroom *s, const char *code, float dt) { return 0; }
-int showroom_draw_face(showroom *s, const char *code, float dt, const showroom_face *face) { return 0; }
-void showroom_hide(showroom *s) {}
-showroom * showroom_open(const char *disc) { return NULL; }
-showroom * showroom_open_studio(const char *disc) { return NULL; }
-int showroom_prepare(showroom *s, const char *code) { return 0; }
-void showroom_service_channels(showroom_face *face, const struct gt4_mot1 *motion, float time) {}
-void showroom_set_color(showroom *s, int index) {}
-void showroom_set_selection(showroom *s, const char *code, int index) {}
-void showroom_set_wheel(showroom *s, const char *wheel) {}
-void showroom_set_wing(showroom *s, const char *wing) {}
 void video_ambient_occlusion(int enabled) {}
 void video_begin_scene(void) {}
 uint64_t video_bench_finish_ns(void) { return 0; }

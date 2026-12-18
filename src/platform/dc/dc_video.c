@@ -146,6 +146,15 @@ int dc_video_take_lists(void)
     return 1;
 }
 
+void dc_video_scene(void)
+{
+    if (!in_frame)
+        return;
+    open_2d();
+    dc_render_translucent();
+    last_hdr = NULL;
+}
+
 /* Menu tests: /pc/shots/menu.txt holds lines "<ms> shot" and "<ms> key
    <keycode>", in order, from the first frame; shots go to
    /pc/shots/menu_<count>.ppm, "<ms> wait <page>" waits for a page and counts

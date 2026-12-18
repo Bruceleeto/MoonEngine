@@ -321,6 +321,8 @@ typedef struct {
 } cv;
 
 static float depth_scale, focal, focal_y;
+/* the lens's centre on the screen, and how far the screen reaches from it */
+static float centre_x = 320, centre_y = 240, half_w = 320, half_h = 240;
 static dc_stats *st;
 static const pvr_poly_hdr_t *last_hdr;
 
@@ -334,7 +336,9 @@ typedef struct {
     int n;
     float dir[4][3], half[4][3], ambient[3], diffuse[4][3], specular[4][3], limit;
     float eye[3], rot[9], env_color[2];
-    dc_tex *env;
+    dc_tex *env[4]; /* the maps, added by their weights */
+    float env_weight[4];
+    int nenv;
 } model_light;
 
 #define BATCH 64
@@ -350,12 +354,24 @@ static void flush(void)
     nbatch = 0;
 }
 
+static int one_list; /* dc_render_translucent */
+/* A menu car's floor shadow is all at one depth, between the room's and the
+   car's, and only what is nearer passes: where the flattened car lies over
+   itself it darkens the floor once. 0: not a shadow. */
+static float flat_z;
 static void header(const pvr_poly_hdr_t *h)
 {
     if (h == last_hdr)
         return;
     flush();
-    pvr_prim(h, sizeof *h);
+    if (one_list) { /* every header must name the list it goes to */
+        pvr_poly_hdr_t to = *h;
+        to.cmd = (to.cmd & ~(7u << 24)) | (uint32_t)PVR_LIST_TR_POLY << 24;
+        if (flat_z > 0)
+            to.mode1 = (to.mode1 & ~(7u << 29)) | (uint32_t)PVR_DEPTHCMP_GREATER << 29;
+        pvr_prim(&to, sizeof to);
+    } else
+        pvr_prim(h, sizeof *h);
     last_hdr = h;
 }
 
@@ -364,9 +380,9 @@ static void emit(const cv *c, int eol)
     pvr_vertex_t *o = &batch[nbatch++];
     float iz = 1.0f / c->z;
     o->flags = eol ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
-    o->x = 320.0f + focal * c->x * iz;
-    o->y = 240.0f - focal_y * c->y * iz;
-    o->z = iz * depth_scale;
+    o->x = centre_x + focal * c->x * iz;
+    o->y = centre_y - focal_y * c->y * iz;
+    o->z = flat_z > 0 ? flat_z : iz * depth_scale;
     o->u = c->u;
     o->v = c->v;
     o->argb = c->argb;
@@ -436,13 +452,14 @@ static int box_visible(const dcm_group *g, const float m[12])
         float y = m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7];
         float z = m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11];
         float sx = focal * x, sy = focal_y * y;
-        all &= (uint32_t)((sx < -320 * z) | (sx > 320 * z) << 1 | (sy > 240 * z) << 2 |
-                          (sy < -240 * z) << 3 | (z < NEAR_CLIP) << 4 | (z > FAR_CLIP) << 6);
+        all &= (uint32_t)((sx < -half_w * z) | (sx > half_w * z) << 1 | (sy > half_h * z) << 2 |
+                          (sy < -half_h * z) << 3 | (z < NEAR_CLIP) << 4 | (z > FAR_CLIP) << 6);
     }
     return !all;
 }
 
 static int set_fog; /* the set being drawn stands in the haze (not the sky) */
+static float set_bright = 1, set_opacity = 1; /* a room over another */
 static int set_part, set_lamps; /* a car's part (-1: the whole set), the lamps it hides */
 
 static float dot(const float *a, const float *b)
@@ -489,7 +506,7 @@ static void light_vertex(cv *o, const int8_t nb[4], const dcm_mat *k, const mode
 /* The reflection layer (VU1 0x215): the view ray mirrored on the normal
    looks the surroundings up; brighter toward the outline. */
 static void reflect_vertex(cv *o, const dcm_vert *v, const int8_t nb[4], const dcm_mat *k,
-                           const model_light *l)
+                           const model_light *l, float weight)
 {
     float n[3] = {nb[0] / 127.0f, nb[1] / 127.0f, nb[2] / 127.0f};
     float i[3] = {v->x - l->eye[0], v->y - l->eye[1], v->z - l->eye[2]}, r[3], w[3], c[3];
@@ -517,7 +534,7 @@ static void reflect_vertex(cv *o, const dcm_vert *v, const int8_t nb[4], const d
     o->v = 0.5f + 0.5f * p[1];
     float b = l->env_color[0] + l->env_color[1] * (s < 0 ? s : 0);
     for (int j = 0; j < 3; j++)
-        c[j] = k->diffuse[j] * b;
+        c[j] = k->diffuse[j] * b * weight;
     o->argb = pack(c, o->argb);
 }
 
@@ -556,11 +573,12 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                 o->argb = pack(col, (uint32_t)(a > 255.0f ? 255.0f : a) << 24);
             }
             float sx = focal * o->x, sy = focal_y * o->y, z = o->z;
-            o->oc = (uint32_t)((sx < -320 * z) | (sx > 320 * z) << 1 | (sy > 240 * z) << 2 |
-                               (sy < -240 * z) << 3 | (z < NEAR_CLIP) << 4 |
+            o->oc = (uint32_t)((sx < -half_w * z) | (sx > half_w * z) << 1 | (sy > half_h * z) << 2 |
+                               (sy < -half_h * z) << 3 | (z < NEAR_CLIP) << 4 |
                                (fabsf(sx) > 4096 * z || fabsf(sy) > 4096 * z) << 5);
         }
         cv *sv = buf;
+        int map = 0; /* a reflection strip comes round once for each map */
         for (unsigned si = 0; si < g->nstrips; si++) {
             const dcm_strip *s = &d->s[g->first_strip + si];
             int n = s->len;
@@ -571,7 +589,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
             dc_tex *t = s->tex >= 0 && s->tex < c->ntex ? &c->tex[s->tex] : NULL;
             int env = s->flags & DCM_STRIP_ENV, cull = (s->flags & DCM_STRIP_CULL) != 0;
             if (env) {
-                t = light ? light->env : NULL;
+                t = light && map < light->nenv ? light->env[map] : NULL;
                 if (!t || !s->mat) {
                     sv += n;
                     continue;
@@ -582,7 +600,8 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                 unsigned at = (unsigned)(sv - buf);
                 for (int j = 0; j < n; j++)
                     if (env)
-                        reflect_vertex(&sv[j], &v[at + j], d->nrm[g->first_vert + at + j], k, light);
+                        reflect_vertex(&sv[j], &v[at + j], d->nrm[g->first_vert + at + j], k, light,
+                                       light->env_weight[map]);
                     else
                         light_vertex(&sv[j], d->nrm[g->first_vert + at + j], k, light);
             }
@@ -606,7 +625,15 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                         sv[j].argb = (sv[j].argb & 0xffffffu) | a << 24;
                 }
             }
-            header(strip_header(t && t->vram ? t : &untextured, pass, src, dst, cull));
+            if (set_bright != 1 || set_opacity != 1)
+                for (int j = 0; j < n; j++) {
+                    float c[3];
+                    for (int k = 0; k < 3; k++)
+                        c[k] = (float)(sv[j].argb >> (16 - 8 * k) & 255) * set_bright / 255.0f;
+                    sv[j].argb = pack(c, (uint32_t)((float)(sv[j].argb >> 24) * set_opacity) << 24);
+                }
+            header(strip_header(t && t->vram ? t : &untextured, set_opacity != 1 ? PASS_TR : pass, src,
+                                dst, cull));
             fog_mode = !set_fog || fog_near <= 0 ? FOG_OFF
                        : pass == PASS_TR && dst == PVR_BLEND_ONE ? FOG_FADE
                        : t && t->vram ? FOG_OFFSET : FOG_MIX;
@@ -634,6 +661,11 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                     emit(&sv[j + i], i == count - 1);
                 j = k + 1;
             }
+            if (env && ++map < light->nenv) {
+                si--;
+                continue;
+            }
+            map = 0;
             sv += n;
         }
     }
@@ -649,7 +681,7 @@ typedef struct {
     float m[12], depth_scale;
     int light; /* lights[]'s index, -1 unlit */
     int is_shadow, part, lamps;
-    float shadow[4];
+    float shadow[4], bright, opacity;
 } queued;
 static model_light lights[64];
 static int nlights;
@@ -668,6 +700,7 @@ static void enqueue(const dc_course *c, const dc_set *d, const float m[12], floa
     q->light = -1;
     q->is_shadow = q->lamps = 0;
     q->part = -1;
+    q->bright = q->opacity = 1;
 }
 
 void dc_render_begin(const dc_cam *cam, dc_stats *stats)
@@ -688,6 +721,26 @@ void dc_render_begin(const dc_cam *cam, dc_stats *stats)
     }
     nqueue = nlights = 0;
     fog_near = 0;
+    dc_render_viewport(320, 240);
+}
+
+void dc_render_viewport(float x, float y)
+{
+    centre_x = x;
+    centre_y = y;
+    half_w = x > 320 ? x : 640 - x;
+    half_h = y > 240 ? y : 480 - y;
+}
+
+void dc_render_room(const dc_course *room, float bright, float opacity)
+{
+    int before = nqueue;
+    if (room && opacity > 0)
+        enqueue(room, &room->set[DCM_WORLD], cam_m, 0.256f); /* behind flat_z */
+    if (nqueue > before) {
+        queue[before].bright = bright;
+        queue[before].opacity = opacity;
+    }
 }
 
 void dc_render_course(const dc_course *c)
@@ -723,6 +776,16 @@ static int road_under(const dc_course *crs, const float pos[3])
     return triangle;
 }
 
+static void add_env(model_light *l, const dc_course *crs, float weight)
+{
+    int env = crs ? crs->light.env_tex : -1;
+    if (env < 0 || env >= crs->ntex || !crs->tex[env].vram || l->nenv == 4 || weight <= 0)
+        return;
+    memcpy(l->env_color, crs->light.env_color, sizeof l->env_color);
+    l->env[l->nenv] = &crs->tex[env];
+    l->env_weight[l->nenv++] = weight;
+}
+
 static void light_model(const dc_course *crs, const r3d_lights *in, const float pos[3],
                         const float rot[9], model_light *l)
 {
@@ -754,10 +817,7 @@ static void light_model(const dc_course *crs, const r3d_lights *in, const float 
             l->half[n][k] = len > 1e-6f ? l->half[n][k] / len : 0;
     }
     l->limit = in->vertex_limit;
-    memcpy(l->env_color, crs->light.env_color, sizeof l->env_color);
-    int env = crs->light.env_tex;
-    if (env >= 0 && env < crs->ntex && crs->tex[env].vram)
-        l->env = &crs->tex[env];
+    add_env(l, crs, 1);
 }
 
 static void enqueue_part(const dc_course *mdl, const dc_course *crs, const r3d_lights *lit, int part,
@@ -783,6 +843,9 @@ static void enqueue_part(const dc_course *mdl, const dc_course *crs, const r3d_l
     }
 }
 
+static void dc_render_parts(const dc_course *mdl, const dc_course *crs, const r3d_lights *lit,
+                            const float pos[3], const float rot[9], const float wheels[4][3],
+                            int brake);
 void dc_render_model(const dc_course *mdl, const dc_course *crs, const float pos[3],
                      const float rot[9], const float wheels[4][3], int brake, float sun, float level)
 {
@@ -792,6 +855,13 @@ void dc_render_model(const dc_course *mdl, const dc_course *crs, const float pos
     r3d_lights found, *lit = NULL;
     if (crs && race_lights_sample(&crs->road, road_under(crs, pos), pos, sun, level, &found))
         lit = &found;
+    dc_render_parts(mdl, crs, lit, pos, rot, wheels, brake);
+}
+
+static void dc_render_parts(const dc_course *mdl, const dc_course *crs, const r3d_lights *lit,
+                            const float pos[3], const float rot[9], const float wheels[4][3],
+                            int brake)
+{
     enqueue_part(mdl, crs, lit, DCM_BODY, pos, rot, brake);
     /* race_view.c's wheel_place: about the hub, lifted; the brake before
        its wheel, steered but not turning */
@@ -870,6 +940,23 @@ void dc_render_shadow(const dc_course *mdl, const dc_course *crs, const float po
     enqueue_shadow(mdl, DCM_GLOW, pos, rot, NULL, none, l->glow_alpha);
 }
 
+void dc_render_show_car(const dc_course *mdl, const r3d_lights *lit, const float pos[3],
+                        const float rot[9], dc_course *const rooms[4], const float weight[4],
+                        const float way[3], float cast, float contact)
+{
+    static const float still[4][3], black[3];
+    int first = nlights;
+    if (!mdl)
+        return;
+    dc_render_parts(mdl, NULL, lit, pos, rot, still, 0);
+    for (int i = first; i < nlights; i++)
+        for (int k = 0; k < 4; k++)
+            add_env(&lights[i], rooms[k], weight[k]);
+    if (way)
+        enqueue_shadow(mdl, DCM_CAST, pos, rot, way, black, cast);
+    enqueue_shadow(mdl, DCM_CONTACT, pos, rot, NULL, black, contact);
+}
+
 const gt4_course *dc_course_road(const dc_course *c)
 {
     return c && c->surface ? &c->road : NULL;
@@ -883,22 +970,41 @@ int dc_course_missing(const dc_course *c)
     return n;
 }
 
+static void header_again(void)
+{
+    flush();
+    last_hdr = NULL;
+}
+
+static void draw_pass(int pass)
+{
+    last_hdr = NULL;
+    for (int i = 0; i < nqueue; i++) {
+        depth_scale = queue[i].depth_scale;
+        set_fog = queue[i].depth_scale != 1.0f;
+        set_part = queue[i].part;
+        set_lamps = queue[i].lamps;
+        set_bright = queue[i].bright;
+        set_opacity = queue[i].opacity;
+        float flat = one_list && queue[i].is_shadow ? 1.0f + 0.01f * (float)i : 0;
+        if (flat != flat_z)
+            header_again();
+        flat_z = flat;
+        draw_set(queue[i].c, queue[i].d, queue[i].m, pass,
+                 queue[i].light >= 0 ? &lights[queue[i].light] : NULL,
+                 queue[i].is_shadow ? queue[i].shadow : NULL);
+    }
+    flush();
+    flat_z = 0;
+    set_bright = set_opacity = 1;
+}
+
 static void draw_lists(int leave_open)
 {
     static const int lists[PASSES] = {PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY};
     for (int pass = 0; pass < PASSES; pass++) {
         pvr_list_begin(lists[pass]);
-        last_hdr = NULL;
-        for (int i = 0; i < nqueue; i++) {
-            depth_scale = queue[i].depth_scale;
-            set_fog = queue[i].depth_scale != 1.0f;
-            set_part = queue[i].part;
-            set_lamps = queue[i].lamps;
-            draw_set(queue[i].c, queue[i].d, queue[i].m, pass,
-                     queue[i].light >= 0 ? &lights[queue[i].light] : NULL,
-                     queue[i].is_shadow ? queue[i].shadow : NULL);
-        }
-        flush();
+        draw_pass(pass);
         if (pass != PASS_TR || !leave_open)
             pvr_list_finish();
     }
@@ -910,6 +1016,16 @@ void dc_render_end(void)
     pvr_scene_begin();
     draw_lists(0);
     pvr_scene_finish();
+}
+
+/* The same headers and passes one after another in the translucent list,
+   which is not sorted (dc_video.c): its depth test works as in the others. */
+void dc_render_translucent(void)
+{
+    one_list = 1;
+    for (int pass = 0; pass < PASSES; pass++)
+        draw_pass(pass);
+    one_list = 0;
 }
 
 void dc_render_lists(void)

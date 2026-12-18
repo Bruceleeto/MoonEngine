@@ -284,6 +284,7 @@ size_t pvr_mem_available(void)
 /* ---- the clock ------------------------------------------------------------ */
 
 static uint64_t now = 1000000000;
+static int frame;
 static uint64_t pass(uint64_t ns)
 {
     return __atomic_add_fetch(&now, ns, __ATOMIC_RELAXED);
@@ -309,6 +310,27 @@ void pvr_scene_begin(void) {}
 int pvr_scene_finish(void)
 {
     pass(16666667);
+    frame++;
+    return 0;
+}
+/* What is sent is only looked over: a bad vertex spoils a real frame.
+   DCSIM_DRAW=<n>: the headers and vertices of frame n to stdout. */
+int pvr_prim(const void *d, size_t n)
+{
+    static int told, shown = -1;
+    if (shown < 0)
+        shown = env("DCSIM_DRAW", 0);
+    for (const uint32_t *w = d; n >= 32; n -= 32, w += 8) {
+        const pvr_vertex_t *v = (const void *)w;
+        int vertex = w[0] >> 29 == 7;
+        if (shown && frame == shown)
+            vertex ? printf("DRAW v%s %.2f %.2f %.5f %.3f %.3f %08x\n", w[0] & 1u << 28 ? "e" : " ",
+                            v->x, v->y, v->z, v->u, v->v, (unsigned)v->argb)
+                   : printf("DRAW h src %u dst %u list %u\n", (unsigned)w[4], (unsigned)w[5], (unsigned)w[6]);
+        if (vertex && !(v->x > -5000 && v->x < 6000 && v->y > -5000 && v->y < 6000 && v->z > 0 &&
+                        v->z < 1e6f) && told++ < 10)
+            printf("DCSIM: frame %d, bad vertex %g %g %g\n", frame, v->x, v->y, v->z);
+    }
     return 0;
 }
 int pvr_get_stats(pvr_stats_t *s)

@@ -1025,6 +1025,8 @@ static void switch_to(gt4_vol *vol, menu **cache, menu **mn, int *proj, char *ne
             ui_cursor_transfer(menu_ui(cache[i]), menu_ui(*mn));
             *mn = cache[i];
 #ifdef MOON_DC
+            if (race_quick_project(i))
+                dc_showroom_release(presentation_cars);
             if (race_quick_project(i) && *proj == 0 && cache[0]) {
                 menu_save_capture(cache[0]);
                 if ((arcade_parked = menu_arcade_park(cache[0]))) {

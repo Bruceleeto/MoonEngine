@@ -4,6 +4,7 @@
 #define MOON_DC_RENDER_H
 
 #include "course.h"
+#include "render3d.h"
 
 typedef struct dc_course dc_course;
 
@@ -44,6 +45,19 @@ void dc_render_end(void);
 /* dc_render_end inside a frame of dc_video.c's: the opaque and cut-out lists
    drawn and closed, the translucent one left open for the 2D over it. */
 void dc_render_lists(void);
+/* The menus' cars, over and under 2D: dc_render_viewport after begin puts the
+   lens on x, y (the car's place on the screen); the showroom's room, drawn
+   at this brightness over what is there; a car under its own lights
+   reflecting the rooms' maps by weight, with its floor shadows (way: where
+   the light goes, cast 0 none). dc_video_scene then draws it all into the
+   open translucent list, in order with the quads before and after it. */
+void dc_render_viewport(float x, float y);
+void dc_render_room(const dc_course *room, float bright, float opacity);
+void dc_render_show_car(const dc_course *model, const r3d_lights *lit, const float pos[3],
+                        const float rot[9], dc_course *const rooms[4], const float weight[4],
+                        const float way[3], float cast, float contact);
+void dc_render_translucent(void);
+void dc_video_scene(void); /* dc_video.c */
 /* vertices and headers sent since it was last set to 0 */
 extern unsigned dc_render_sent;
 /* The course file's other blocks (runway, Env0, camera banks), or NULL. */

@@ -6,6 +6,7 @@ showroom *showroom_open(const char *disc);
 /* The same studio scene with the seamless white room instead of bg.mdl's layers (--studio). */
 showroom *showroom_open_studio(const char *disc);
 void showroom_close(showroom *s);
+void dc_showroom_release(showroom *s); /* MOON_DC: its models out of memory until the next draw */
 void showroom_set_wing(showroom *s, const char *wing);
 void showroom_set_wheel(showroom *s, const char *wheel);
 int showroom_draw(showroom *s, const char *code, float dt);

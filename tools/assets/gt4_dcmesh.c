@@ -978,9 +978,8 @@ static void shade(const gt4_model *m, const gt4_triangle *t, float u, float v, f
    reflection scenery (+0x14) before its reflected sky (+0x5C). The PC draws
    them around each car every frame; here one picture serves the course. */
 enum { ENV_SIZE = 128 };
-static int bake_env(const uint8_t *data, size_t size, const float from[3], const float turn[2], tex1_image *im)
+static int bake_env(gt4_model *scenery, gt4_model *sky, const float from[3], const float turn[2], tex1_image *im)
 {
-    gt4_model *scenery = course_set(data, size, 0x14), *sky = course_set(data, size, 0x5C);
     memset(im, 0, sizeof *im);
     if ((!scenery && !sky) || !(im->rgba = malloc(ENV_SIZE * ENV_SIZE * 4)))
         return 0;
@@ -1371,6 +1370,31 @@ static int unpack_core(const char *data_dir, const char *out, int tables)
     return ok;
 }
 
+/* The menus' showroom: its room under each of its four lightings, and what a
+   car reflects there, as <dir>/studio<n>.dcm (showroom.c's bg.mdl, env.mdl). */
+static int convert_studio(gt4_vol *vol, const char *dir)
+{
+    size_t bn = 0, en = 0;
+    uint8_t *bg = gt4_vol_read(vol, "/menu/select/bg.mdl", &bn);
+    uint8_t *panels = gt4_vol_read(vol, "/menu/select/env.mdl", &en);
+    int ok = bg && panels;
+    for (int i = 0; ok && i < 4; i++) {
+        const float from[3] = {0, 0.6f, 0}, turn[2] = {0, 0};
+        gt4_model *sets[DCM_SETS] = {gt4_model_decode_part(bg, bn, 0, i)};
+        dcm_light light = {.env_color = {1.1f, 1.3f}}; /* 00217058's */
+        tex1_image env = {0};
+        char out[600];
+        snprintf(out, sizeof out, "%s/studio%d.dcm", dir, i);
+        ok = sets[0] && bake_env(gt4_model_decode_part(panels, en, 0, i), NULL, from, turn, &env) &&
+             write_dcm(out, sets, "studio", NULL, &light, &env, NULL, 0, NULL, 0);
+        free(env.rgba);
+        gt4_model_free(sets[0]);
+    }
+    free(bg);
+    free(panels);
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && (!strcmp(argv[2], "--core") || !strcmp(argv[2], "--tables")))
@@ -1389,6 +1413,17 @@ int main(int argc, char **argv)
         mkdir(argv[3], 0755);
         mkdir(tex_dir, 0755);
         int ok = vol && convert_ui(vol, argv[3]);
+        gt4_vol_close(vol);
+        return ok ? 0 : 1;
+    }
+    if (!strcmp(argv[2], "--studio")) {
+        const char *err = NULL;
+        gt4_vol *vol = gt4_vol_open(argv[1], &err);
+        snprintf(tex_dir, sizeof tex_dir, "%s/../tex", argv[3]);
+        mkdir(argv[3], 0755);
+        mkdir(tex_dir, 0755);
+        tex_max = 256;
+        int ok = vol && convert_studio(vol, argv[3]);
         gt4_vol_close(vol);
         return ok ? 0 : 1;
     }
@@ -1504,7 +1539,7 @@ int main(int argc, char **argv)
     if (gt4_course_height(&course, from[0], from[2], from[1] + 5, &ground))
         from[1] = ground;
     from[1] += 0.8f;
-    bake_env(data, size, from, turn, &env);
+    bake_env(course_set(data, size, 0x14), course_set(data, size, 0x5C), from, turn, &env);
     fprintf(stderr, "dcmesh: time zone %u, glow %.2f, reflection %.2f %+.2f, fog %.0f m floor %.2f rgb %.2f %.2f %.2f\n",
             light.time_zone, light.glow_alpha, light.env_color[0], light.env_color[1], light.fog_distance, light.fog_max,
             light.fog_rgb[0], light.fog_rgb[1], light.fog_rgb[2]);

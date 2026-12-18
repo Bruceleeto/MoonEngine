@@ -64,7 +64,7 @@ renderer, and an offline asset converter.
   order), `dc_input.c` is the pad and clock, `dc_platform.c` runs main on a
   1 MB-stack thread, data `/pc`, player's files `/pc/user/` (dcload has no
   mkdir: the Makefile makes the folders). Still do-nothing stubs in
-  `dc_stubs.c`: sound, movies, the showroom (3D cars in menus) and parts of
+  `dc_stubs.c`: sound, movies and parts of
   race_view (split screen, mirrors, Photo Travel, car icons). sh-elf GCC ICE: `MOON_DC_NO_OPT` on the functions that
   hit it. `make dc-race` still builds the drawn race (`main_dc.c`).
 - Dreamcast menu memory: `make assets` writes `pc/dc/ui` (menu images as VQ in
@@ -84,6 +84,14 @@ renderer, and an offline asset converter.
   the translucent list, left open for the 2D (`dc_video_take_lists`: nothing
   2D may be drawn before the scene). Not drawn: driver, smoke, leaves, pit
   crew, assist lines, ghost cars; cars are in their first colour.
+- Dreamcast menu cars: `dc_showroom.c` (the PC's `showroom.c` rewritten): room
+  and reflection maps from `pc/dc/menu/studio<n>.dcm` (`gt4_dcmesh --studio`),
+  cars from `pc/dc/car`. They are drawn into the 2D's open translucent list
+  (`dc_video_scene`), so each header is retagged for that list (a header naming
+  another list blanks the whole frame) and floor shadows sit at one depth
+  (`flat_z`). Not done: paints (a car is always in its first colour), fitted
+  wheels and wings, the floor's mirror image. In the simulator `DCSIM_DRAW=<frame>`
+  prints what a frame sends, and far-off vertices are reported.
 - `make dcsim` (after `make dc`): the Dreamcast's own code as a 32-bit Linux
   program on a simulated heap and VRAM, after iortcw's DCSIM
   (`src/platform/dcsim/`); draws nothing, its clock is its own, so title to race
@@ -160,6 +168,9 @@ renderer, and an offline asset converter.
   buffer is 1 MB. Flycast draws it all; a real Dreamcast would drop polygons.
   Needs distance culling and simpler far models; it is also why the grid runs
   at ~5 fps.
+- Dreamcast VRAM in a race from the menus: ~4.1 of 4.18 MB, so one 128x605
+  menu texture may not fit in the race, nor a few arcade menu images while the
+  race closes ("no VRAM" in the log; depends on the rivals' cars).
 - Guest RAM lookup tax (+32% physics instructions): every `GT4_F32(addr)`
   is shift + table load + test + branch + add before the real load. On the
   in-order SH-4 the extra load stalls, the table competes for the 16 KB

@@ -31,7 +31,7 @@ enum { PVR_UVCLAMP_NONE, PVR_UVCLAMP_V, PVR_UVCLAMP_U, PVR_UVCLAMP_UV };
 enum { PVR_TXRENV_REPLACE, PVR_TXRENV_MODULATE, PVR_TXRENV_DECALALPHA, PVR_TXRENV_MODULATEALPHA };
 enum { PVR_CULLING_NONE, PVR_CULLING_SMALL, PVR_CULLING_CCW, PVR_CULLING_CW };
 enum { PVR_FILTER_NONE, PVR_FILTER_BILINEAR = 2 };
-enum { PVR_DEPTHCMP_GEQUAL = 6, PVR_DEPTHCMP_ALWAYS = 7 };
+enum { PVR_DEPTHCMP_GREATER = 4, PVR_DEPTHCMP_GEQUAL = 6, PVR_DEPTHCMP_ALWAYS = 7 };
 enum { PVR_TXRALPHA_ENABLE, PVR_TXRALPHA_DISABLE, PVR_ALPHA_DISABLE = 0, PVR_ALPHA_ENABLE };
 enum { PVR_DEPTHWRITE_ENABLE, PVR_DEPTHWRITE_DISABLE, PVR_SPECULAR_DISABLE = 0, PVR_SPECULAR_ENABLE };
 enum { PVR_MIPMAP_DISABLE, PVR_MIPMAP_ENABLE, PVR_MIPBIAS_NORMAL = 4, PVR_FOG_TABLE = 0, PVR_FOG_VERTEX };
@@ -56,9 +56,12 @@ int pvr_scene_finish(void);
 int pvr_get_stats(pvr_stats_t *s);
 static inline int pvr_list_begin(int l) { (void)l; return 0; }
 static inline int pvr_list_finish(void) { return 0; }
-static inline int pvr_prim(const void *d, size_t n) { (void)d, (void)n; return 0; }
+int pvr_prim(const void *d, size_t n);
 static inline void pvr_txr_load(const void *s, pvr_ptr_t d, uint32_t n) { (void)s, (void)d, (void)n; }
-static inline void pvr_poly_compile(pvr_poly_hdr_t *h, const pvr_poly_cxt_t *c) { (void)c; h->cmd = 0; }
+static inline void pvr_poly_compile(pvr_poly_hdr_t *h, const pvr_poly_cxt_t *c)
+{
+    *h = (pvr_poly_hdr_t){.cmd = 0x80000000u, .d = {(uint32_t)c->blend.src, (uint32_t)c->blend.dst, (uint32_t)c->list_type}};
+}
 static inline void pvr_poly_cxt_col(pvr_poly_cxt_t *c, int l) { *c = (pvr_poly_cxt_t){.list_type = l}; }
 static inline void pvr_poly_cxt_txr(pvr_poly_cxt_t *c, int l, int f, int w, int h, pvr_ptr_t b, int filter)
 {

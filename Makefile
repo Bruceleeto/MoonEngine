@@ -214,7 +214,8 @@ DC_SRC := $(DC_APP) $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) \
   src/platform/sdl/license_scene.c src/platform/sdl/race_lights.c \
   src/platform/dc/dc_render.c \
   src/platform/dc/dc_video.c src/platform/dc/dc_input.c \
-  src/platform/dc/dc_platform.c src/platform/dc/dc_race_view.c src/platform/dc/dc_stubs.c \
+  src/platform/dc/dc_platform.c src/platform/dc/dc_race_view.c src/platform/dc/dc_showroom.c \
+  src/platform/dc/dc_stubs.c \
   $(GEN)/moon_logo.c $(GEN)/wall_media_embedded.c
 # make dc-race: the drawn race test (main_dc.c, no menus) -> MoonEngine_race.elf
 DC_RACE_SRC := $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) src/platform/common/file_stdio.c \
@@ -378,7 +379,7 @@ DCMESH := $(BUILD)/gt4_dcmesh
 $(DCMESH): $(OBJ)/tools/assets/gt4_dcmesh.o $(OBJ)/src/platform/sdl/car_model.o $(BENCH_LIB)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) -o $@ $(filter %.o,$^) $(BENCH_LIB) -lm -pthread
-assets: $(if $(filter all,$(DC_COURSES)),$(PC)/dc/crs/.all,$(DC_COURSES:%=$(PC)/dc/crs/%.dcm)) $(PC)/dc/car/.all $(PC)/root/CORE.BIN $(PC)/root/CORE.TAB $(PC)/dc/ui/.done
+assets: $(if $(filter all,$(DC_COURSES)),$(PC)/dc/crs/.all,$(DC_COURSES:%=$(PC)/dc/crs/%.dcm)) $(PC)/dc/car/.all $(PC)/dc/menu/studio3.dcm $(PC)/root/CORE.BIN $(PC)/root/CORE.TAB $(PC)/dc/ui/.done
 # the menus' images as PVR textures, in copies of their packages
 $(PC)/dc/ui/.done: $(PC)/.extracted | $(DCMESH)
 	@mkdir -p $(@D)
@@ -396,6 +397,10 @@ $(PC)/dc/car/.all: $(PC)/.extracted | $(DCMESH)
 	@mkdir -p $(@D)
 	$(DCMESH) $(PC) --car all $(@D) $(DC_TEX_CAR)
 	@touch $@
+# the menus' car showroom: pc/dc/menu/studio<n>.dcm
+$(PC)/dc/menu/studio3.dcm: $(PC)/.extracted | $(DCMESH)
+	@mkdir -p $(@D)
+	$(DCMESH) $(PC) --studio $(@D)
 # every race course, four at a time
 $(PC)/dc/crs/.all: $(PC)/.extracted | $(DCMESH)
 	@mkdir -p $(@D)
