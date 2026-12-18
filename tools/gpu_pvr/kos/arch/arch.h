@@ -4,5 +4,5 @@
 #include <stdint.h>
 #define HW_TYPE_RETAIL 0x0
 #define HW_TYPE_SET5   0x1
-static inline int hardware_sys_mode(int *region) { if (region) *region = 0; return HW_TYPE_SET5; } /* 16 MB VRAM, as on a dev unit: the PC preview has room to spare */
+static inline int hardware_sys_mode(int *region) { if (region) *region = 0; return HW_TYPE_RETAIL; } /* 8 MB VRAM, a retail unit */
 #endif

@@ -25,6 +25,7 @@
  *             poly in the last 64 bytes
  *   (MoonEngine: the frame buffers now sit before the vertex buffer, see
  *   FRAME32 below, so the vertex buffer can use the upper 8 MB.)
+ *   (MoonEngine: the OPBs and their overflow follow the vertex buffer.)
  *   TEX_BASE  texture heap to 0x800000 (pvr_mem_malloc)
  *
  * With a 768K vertex buffer these are the numbers KOS ends up with for
@@ -47,7 +48,7 @@
 
 using R = pvr::RegisterName;
 
-#define VRAM_SIZE      0x1000000u  /* 16 MB: a dev unit's VRAM, the extra 8 MB all texture heap */
+#define VRAM_SIZE      0x800000u   /* 8 MB, a retail Dreamcast */
 #define VRAM_ALIGN     0x1000000u
 #define SCREEN_W       640
 #define SCREEN_H       480
@@ -56,11 +57,13 @@ using R = pvr::RegisterName;
 #define NTILES         (TILES_X * TILES_Y)
 
 /* OPB sizes in words per list: OP, OP_MOD, TR, TR_MOD, PT (bloom's emu.c). */
-static const uint32_t opb_words[5] = { 16, 0, 16, 8, 16 };
-static const uint32_t opb_codes[5] = { 2, 0, 2, 1, 2 };  /* 0/8/16/32 words -> 0..3 */
-#define OPB_OVERFLOW   3
+/* MoonEngine: OP lists get 32 words and 8x overflow, since long strips do
+   not stack in a tile as single triangles do (3x overflowed in a race). */
+static const uint32_t opb_words[5] = { 32, 0, 16, 8, 16 };
+static const uint32_t opb_codes[5] = { 3, 0, 2, 1, 2 };  /* 0/8/16/32 words -> 0..3 */
+#define OPB_OVERFLOW   8
 
-#define OL_BASE        0x000000u
+#define OL_BASE        (ISP_BASE + VERTEX_BYTES)  /* MoonEngine: after the vertex buffer */
 static uint32_t ol_base_size;       /* one OPB per tile per list */
 static uint32_t next_opb_init;      /* OL_BASE + ol_base_size */
 static uint32_t ol_limit;           /* + OPB_OVERFLOW more of it */
@@ -78,7 +81,7 @@ static uint32_t vertex_bytes = 768 * 1024;	/* kos_pvr_set_vertex_bytes */
 #define BG_OFFSET      (VERTEX_BYTES - 64)
 #define ISP_LIMIT      (ISP_BASE + BG_OFFSET)
 static uint32_t frame32[2];        /* { FRAME32, 0x400000 + FRAME32 } */
-#define TEX_BASE       (ISP_BASE + VERTEX_BYTES)
+#define TEX_BASE       ol_limit       /* after the OPBs and their overflow */
 
 static uint8_t *vram;
 static pvr::PVR *hw;
@@ -563,7 +566,7 @@ extern "C" int kos_pvr_init(void)
 		fprintf(stderr, "kos_pvr: a %u byte vertex buffer leaves no room\n", vertex_bytes);
 		return -1;
 	}
-	if (ol_limit > L_REGION_BASE || L_REGION_BASE + L_REGION_BYTES > ISP_BASE) {
+	if (L_REGION_BASE + L_REGION_BYTES > 2 * FRAME32) {
 		fprintf(stderr, "kos_pvr: VRAM layout overlap (ol_limit %x, region end %x)\n",
 			ol_limit, L_REGION_BASE + L_REGION_BYTES);
 		return -1;
