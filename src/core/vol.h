@@ -24,6 +24,8 @@ size_t gt4_vol_count(const gt4_vol *v);
 /* Reads a whole file, e.g. "/advertise/us/main.img". Returns a malloc'd
    buffer (free with free()) and its size, or NULL if not found or broken. */
 uint8_t *gt4_vol_read(gt4_vol *v, const char *path, size_t *size);
+/* The volume's own copy, no mod overlay (make assets). */
+uint8_t *gt4_vol_read_disc(gt4_vol *v, const char *path, size_t *size);
 
 /* The mod source (docs/vulcan4/MODS-DESIGN.md): with MOON_OVERLAY set to a
    ';'-separated list of folders, the first folder holding <path> is served

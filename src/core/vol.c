@@ -12,9 +12,11 @@
 #include <stdio.h>
 #endif
 
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define PAGE 0x800u
 #define RoFS_MAGIC 0xACB990ADu /* bitwise NOT of "RoFS" */
@@ -26,11 +28,12 @@
 typedef struct {
     uint32_t parent; /* node ID of the parent directory */
     char *name;
-    uint8_t type;   /* 0 directory, 1 file, 2 compressed file */
+    uint8_t type;   /* 0 directory, 1 file, 2 compressed file, 3 loose file (pc/) */
     uint32_t node;  /* directories: own node ID */
     uint32_t page;  /* files: first page, relative to the data area */
     uint32_t size;  /* files: real size */
     uint32_t csize; /* compressed files: size on disc */
+    char *file;     /* loose files: path on the host */
 } vol_entry;
 
 struct gt4_vol {
@@ -42,6 +45,41 @@ struct gt4_vol {
     vol_entry *e;
     size_t n, cap;
 };
+
+/* ---- an extracted copy: `make assets` writes the disc out as a folder ----
+   <dir>/vol     GT4.VOL's files, one per file
+   <dir>/movies  GT4L1.VOL's (the second layer's movie volume)
+   <dir>/root    the disc's other files (CORE.GT4, SYSTEM.CNF, IRX/...)
+   Anywhere a disc image path is taken, that folder works too. */
+static int is_dir(const char *path)
+{
+    struct stat st;
+    return path && !stat(path, &st) && S_ISDIR(st.st_mode);
+}
+
+static uint8_t *read_host_file(const char *path, size_t *size)
+{
+    plat_file *f = plat_file_open(path);
+    uint8_t *data = NULL;
+    uint64_t n = f ? plat_file_size(f) : 0;
+    if (f && n <= 64u << 20 && (data = malloc(n ? (size_t)n : 1)) &&
+        plat_file_read_at(f, 0, data, (size_t)n) != (size_t)n) {
+        free(data);
+        data = NULL;
+    }
+    if (f)
+        plat_file_close(f);
+    if (data && size)
+        *size = (size_t)n;
+    return data;
+}
+
+static uint8_t *read_extracted_root(const char *dir, const char *name, size_t *size)
+{
+    char full[1400];
+    snprintf(full, sizeof full, "%s/root/%s", dir, name);
+    return read_host_file(full, size);
+}
 
 static uint32_t le32(const uint8_t *p)
 {
@@ -111,6 +149,8 @@ static int locate_in_iso(gt4_vol *v, int movies)
 
 uint8_t *gt4_disc_read_root(const char *path, const char *name, size_t *size)
 {
+    if (is_dir(path))
+        return read_extracted_root(path, name, size);
     plat_file *f = plat_file_open(path);
     uint64_t offset = 0;
     uint32_t n = 0;
@@ -133,6 +173,8 @@ uint8_t *gt4_disc_read_root(const char *path, const char *name, size_t *size)
    (";1") ignored. */
 uint8_t *gt4_disc_read_file(const char *path, const char *name, size_t *size)
 {
+    if (is_dir(path))
+        return read_extracted_root(path, name, size);
     plat_file *f = plat_file_open(path);
     uint8_t pvd[2048], *dir = NULL, *data = NULL;
     if (!f)
@@ -250,12 +292,85 @@ static int parse_page(gt4_vol *v, const uint8_t *p)
     return 1;
 }
 
+/* A folder written by `make assets`: the same entry table, built from the
+   tree (root node 1, as on the disc), each file read whole when asked for. */
+static int scan_folder(gt4_vol *v, const char *dir, uint32_t parent, uint32_t *next_node)
+{
+    DIR *d = opendir(dir);
+    if (!d)
+        return 0;
+    struct dirent *de;
+    int ok = 1;
+    while (ok && (de = readdir(d))) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+            continue;
+        char full[1400];
+        struct stat st;
+        if ((size_t)snprintf(full, sizeof full, "%s/%s", dir, de->d_name) >= sizeof full ||
+            stat(full, &st))
+            continue;
+        vol_entry e = {0};
+        e.parent = parent;
+        e.name = malloc(strlen(de->d_name) + 1);
+        if (!e.name) {
+            ok = 0;
+            break;
+        }
+        strcpy(e.name, de->d_name);
+        if (S_ISDIR(st.st_mode)) {
+            e.type = 0;
+            e.node = (*next_node)++;
+            ok = add(v, &e) && scan_folder(v, full, e.node, next_node);
+        } else {
+            e.type = 3;
+            e.size = (uint32_t)st.st_size;
+            e.file = malloc(strlen(full) + 1);
+            if (e.file)
+                strcpy(e.file, full);
+            ok = e.file && add(v, &e);
+        }
+        if (!ok) {
+            free(e.name);
+            free(e.file);
+        }
+    }
+    closedir(d);
+    return ok;
+}
+
+static gt4_vol *open_folder(const char *path, const char **err, int movies)
+{
+    gt4_vol *v = calloc(1, sizeof *v);
+    char dir[1400];
+    snprintf(dir, sizeof dir, "%s/%s", path, movies ? "movies" : "vol");
+    if (!v || !(v->source = malloc(strlen(path) + 1))) {
+        *err = "out of memory";
+        gt4_vol_close(v);
+        return NULL;
+    }
+    strcpy(v->source, path);
+    vol_entry root = {0};
+    root.parent = 0;
+    root.node = 1;
+    root.name = malloc(2);
+    uint32_t next_node = 2;
+    if (!root.name || (strcpy(root.name, "."), !add(v, &root)) || !is_dir(dir) ||
+        !scan_folder(v, dir, 1, &next_node)) {
+        *err = "not an extracted disc folder (run make assets)";
+        gt4_vol_close(v);
+        return NULL;
+    }
+    return v;
+}
+
 static gt4_vol *open_volume(const char *path, const char **err, int movies)
 {
     static const char *dummy;
     uint8_t h[0x40];
     if (!err)
         err = &dummy;
+    if (is_dir(path))
+        return open_folder(path, err, movies);
     gt4_vol *v = calloc(1, sizeof *v);
     if (!v) {
         *err = "out of memory";
@@ -375,8 +490,10 @@ void gt4_vol_close(gt4_vol *v)
 {
     if (!v)
         return;
-    for (size_t i = 0; i < v->n; i++)
+    for (size_t i = 0; i < v->n; i++) {
         free(v->e[i].name);
+        free(v->e[i].file);
+    }
     free(v->e);
     if (v->f)
         plat_file_close(v->f);
@@ -495,6 +612,8 @@ uint8_t *gt4_overlay_read(const char *path, size_t *size)
 /* The disc's own copy. Unchanged from before the mod source existed. */
 static uint8_t *read_entry(gt4_vol *v, const vol_entry *e, size_t *size)
 {
+    if (e->type == 3)
+        return read_host_file(e->file, size);
     uint8_t *out = malloc(e->size ? e->size : 1);
     if (!out)
         return NULL;
@@ -579,6 +698,12 @@ uint8_t *gt4_vol_read(gt4_vol *v, const char *path, size_t *size)
     if (size)
         *size = mod_size;
     return mod; /* a file: the mod's copy wins */
+}
+
+uint8_t *gt4_vol_read_disc(gt4_vol *v, const char *path, size_t *size)
+{
+    const vol_entry *e = v ? lookup(v, path, NULL) : NULL;
+    return e && e->type != 0 ? read_entry(v, e, size) : NULL;
 }
 
 int gt4_vol_list(gt4_vol *v, const char *dir, gt4_vol_list_fn fn, void *user)

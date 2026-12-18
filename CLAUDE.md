@@ -19,6 +19,12 @@ renderer, and an offline asset converter.
   Android, the Vulkan renderer and the Switch build glue are gone.
 - `make run` starts it on the disc image in `disc/` (git-ignored; never commit
   it, never read or copy game data into the repo).
+- `make assets` (`tools/assets/gt4_extract.c`) unpacks the ISO into `pc/`
+  (git-ignored, ~6.2 GB): `pc/vol` (GT4.VOL's files, inflated), `pc/movies`
+  (GT4L1.VOL), `pc/root` (CORE.GT4, SYSTEM.CNF, IRX/...). `disc/` is the
+  clean room, never written; converted assets (PVR, ADPCM, ...) will be
+  written to `pc/`, as in iortcw. Any disc path the game takes may be that
+  folder (`vol.c` folder mode); `make run` uses `pc/` once it exists.
 - The window is forced to 640x480 windowed at startup (`src/app/main.c`, after
   `video_settings_resolve_native`), the Dreamcast's output size.
 - Movies are off unless `make MOVIES=1` (libav from `tools/build_libav.sh linux`).

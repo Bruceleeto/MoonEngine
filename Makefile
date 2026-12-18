@@ -26,6 +26,8 @@
 #   DISC=<iso>         disc image for `make run` (default: the .iso in disc/)
 #   V=1                show full command lines
 #
+#   make assets        unpack the disc image into pc/ (git-ignored); the game
+#                      and `make run` then use pc/ instead of the .iso
 #   make bench         headless physics timing (6-car race on Tsukuba)
 #
 # Needs: a C compiler, Python 3, SDL2, libcurl and OpenGL development files,
@@ -209,7 +211,7 @@ ALL_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(ALL_SRC))
 
 # ---- rules -------------------------------------------------------------------
 
-.PHONY: all run bench clean pvrtest
+.PHONY: all run bench clean pvrtest assets
 all: $(EXE)
 
 $(EXE): $(ALL_OBJ) $(EXTRA_OBJ)
@@ -275,8 +277,26 @@ $(BENCH): $(OBJ)/tools/physics_step_cost.o $(BENCH_LIB)
 	$(Q)$(CC) $(OPT) -o $@ $< $(BENCH_LIB) -lm -pthread
 
 DISC ?= $(shell ls disc/*.iso 2>/dev/null | head -n 1)
+
+# make assets: the disc image (disc/, never modified) unpacked into pc/
+# (git-ignored): pc/vol, pc/movies, pc/root. The game runs from that folder;
+# later conversion steps write there too.
+PC ?= pc
+EXTRACT := $(BUILD)/gt4_extract
+$(EXTRACT): $(OBJ)/tools/assets/gt4_extract.o $(BENCH_LIB)
+	$(call say,LINK,$@)
+	$(Q)$(CC) $(OPT) -o $@ $< $(BENCH_LIB) -lm -pthread
+
+assets: $(PC)/.extracted
+$(PC)/.extracted: $(EXTRACT)
+	$(if $(DISC),,$(error no disc image: put the .iso in disc/ or pass DISC=<iso>))
+	$(EXTRACT) "$(DISC)" $(PC)
+	@touch $@
+
+# The extracted folder when there is one, else the disc image.
+GAME_DATA = $(if $(wildcard $(PC)/.extracted),$(PC),$(DISC))
 run: $(EXE)
-	$(EXE) "$(DISC)"
+	$(EXE) "$(GAME_DATA)"
 
 bench: $(BENCH)
 	$(BENCH) "$(DISC)" tsukuba 6 3000 5
