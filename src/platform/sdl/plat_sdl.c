@@ -14,6 +14,7 @@
 
 #include <SDL.h>
 #include <stdlib.h>
+#include <string.h>
 #include <stdio.h>
 #if defined(__SWITCH__) && defined(MOON_DEKO3D)
 #include <switch.h>
@@ -588,7 +589,7 @@ void plat_pump_events(void)
     SDL_PumpEvents();
 }
 
-int plat_key_held(int key)
+const uint8_t *plat_key_state(void)
 {
     static const SDL_Scancode map[PLAT_KEY_COUNT] = {
         [PLAT_KEY_UP] = SDL_SCANCODE_UP,         [PLAT_KEY_DOWN] = SDL_SCANCODE_DOWN,
@@ -596,9 +597,51 @@ int plat_key_held(int key)
         [PLAT_KEY_PAGEUP] = SDL_SCANCODE_PAGEUP, [PLAT_KEY_PAGEDOWN] = SDL_SCANCODE_PAGEDOWN,
         [PLAT_KEY_HOME] = SDL_SCANCODE_HOME,     [PLAT_KEY_END] = SDL_SCANCODE_END,
         [PLAT_KEY_Q] = SDL_SCANCODE_Q,           [PLAT_KEY_E] = SDL_SCANCODE_E,
+        [PLAT_KEY_W] = SDL_SCANCODE_W,           [PLAT_KEY_A] = SDL_SCANCODE_A,
+        [PLAT_KEY_S] = SDL_SCANCODE_S,           [PLAT_KEY_D] = SDL_SCANCODE_D,
+        [PLAT_KEY_SHIFT] = SDL_SCANCODE_LSHIFT,  [PLAT_KEY_C] = SDL_SCANCODE_C,
+        [PLAT_KEY_Z] = SDL_SCANCODE_Z,           [PLAT_KEY_R] = SDL_SCANCODE_R,
+        [PLAT_KEY_V] = SDL_SCANCODE_V,           [PLAT_KEY_O] = SDL_SCANCODE_O,
+        [PLAT_KEY_P] = SDL_SCANCODE_P,           [PLAT_KEY_M] = SDL_SCANCODE_M,
+        [PLAT_KEY_TAB] = SDL_SCANCODE_TAB,       [PLAT_KEY_SPACE] = SDL_SCANCODE_SPACE,
+        [PLAT_KEY_CTRL] = SDL_SCANCODE_LCTRL,    [PLAT_KEY_RETURN] = SDL_SCANCODE_RETURN,
     };
+    static uint8_t held[PLAT_KEY_COUNT];
     const Uint8 *k = SDL_GetKeyboardState(NULL);
-    return key >= 0 && key < PLAT_KEY_COUNT && k && k[map[key]];
+    for (int i = 0; i < PLAT_KEY_COUNT; i++)
+        held[i] = k ? k[map[i]] : 0;
+    if (k)
+        held[PLAT_KEY_SHIFT] = k[SDL_SCANCODE_LSHIFT] || k[SDL_SCANCODE_RSHIFT];
+    return held;
+}
+
+int plat_key_held(int key)
+{
+    return key >= 0 && key < PLAT_KEY_COUNT && plat_key_state()[key];
+}
+
+_Static_assert(PLAT_KEYCODE_F5 == SDLK_F5 && PLAT_KEYCODE_F7 == SDLK_F7 &&
+                   PLAT_KEYCODE_RIGHT == SDLK_RIGHT && PLAT_KEYCODE_LEFT == SDLK_LEFT &&
+                   PLAT_KEYCODE_DOWN == SDLK_DOWN && PLAT_KEYCODE_UP == SDLK_UP &&
+                   PLAT_KEYCODE_KP_ENTER == SDLK_KP_ENTER && PLAT_KEYCODE_RETURN == SDLK_RETURN &&
+                   PLAT_KEYCODE_ESCAPE == SDLK_ESCAPE && PLAT_KEYCODE_TAB == SDLK_TAB &&
+                   PLAT_KEYCODE_BACKSPACE == SDLK_BACKSPACE,
+               "platform.h keycodes are SDL's");
+_Static_assert(PLAT_PAD_A == SDL_CONTROLLER_BUTTON_A && PLAT_PAD_START == SDL_CONTROLLER_BUTTON_START &&
+                   PLAT_PAD_DPAD_RIGHT == SDL_CONTROLLER_BUTTON_DPAD_RIGHT,
+               "platform.h pad buttons are SDL's");
+
+int plat_pad_button(int port, int button)
+{
+    SDL_GameController *pad = plat_sdl_pad(port);
+    return pad && button >= 0 && button < PLAT_PAD_COUNT &&
+           SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)button);
+}
+
+int plat_pad_id(int port)
+{
+    SDL_GameController *pad = plat_sdl_pad(port);
+    return pad ? (int)SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) : -1;
 }
 
 int plat_key_mods(void)
@@ -683,4 +726,62 @@ void plat_show_cursor(int shown)
 const char *plat_error(void)
 {
     return SDL_GetError();
+}
+
+void plat_input_rumble(int port, float low, float high, int ms)
+{
+    SDL_GameController *pad = plat_sdl_pad(port);
+    if (pad)
+        SDL_GameControllerRumble(pad, (Uint16)(low * 65535.f), (Uint16)(high * 65535.f),
+                                 (Uint32)ms);
+}
+
+void plat_mouse_relative(int on)
+{
+    SDL_SetRelativeMouseMode(on ? SDL_TRUE : SDL_FALSE);
+}
+
+int plat_mouse_relative_on(void)
+{
+    return SDL_GetRelativeMouseMode() == SDL_TRUE;
+}
+
+void plat_mouse_delta(int *dx, int *dy)
+{
+    SDL_GetRelativeMouseState(dx, dy);
+}
+
+int plat_mouse_state(int *x, int *y)
+{
+    Uint32 b = SDL_GetMouseState(x, y);
+    return (b & SDL_BUTTON_LMASK ? PLAT_MOUSE_LEFT : 0) |
+           (b & SDL_BUTTON_MMASK ? PLAT_MOUSE_MIDDLE : 0) |
+           (b & SDL_BUTTON_RMASK ? PLAT_MOUSE_RIGHT : 0);
+}
+
+int16_t *plat_wav_load(const char *path, int rate, size_t *frames)
+{
+    SDL_AudioSpec spec;
+    Uint8 *wav = NULL;
+    Uint32 len = 0;
+    SDL_AudioCVT cvt;
+    int16_t *out = NULL;
+    *frames = 0;
+    if (!path || !SDL_LoadWAV(path, &spec, &wav, &len))
+        return NULL;
+    if (SDL_BuildAudioCVT(&cvt, spec.format, spec.channels, spec.freq, AUDIO_S16SYS, 2, rate) >=
+        0) {
+        cvt.len = (int)len;
+        cvt.buf = malloc((size_t)len * (size_t)cvt.len_mult);
+        if (cvt.buf) {
+            memcpy(cvt.buf, wav, len);
+            if (SDL_ConvertAudio(&cvt) == 0 && cvt.len_cvt >= 4) {
+                out = (int16_t *)cvt.buf;
+                *frames = (size_t)cvt.len_cvt / 4;
+            } else
+                free(cvt.buf);
+        }
+    }
+    SDL_FreeWAV(wav);
+    return out;
 }

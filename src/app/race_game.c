@@ -63,7 +63,6 @@ static int arcade_ratings(void *context, const uint64_t *keys, int n, float *out
 #include "moon_pref.h"
 #include "plat_sdl.h"
 
-#include <SDL.h>
 #include <fenv.h>
 #include <math.h>
 #include <stdio.h>
@@ -216,7 +215,7 @@ struct race_game {
     double finished;
     unsigned ids[MOON_CONDUCTOR_CARS];
     double acc;
-    SDL_GameController *pad;
+    int pad; /* a pad is connected */
     gt4_vol *vol; /* the display's assets */
     race_hud *hud;
     race_audio *audio;
@@ -322,7 +321,7 @@ struct race_game {
     race_pause *pause_ready; /* resident resources, inactive between openings */
     int quit;          /* the pause menu chose to leave */
     int replay_back_held;
-    SDL_JoystickID pad_id;
+    int pad_id;
     int pause_keys[7]; /* Start, D-pad and both pause confirmation buttons. */
     int confirm_held;
     char hud_names[MOON_CONDUCTOR_CARS][128]; /* 003B4D80 -> 00445450: CAR_NAME short string (+8). */
@@ -507,9 +506,8 @@ static void custom_thunder(unsigned serial)
 {
     char *root = moon_pref_path();
     char path[1200];
-    SDL_AudioSpec spec;
-    Uint8 *wav = NULL;
-    Uint32 len = 0;
+    int16_t *wav = NULL;
+    size_t wav_frames = 0;
     if (!root)
         return;
     /* The captain's strikes: custom/thunder1.wav .. thunder3.wav, one of the
@@ -539,7 +537,7 @@ static void custom_thunder(unsigned serial)
             fprintf(stderr, "custom modes: thunder take %s\n", path);
         }
     }
-    if (!SDL_LoadWAV(path, &spec, &wav, &len)) {
+    if (!(wav = plat_wav_load(path, 48000, &wav_frames))) {
         /* The disc's SE table has no thunder/kaminari/lightning entry (only
            rain_noiz), so synthesise the strike instead of shipping a file:
            a bright crack, then three rolling low lobes, stereo and seeded by
@@ -649,33 +647,13 @@ static void custom_thunder(unsigned serial)
         free(root);
         return;
     }
-    SDL_AudioCVT cvt;
-    int need = SDL_BuildAudioCVT(&cvt, spec.format, spec.channels, spec.freq, AUDIO_S16SYS, 2,
-                                 48000);
-    if (need < 0) {
-        fprintf(stderr, "custom modes: thunder cannot convert: %s\n", SDL_GetError());
-        SDL_FreeWAV(wav);
-        free(root);
-        return;
-    }
-    cvt.len = (int)len;
-    cvt.buf = malloc((size_t)len * (size_t)cvt.len_mult);
-    if (!cvt.buf) {
-        SDL_FreeWAV(wav);
-        free(root);
-        return;
-    }
-    memcpy(cvt.buf, wav, len);
-    if (SDL_ConvertAudio(&cvt) == 0) {
-        int frames = cvt.len_cvt / 4;
-        int played = frames > 0 ? plat_audio_play((const int16_t *)cvt.buf, (size_t)frames, 48000, 2)
-                                : 0;
+    {
+        int frames = (int)wav_frames;
+        int played = frames > 0 ? plat_audio_play(wav, wav_frames, 48000, 2) : 0;
         fprintf(stderr, "custom modes: thunder source=wav frames=%d played=%d seed=%u\n", frames,
                 played, serial);
-    } else
-        fprintf(stderr, "custom modes: thunder convert failed: %s\n", SDL_GetError());
-    free(cvt.buf);
-    SDL_FreeWAV(wav);
+    }
+    free(wav);
     free(root);
 }
 
@@ -950,29 +928,29 @@ static void free_look_apply(race_game *g, int view, float eye[3], float rows[9],
         if (g->free_look.held) {
             g->free_look.held = 0;
             if (!g->cinema.on)
-                SDL_SetRelativeMouseMode(SDL_FALSE);
+                plat_mouse_relative(0);
         }
         g->free_look.yaw = g->free_look.pitch = 0;
         g->free_look.gain = g->free_look.return_left = 0;
         return;
     }
-    int rmb = (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_RMASK) != 0;
+    int rmb = (plat_mouse_state(NULL, NULL) & PLAT_MOUSE_RIGHT) != 0;
     if (rmb && !g->free_look.held) {
         g->free_look.held = 1;
         g->free_look.return_left = 0;
         g->free_look.gain = 1;
-        SDL_SetRelativeMouseMode(SDL_TRUE);
+        plat_mouse_relative(1);
         return; /* ignore the cursor's jump into relative mode */
     }
     if (!rmb && g->free_look.held) {
         g->free_look.held = 0;
         if (!g->cinema.on)
-            SDL_SetRelativeMouseMode(SDL_FALSE);
+            plat_mouse_relative(0);
         g->free_look.return_left = FREE_LOOK_RETURN_SECONDS;
     }
     if (g->free_look.held) {
         int dx = 0, dy = 0;
-        SDL_GetRelativeMouseState(&dx, &dy);
+        plat_mouse_delta(&dx, &dy);
         g->free_look.yaw -= (float)dx * FREE_LOOK_YAW_PER_PIXEL;
         /* Mouse up (dy < 0) looks up: the authored camera rose when the pitch
            grew, so the vertical axis is flipped here only. */
@@ -1126,7 +1104,6 @@ static int host_wheel(void *u, uint32_t car, int16_t state[2])
     return car == player || (playing && playing->split && car == player_2p);
 }
 
-static SDL_GameController *rumble_pad;
 static int host_write(void *u, uint32_t car, const uint8_t *out)
 {
     (void)u;
@@ -1140,13 +1117,11 @@ static int host_write(void *u, uint32_t car, const uint8_t *out)
     plat_input_set_ffb(port, force_on ? (128.f - out[2]) / 127.f : 0.f);
     int rumble_on =
         force_on && menu_option_number(NULL, port ? "vibration_2p" : "vibration_1p", 1);
-    rumble_pad = plat_sdl_pad(port);
     /* Playback is not a driven pad. Send zero as well as gating new output,
        so a live-race pulse cannot remain active when playback takes over. */
-    if (rumble_pad)
-        SDL_GameControllerRumble(rumble_pad,
-                                 rumble_on ? (uint16_t)(out[1] > 127 ? 65535 : out[1] * 516) : 0,
-                                 rumble_on && out[0] ? 32768 : 0, 100);
+    plat_input_rumble(port,
+                      rumble_on ? (out[1] > 127 ? 65535 : out[1] * 516) / 65535.f : 0.f,
+                      rumble_on && out[0] ? 32768 / 65535.f : 0.f, 100);
     return 1;
 }
 
@@ -1163,7 +1138,7 @@ race_game *race_game_open(const char *disc)
         race_game_close(g);
         return NULL;
     }
-    SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
+    plat_input_init();
     {
         const char *err = NULL;
         g->vol = gt4_vol_open(disc, &err);
@@ -1357,17 +1332,15 @@ void race_game_stop(race_game *g)
         return;
     if (g->cinema.on)
         race_game_cinematic_toggle(g);
-    if (SDL_GetRelativeMouseMode())
-        SDL_SetRelativeMouseMode(SDL_FALSE); /* the free view leaves it on */
+    if (plat_mouse_relative_on())
+        plat_mouse_relative(0); /* the free view leaves it on */
     plat_texture_destroy(g->cinema.sample);
     plat_texture_destroy(g->cinema.image);
     memset(&g->cinema, 0, sizeof g->cinema);
     plat_input_set_ffb(0, 0);
     plat_input_set_ffb(1, 0);
     for (int port = 0; port < 2; port++) {
-        SDL_GameController *pad = plat_sdl_pad(port);
-        if (pad)
-            SDL_GameControllerRumble(pad, 0, 0, 0);
+        plat_input_rumble(port, 0, 0, 0);
     }
     if (g->mission_test_pad) {
         fclose(g->mission_test_pad);
@@ -1495,7 +1468,7 @@ void race_game_close(race_game *g)
     race_hud_close(g->hud);
     race_hud_close(g->hud_2p);
     gt4_vol_close(g->vol);
-    g->pad = NULL; /* platform owns controller handles, including hotplug */
+    g->pad = 0; /* platform owns controller handles, including hotplug */
     free(g->ghost.tape);
     free(g->lic_rec.s);
     free(g->lic_ghost.s);
@@ -2399,8 +2372,7 @@ static int race_game_start_impl(race_game *g, const char *course, const char *ca
     }
     g->loading = 1;
     g->acc = 0;
-    g->pad = plat_sdl_pad(0);
-    rumble_pad = g->pad;
+    g->pad = plat_pad_id(0) >= 0;
     return 1;
 }
 
@@ -3129,20 +3101,19 @@ static void inspect_camera(race_game *g, double dt)
         g->inspect_pitch = asinf(fmaxf(-1, fminf(1, -rows[7])));
         g->inspect_seeded = 1;
     }
-    const Uint8 *keys = SDL_GetKeyboardState(NULL);
     float step = (float)fmax(0, fmin(dt, .1));
-    g->inspect_yaw += 1.5f * step * (keys[SDL_SCANCODE_LEFT] - keys[SDL_SCANCODE_RIGHT]);
-    g->inspect_pitch += 1.5f * step * (keys[SDL_SCANCODE_UP] - keys[SDL_SCANCODE_DOWN]);
+    g->inspect_yaw += 1.5f * step * (plat_key_held(PLAT_KEY_LEFT) - plat_key_held(PLAT_KEY_RIGHT));
+    g->inspect_pitch += 1.5f * step * (plat_key_held(PLAT_KEY_UP) - plat_key_held(PLAT_KEY_DOWN));
     g->inspect_pitch = fmaxf(-1.55f, fminf(1.55f, g->inspect_pitch));
     float sy = sinf(g->inspect_yaw), cy = cosf(g->inspect_yaw), sp = sinf(g->inspect_pitch),
           cp = cosf(g->inspect_pitch);
     float forward[3] = {sy * cp, sp, cy * cp}, right[3] = {-cy, 0, sy};
     float rows[9] = {right[0], 0,           right[2],    -sy * sp,   cp,
                      -cy * sp, -forward[0], -forward[1], -forward[2]};
-    float speed = step * ((keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT]) ? 15.f : 3.f);
-    float ahead = keys[SDL_SCANCODE_W] - keys[SDL_SCANCODE_S],
-          side = keys[SDL_SCANCODE_D] - keys[SDL_SCANCODE_A];
-    float lift = keys[SDL_SCANCODE_E] - keys[SDL_SCANCODE_Q],
+    float speed = step * (plat_key_held(PLAT_KEY_SHIFT) ? 15.f : 3.f);
+    float ahead = plat_key_held(PLAT_KEY_W) - plat_key_held(PLAT_KEY_S),
+          side = plat_key_held(PLAT_KEY_D) - plat_key_held(PLAT_KEY_A);
+    float lift = plat_key_held(PLAT_KEY_E) - plat_key_held(PLAT_KEY_Q),
           length = sqrtf(ahead * ahead + side * side + lift * lift);
     if (length > 1)
         speed /= length;
@@ -3612,13 +3583,13 @@ static void lab_open(race_game *g)
     g->lab_button = -1;
     race_lab_lists_load(g);
     /* the cursor must be free while the menu owns it */
-    SDL_SetRelativeMouseMode(SDL_FALSE);
+    plat_mouse_relative(0);
 #ifndef __SWITCH__
     {
         int wx = 0, wy = 0;
         float x = 320.f, y = 224.f;
         lab_layout l;
-        SDL_GetMouseState(&wx, &wy);
+        plat_mouse_state(&wx, &wy);
         if (video_window_to_ui(wx, wy, &x, &y))
             y *= 448.f / video_view_height();
         g->lab_mouse_x = x;
@@ -3641,7 +3612,7 @@ static void lab_close(race_game *g)
     g->lab_button = -1;
     /* the free camera wants the relative mouse back when the menu leaves */
     if (g->ai_lab && g->ai_lab_view == AI_LAB_FREE_VIEW)
-        SDL_SetRelativeMouseMode(SDL_TRUE);
+        plat_mouse_relative(1);
     fprintf(stderr, "ai lab: menu close\n");
 }
 
@@ -3728,9 +3699,8 @@ static int lap_chime_load(race_game *g)
 {
     char *root;
     char path[1200];
-    SDL_AudioSpec spec;
-    Uint8 *wav = NULL;
-    Uint32 len = 0;
+    int16_t *wav = NULL;
+    size_t wav_frames = 0;
     if (!g)
         return 0;
     if (g->lap_chime_loaded)
@@ -3740,29 +3710,16 @@ static int lap_chime_load(race_game *g)
     if (!root)
         return 0;
     snprintf(path, sizeof path, "%scustom/lapchime.wav", root);
-    if (SDL_LoadWAV(path, &spec, &wav, &len)) {
-        SDL_AudioCVT cvt;
-        if (SDL_BuildAudioCVT(&cvt, spec.format, spec.channels, spec.freq, AUDIO_S16SYS, 2,
-                              48000) >= 0) {
-            cvt.len = (int)len;
-            cvt.buf = malloc((size_t)len * (size_t)cvt.len_mult);
-            if (cvt.buf) {
-                memcpy(cvt.buf, wav, len);
-                if (SDL_ConvertAudio(&cvt) == 0 && cvt.len_cvt >= 4) {
-                    int frames = cvt.len_cvt / 4;
-                    g->lap_chime_pcm = malloc((size_t)frames * 4);
-                    if (g->lap_chime_pcm) {
-                        const int16_t *src = (const int16_t *)cvt.buf;
-                        for (int i = 0; i < frames * 2; i++)
-                            g->lap_chime_pcm[i] = (int16_t)((int)src[i] * 501 / 1000);
-                        g->lap_chime_frames = frames;
-                        g->lap_chime_src = 1;
-                    }
-                }
-                free(cvt.buf);
-            }
+    if ((wav = plat_wav_load(path, 48000, &wav_frames)) != NULL) {
+        int frames = (int)wav_frames;
+        g->lap_chime_pcm = malloc((size_t)frames * 4);
+        if (g->lap_chime_pcm) {
+            for (int i = 0; i < frames * 2; i++)
+                g->lap_chime_pcm[i] = (int16_t)((int)wav[i] * 501 / 1000);
+            g->lap_chime_frames = frames;
+            g->lap_chime_src = 1;
         }
-        SDL_FreeWAV(wav);
+        free(wav);
     }
     if (!g->lap_chime_frames) {
         const int rate = 48000, frames = rate * 600 / 1000;
@@ -4016,16 +3973,15 @@ static void ai_lab_free_camera(race_game *g, double dt)
         g->ai_free_moved = 0;
         ai_lab_free_log(g);
     }
-    if (!SDL_GetRelativeMouseMode())
-        SDL_SetRelativeMouseMode(SDL_TRUE);
-    const Uint8 *keys = SDL_GetKeyboardState(NULL);
+    if (!plat_mouse_relative_on())
+        plat_mouse_relative(1);
     float step = (float)fmax(0, fmin(dt, .1));
     float sy = sinf(g->ai_free_yaw), cy = cosf(g->ai_free_yaw), sp = sinf(g->ai_free_pitch),
           cp = cosf(g->ai_free_pitch);
     float forward[3] = {sy * cp, sp, cy * cp}, right[3] = {-cy, 0, sy};
-    float ahead = keys[SDL_SCANCODE_W] - keys[SDL_SCANCODE_S],
-          side = keys[SDL_SCANCODE_D] - keys[SDL_SCANCODE_A],
-          lift = keys[SDL_SCANCODE_E] - keys[SDL_SCANCODE_Q];
+    float ahead = plat_key_held(PLAT_KEY_W) - plat_key_held(PLAT_KEY_S),
+          side = plat_key_held(PLAT_KEY_D) - plat_key_held(PLAT_KEY_A),
+          lift = plat_key_held(PLAT_KEY_E) - plat_key_held(PLAT_KEY_Q);
     float length = sqrtf(ahead * ahead + side * side + lift * lift);
     if (length > 1) {
         ahead /= length;
@@ -4034,7 +3990,7 @@ static void ai_lab_free_camera(race_game *g, double dt)
     }
     if (length > 0) {
         float speed = g->ai_free_speed * step *
-                      ((keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT]) ? 4.f : 1.f);
+                      (plat_key_held(PLAT_KEY_SHIFT) ? 4.f : 1.f);
         for (int k = 0; k < 3; k++)
             g->ai_free_pos[k] += speed * (forward[k] * ahead + right[k] * side + (k == 1 ? lift : 0));
         if (!g->ai_free_moved) {

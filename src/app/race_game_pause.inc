@@ -108,36 +108,36 @@ void race_game_key(race_game *g, int key)
     if (!g || !g->ready)
         return;
     if (g->result && g->last_prepared && license_exam(g)) {
-        int code = key == SDLK_LEFT     ? 37
-                   : key == SDLK_UP     ? 38
-                   : key == SDLK_RIGHT  ? 39
-                   : key == SDLK_DOWN   ? 40
-                   : key == SDLK_ESCAPE ? 27
+        int code = key == PLAT_KEYCODE_LEFT     ? 37
+                   : key == PLAT_KEYCODE_UP     ? 38
+                   : key == PLAT_KEYCODE_RIGHT  ? 39
+                   : key == PLAT_KEYCODE_DOWN   ? 40
+                   : key == PLAT_KEYCODE_ESCAPE ? 27
                                         : 0;
         if (code)
             race_result_key(g->result, code);
         return;
     }
     if (g->replaying) { /* the replay: Select (Backspace, P) holds it, Start (Escape) leaves */
-        if (key == SDLK_BACKSPACE || key == SDLK_p)
+        if (key == PLAT_KEYCODE_BACKSPACE || key == 'p')
             g->held = !g->held;
-        else if (key == SDLK_ESCAPE)
+        else if (key == PLAT_KEYCODE_ESCAPE)
             g->quit = 1;
         else
-            replay_button(g, key == SDLK_d                                ? 0
-                             : key == SDLK_m                              ? 1
-                             : key == SDLK_RETURN || key == SDLK_KP_ENTER ? 2
-                             : key == SDLK_f                              ? 3
-                             : key == SDLK_UP                             ? 4
-                             : key == SDLK_DOWN                           ? 5
-                             : key == SDLK_z                              ? 6
+            replay_button(g, key == 'd'                                ? 0
+                             : key == 'm'                              ? 1
+                             : key == PLAT_KEYCODE_RETURN || key == PLAT_KEYCODE_KP_ENTER ? 2
+                             : key == 'f'                              ? 3
+                             : key == PLAT_KEYCODE_UP                             ? 4
+                             : key == PLAT_KEYCODE_DOWN                           ? 5
+                             : key == 'z'                              ? 6
                                                                           : -1);
         return;
     }
     /* --ai-lab's menu: TAB opens and closes it; Enter applies (the app's
        Retry path restarts the race), Escape closes without applying. The
        race keeps running behind the panel; only the input is routed here. */
-    if (g->ai_lab && key == SDLK_TAB) {
+    if (g->ai_lab && key == PLAT_KEYCODE_TAB) {
         if (g->lab_panel)
             lab_close(g);
         else
@@ -146,53 +146,53 @@ void race_game_key(race_game *g, int key)
     }
     if (g->ai_lab && g->lab_panel) {
         char msg[128];
-        if (key == SDLK_ESCAPE) {
+        if (key == PLAT_KEYCODE_ESCAPE) {
             lab_close(g);
             return;
         }
-        if (key == SDLK_RETURN || key == SDLK_KP_ENTER) {
+        if (key == PLAT_KEYCODE_RETURN || key == PLAT_KEYCODE_KP_ENTER) {
             race_lab_apply(g, msg, sizeof msg);
             return;
         }
-        if (key == SDLK_LEFTBRACKET || key == SDLK_RIGHTBRACKET) {
-            lab_adjust(g, 0, key == SDLK_RIGHTBRACKET ? 1 : -1);
+        if (key == '[' || key == ']') {
+            lab_adjust(g, 0, key == ']' ? 1 : -1);
             return;
         }
-        if (key == SDLK_COMMA || key == SDLK_PERIOD) {
-            lab_adjust(g, 1, key == SDLK_PERIOD ? 1 : -1);
+        if (key == ',' || key == '.') {
+            lab_adjust(g, 1, key == '.' ? 1 : -1);
             return;
         }
-        if (key == SDLK_h || key == SDLK_j) {
-            lab_adjust(g, 2, key == SDLK_j ? 1 : -1);
+        if (key == 'h' || key == 'j') {
+            lab_adjust(g, 2, key == 'j' ? 1 : -1);
             return;
         }
-        if (key == SDLK_k || key == SDLK_l) {
-            lab_adjust(g, 3, key == SDLK_l ? 1 : -1);
+        if (key == 'k' || key == 'l') {
+            lab_adjust(g, 3, key == 'l' ? 1 : -1);
             return;
         }
         /* Up/Down select any row; Left/Right step it. The fixed shortcuts
            above stay for the original four rows. */
-        if (key == SDLK_UP || key == SDLK_DOWN) {
+        if (key == PLAT_KEYCODE_UP || key == PLAT_KEYCODE_DOWN) {
             int n = 9;
-            g->lab_row = key == SDLK_DOWN ? (g->lab_row + 1 + n) % n : (g->lab_row - 1 + n) % n;
+            g->lab_row = key == PLAT_KEYCODE_DOWN ? (g->lab_row + 1 + n) % n : (g->lab_row - 1 + n) % n;
             if (g->lab_row < 0)
                 g->lab_row = 0;
             return;
         }
-        if ((key == SDLK_LEFT || key == SDLK_RIGHT) && g->lab_row >= 0 &&
+        if ((key == PLAT_KEYCODE_LEFT || key == PLAT_KEYCODE_RIGHT) && g->lab_row >= 0 &&
             g->lab_row < 9) {
-            lab_adjust(g, g->lab_row, key == SDLK_RIGHT ? 1 : -1);
+            lab_adjust(g, g->lab_row, key == PLAT_KEYCODE_RIGHT ? 1 : -1);
             return;
         }
     }
-    if (g->ai_lab && key >= SDLK_1 && key <= SDLK_5) {
+    if (g->ai_lab && key >= '1' && key <= '5') {
         static const char *const name[5] = {"VANILLA", "EASY", "MEDIUM", "HARD", "RUTHLESS"};
-        g->ai_difficulty = key - SDLK_1; /* 1 VANILLA .. 5 RUTHLESS */
+        g->ai_difficulty = key - '1'; /* 1 VANILLA .. 5 RUTHLESS */
         video_settings_set_ai_difficulty(g->ai_difficulty);
         fprintf(stderr, "ai lab: difficulty=%s\n", name[g->ai_difficulty]);
         return;
     }
-    if (g->ai_lab && key == SDLK_F5) {
+    if (g->ai_lab && key == PLAT_KEYCODE_F5) {
         static const char *const name[4] = {"chase", "roof", "free", "top"};
         g->ai_lab_view = (g->ai_lab_view + 1) % 4;
         g->inspect_on = 0;
@@ -201,10 +201,10 @@ void race_game_key(race_game *g, int key)
             /* Seed from the live camera on the next update, so no jump. */
             g->ai_free_seeded = 0;
             g->ai_free_moved = 0;
-            SDL_SetRelativeMouseMode(SDL_TRUE);
+            plat_mouse_relative(1);
         } else {
-            if (SDL_GetRelativeMouseMode() && !g->cinema.on)
-                SDL_SetRelativeMouseMode(SDL_FALSE);
+            if (plat_mouse_relative_on() && !g->cinema.on)
+                plat_mouse_relative(0);
             if (g->ai_lab_view != AI_LAB_TOP_VIEW)
                 g->camera = g->ai_lab_view == 0 ? 1 : 6;
         }
@@ -214,8 +214,8 @@ void race_game_key(race_game *g, int key)
         return;
     }
     if (g->ai_lab && g->ai_lab_view == AI_LAB_TOP_VIEW &&
-        (key == SDLK_LEFTBRACKET || key == SDLK_RIGHTBRACKET)) {
-        g->ai_top_height += key == SDLK_RIGHTBRACKET ? AI_LAB_TOP_HEIGHT_STEP
+        (key == '[' || key == ']')) {
+        g->ai_top_height += key == ']' ? AI_LAB_TOP_HEIGHT_STEP
                                                      : -AI_LAB_TOP_HEIGHT_STEP;
         if (g->ai_top_height < AI_LAB_TOP_HEIGHT_MIN)
             g->ai_top_height = AI_LAB_TOP_HEIGHT_MIN;
@@ -224,19 +224,19 @@ void race_game_key(race_game *g, int key)
         fprintf(stderr, "ai lab: top height=%g\n", g->ai_top_height);
         return;
     }
-    if (key == SDLK_ESCAPE) {
+    if (key == PLAT_KEYCODE_ESCAPE) {
         if (g->ai_lab && g->ai_lab_view == AI_LAB_FREE_VIEW && !g->pause &&
-            SDL_GetRelativeMouseMode())
-            SDL_SetRelativeMouseMode(SDL_FALSE);
+            plat_mouse_relative_on())
+            plat_mouse_relative(0);
         pause_toggle(g);
         return;
     }
     if (!g->pause && race_pitmenu_up(g->pitmenu)) {
-        int c = key == SDLK_LEFT                             ? 37
-                : key == SDLK_UP                             ? 38
-                : key == SDLK_RIGHT                          ? 39
-                : key == SDLK_DOWN                           ? 40
-                : key == SDLK_RETURN || key == SDLK_KP_ENTER ? 13
+        int c = key == PLAT_KEYCODE_LEFT                             ? 37
+                : key == PLAT_KEYCODE_UP                             ? 38
+                : key == PLAT_KEYCODE_RIGHT                          ? 39
+                : key == PLAT_KEYCODE_DOWN                           ? 40
+                : key == PLAT_KEYCODE_RETURN || key == PLAT_KEYCODE_KP_ENTER ? 13
                                                              : 0;
         if (c) {
             race_pitmenu_key(g->pitmenu, c);
@@ -246,11 +246,11 @@ void race_game_key(race_game *g, int key)
     }
     if (!g->pause)
         return;
-    int code = key == SDLK_LEFT                             ? 37
-               : key == SDLK_UP                             ? 38
-               : key == SDLK_RIGHT                          ? 39
-               : key == SDLK_DOWN                           ? 40
-               : key == SDLK_RETURN || key == SDLK_KP_ENTER ? 13
+    int code = key == PLAT_KEYCODE_LEFT                             ? 37
+               : key == PLAT_KEYCODE_UP                             ? 38
+               : key == PLAT_KEYCODE_RIGHT                          ? 39
+               : key == PLAT_KEYCODE_DOWN                           ? 40
+               : key == PLAT_KEYCODE_RETURN || key == PLAT_KEYCODE_KP_ENTER ? 13
                                                             : 0;
     if (code)
         race_pause_key(g->pause, code);
@@ -274,13 +274,13 @@ static void pause_input(race_game *g)
             g->pause_keys_2p[k] = down;
         }
     }
-    static const SDL_GameControllerButton button[7] = {
-        SDL_CONTROLLER_BUTTON_START,      SDL_CONTROLLER_BUTTON_DPAD_UP,
-        SDL_CONTROLLER_BUTTON_DPAD_DOWN,  SDL_CONTROLLER_BUTTON_DPAD_LEFT,
-        SDL_CONTROLLER_BUTTON_DPAD_RIGHT, SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B};
+    static const int button[7] = {
+        PLAT_PAD_START,      PLAT_PAD_DPAD_UP,
+        PLAT_PAD_DPAD_DOWN,  PLAT_PAD_DPAD_LEFT,
+        PLAT_PAD_DPAD_RIGHT, PLAT_PAD_A, PLAT_PAD_B};
     static const int code[7] = {0, 38, 40, 37, 39, 13, 13};
-    g->pad = plat_sdl_pad(0);
-    SDL_JoystickID id = g->pad ? SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g->pad)) : -1;
+    int id = plat_pad_id(0);
+    g->pad = id >= 0;
     if (!g->pad || id != g->pad_id) {
         memset(g->pause_keys, 0, sizeof g->pause_keys);
         memset(g->pad_held, 0, sizeof g->pad_held);
@@ -292,17 +292,17 @@ static void pause_input(race_game *g)
     if (g->replaying) {
         /* Select is consumed by the presentation host to enter PhotoPause.
            Do not also toggle the replay hold when returning from a photo. */
-        if (SDL_GameControllerGetButton(g->pad, SDL_CONTROLLER_BUTTON_START) && !g->pause_keys[0])
+        if (plat_pad_button(0, PLAT_PAD_START) && !g->pause_keys[0])
             g->quit = 1;
-        g->pause_keys[0] = SDL_GameControllerGetButton(g->pad, SDL_CONTROLLER_BUTTON_START);
+        g->pause_keys[0] = plat_pad_button(0, PLAT_PAD_START);
         { /* Square, Circle, Cross, L3, up, down, Triangle */
-            static const SDL_GameControllerButton b[7] = {
-                SDL_CONTROLLER_BUTTON_X,       SDL_CONTROLLER_BUTTON_B,
-                SDL_CONTROLLER_BUTTON_A,       SDL_CONTROLLER_BUTTON_LEFTSTICK,
-                SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN,
-                SDL_CONTROLLER_BUTTON_Y};
+            static const int b[7] = {
+                PLAT_PAD_X,       PLAT_PAD_B,
+                PLAT_PAD_A,       PLAT_PAD_LEFTSTICK,
+                PLAT_PAD_DPAD_UP, PLAT_PAD_DPAD_DOWN,
+                PLAT_PAD_Y};
             for (int i = 0; i < 7; i++) {
-                int down = SDL_GameControllerGetButton(g->pad, b[i]);
+                int down = plat_pad_button(0, b[i]);
                 if (down && !g->pad_held[i])
                     replay_button(g, i);
                 g->pad_held[i] = down;
@@ -311,7 +311,7 @@ static void pause_input(race_game *g)
         return;
     }
     for (int i = 0; i < 7; i++) {
-        int down = SDL_GameControllerGetButton(g->pad, button[i]);
+        int down = plat_pad_button(0, button[i]);
         if (down && !g->pause_keys[i]) {
             /* 003DF978 +0xd4 -> 003EBF40: the licence result receives
                menu input too. main.c leaves pad edges to this poller;

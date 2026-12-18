@@ -256,17 +256,17 @@ void race_game_fail_update(race_game *g, double dt)
 void race_game_fail_input(race_game *g)
 {
     struct race_fail_movie *r;
-    SDL_GameController *pad;
-    static const SDL_GameControllerButton buttons[6] = {
-        SDL_CONTROLLER_BUTTON_DPAD_UP,   SDL_CONTROLLER_BUTTON_DPAD_DOWN,
-        SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT,
-        SDL_CONTROLLER_BUTTON_A,         SDL_CONTROLLER_BUTTON_B};
+    int pad;
+    static const int buttons[6] = {
+        PLAT_PAD_DPAD_UP,   PLAT_PAD_DPAD_DOWN,
+        PLAT_PAD_DPAD_LEFT, PLAT_PAD_DPAD_RIGHT,
+        PLAT_PAD_A,         PLAT_PAD_B};
     static const int codes[6] = {38, 40, 37, 39, 13, 13};
     if (!g || !(r = g->cfail))
         return;
-    pad = plat_sdl_pad(0);
+    pad = plat_pad_id(0) >= 0;
     for (int i = 0; i < 6; i++) {
-        int down = pad && SDL_GameControllerGetButton(pad, buttons[i]);
+        int down = pad && plat_pad_button(0, buttons[i]);
         if (down && !r->pad_held[i]) {
             if (i == 4)
                 cfail_activate(r, 13);
@@ -298,12 +298,12 @@ int race_game_fail_key(race_game *g, int key)
     int code;
     if (!g || !(r = g->cfail))
         return 0;
-    code = key == SDLK_LEFT                         ? 37
-           : key == SDLK_UP                         ? 38
-           : key == SDLK_RIGHT                      ? 39
-           : key == SDLK_DOWN                       ? 40
-           : key == SDLK_RETURN || key == SDLK_KP_ENTER ? 13
-           : key == SDLK_ESCAPE                     ? 27
+    code = key == PLAT_KEYCODE_LEFT                         ? 37
+           : key == PLAT_KEYCODE_UP                         ? 38
+           : key == PLAT_KEYCODE_RIGHT                      ? 39
+           : key == PLAT_KEYCODE_DOWN                       ? 40
+           : key == PLAT_KEYCODE_RETURN || key == PLAT_KEYCODE_KP_ENTER ? 13
+           : key == PLAT_KEYCODE_ESCAPE                     ? 27
                                                     : 0;
     if (!code)
         return 0;

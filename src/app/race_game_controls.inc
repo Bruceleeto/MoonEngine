@@ -24,7 +24,7 @@ static void read_second_controls(race_game *g, const uint8_t *keys)
     race_command *c = &command_2p;
     memset(c, 0, sizeof *c);
     c->device = plat_input_is_wheel(1) ? 4 : connected ? 2 : 1;
-    float steer = (float)(keys[SDL_SCANCODE_A] - keys[SDL_SCANCODE_D]);
+    float steer = (float)(keys[PLAT_KEY_A] - keys[PLAT_KEY_D]);
     int analog = 0;
     if (steer == 0 && pad.steer != 0) {
         steer = pad.steer;
@@ -35,17 +35,17 @@ static void read_second_controls(race_game *g, const uint8_t *keys)
                          (pad.analog & (1u << GT4_PAD_REVERSE) ? 8 : 0) |
                          (pad.analog & (1u << GT4_PAD_SIDE) ? 16 : 0));
     c->steer = (int16_t)(steer * 4096);
-    c->throttle = (int16_t)(fmaxf(keys[SDL_SCANCODE_W] ? 1.f : 0.f, pad.action[GT4_PAD_ACCEL]) *
+    c->throttle = (int16_t)(fmaxf(keys[PLAT_KEY_W] ? 1.f : 0.f, pad.action[GT4_PAD_ACCEL]) *
                             (c->flags & 2 ? 4096 : 1));
-    c->brake = (int16_t)(fmaxf(keys[SDL_SCANCODE_S] ? 1.f : 0.f, pad.action[GT4_PAD_BRAKE]) *
+    c->brake = (int16_t)(fmaxf(keys[PLAT_KEY_S] ? 1.f : 0.f, pad.action[GT4_PAD_BRAKE]) *
                          (c->flags & 4 ? 4096 : 1));
-    c->handbrake = (int16_t)(fmaxf(keys[SDL_SCANCODE_LCTRL] ? 1.f : 0.f, pad.action[GT4_PAD_SIDE]) *
+    c->handbrake = (int16_t)(fmaxf(keys[PLAT_KEY_CTRL] ? 1.f : 0.f, pad.action[GT4_PAD_SIDE]) *
                              (c->flags & 16 ? 4096 : 1));
     c->reverse = (int16_t)(pad.action[GT4_PAD_REVERSE] * (c->flags & 8 ? 4096 : 1));
-    c->shift = (int8_t)(keys[SDL_SCANCODE_Q] - keys[SDL_SCANCODE_E] +
+    c->shift = (int8_t)(keys[PLAT_KEY_Q] - keys[PLAT_KEY_E] +
                         (pad.action[GT4_PAD_SHIFTUP] > 0) - (pad.action[GT4_PAD_SHIFTDOWN] > 0));
     c->special = pad.action[GT4_PAD_SPECIAL] > 0;
-    int view = keys[SDL_SCANCODE_C] || pad.action[GT4_PAD_PLAYVIEW] > 0;
+    int view = keys[PLAT_KEY_C] || pad.action[GT4_PAD_PLAYVIEW] > 0;
     if (view && !g->view_held_2p) {
         static const int order[3] = {0, 1, 6};
         int k = 0;
@@ -61,12 +61,12 @@ static void read_second_controls(race_game *g, const uint8_t *keys)
    a controller's stick or triggers make it an analog one */
 static void read_controls(race_game *g)
 {
-    const uint8_t *keys = SDL_GetKeyboardState(NULL);
-    static const uint8_t no_camera_keys[SDL_NUM_SCANCODES];
+    const uint8_t *keys = plat_key_state();
+    static const uint8_t no_camera_keys[PLAT_KEY_COUNT];
     if (g->cinema.on)
         keys = no_camera_keys; /* camera keyboard, driving pad remains live */
-    float steer = (float)(keys[SDL_SCANCODE_LEFT] - keys[SDL_SCANCODE_RIGHT]);
-    float throttle = keys[SDL_SCANCODE_UP] ? 1.f : 0.f, brake = keys[SDL_SCANCODE_DOWN] ? 1.f : 0.f;
+    float steer = (float)(keys[PLAT_KEY_LEFT] - keys[PLAT_KEY_RIGHT]);
+    float throttle = keys[PLAT_KEY_UP] ? 1.f : 0.f, brake = keys[PLAT_KEY_DOWN] ? 1.f : 0.f;
     if (getenv(
             "MOON_RACE_TEST_DRIVE")) { /* tests: throttle on, the wheel swinging with the wall clock */
         double t = plat_ticks_ms() / 1000.0;
@@ -84,17 +84,17 @@ static void read_controls(race_game *g)
         throttle = g->license_test_frame >= wait && g->license_test_frame < brake_at;
         brake = g->license_test_frame >= brake_at;
     }
-    float hand = keys[SDL_SCANCODE_SPACE] ? 1.f : 0.f;
+    float hand = keys[PLAT_KEY_SPACE] ? 1.f : 0.f;
     int analog = 0, view;
-    command.shift = (int8_t)(g->split ? (keys[SDL_SCANCODE_PAGEUP] - keys[SDL_SCANCODE_PAGEDOWN])
-                                      : (keys[SDL_SCANCODE_A] - keys[SDL_SCANCODE_Z]));
+    command.shift = (int8_t)(g->split ? (keys[PLAT_KEY_PAGEUP] - keys[PLAT_KEY_PAGEDOWN])
+                                      : (keys[PLAT_KEY_A] - keys[PLAT_KEY_Z]));
     if (g->split)
         read_second_controls(g, keys);
     plat_pad_state state;
     gt4_pad_config config;
     gt4_pad_actions pad = {0};
     int connected = plat_input_poll(0, &state);
-    g->pad = connected ? plat_sdl_pad(0) : NULL;
+    g->pad = connected && plat_pad_id(0) >= 0;
     if (connected) {
         menu_pad_configuration(NULL, 0, &config);
         gt4_pad_evaluate(&config, &state, &pad);
@@ -115,9 +115,9 @@ static void read_controls(race_game *g)
         pad.analog |= (1u << GT4_PAD_LSTEER) | (1u << GT4_PAD_ACCEL) | (1u << GT4_PAD_BRAKE);
     }
     /* P: the keyboard's R is the pad's reverse button (Triangle), held */
-    if (keys[SDL_SCANCODE_R])
+    if (keys[PLAT_KEY_R])
         pad.action[GT4_PAD_REVERSE] = 1.f;
-    view = keys[SDL_SCANCODE_V] || pad.action[GT4_PAD_PLAYVIEW] > 0;
+    view = keys[PLAT_KEY_V] || pad.action[GT4_PAD_PLAYVIEW] > 0;
     g->look_back = pad.action[GT4_PAD_BACKVIEW] > 0;
     if (view && !g->view_held) {
         /* the views in the game's order (D_006211E8: on the car, behind it,
@@ -152,7 +152,7 @@ static void read_controls(race_game *g)
     }
     int brake_pressed = brake > .5f;
     if (brake_pressed && !g->brake_was_down) {
-        uint64_t now_ms = SDL_GetTicks64();
+        uint64_t now_ms = (plat_time_ns() / 1000000u);
         if (g->brake_tap_ms && now_ms - g->brake_tap_ms <= REVERSE_TAP_WINDOW_MS &&
             reverse_kmh <= REVERSE_TAP_MAX_KMH)
             g->reverse_tap_armed = 1;
@@ -200,23 +200,23 @@ static void read_controls(race_game *g)
            controller's own mapping not read; the keyboard stands in with
            the arrows, Tab (R1), O, P, V, M and Shift (L1). */
         uint32_t b = connected ? state.buttons : 0, held = 0;
-        if (keys[SDL_SCANCODE_LEFT])
+        if (keys[PLAT_KEY_LEFT])
             b |= 1u << GT4_PAD_LEFT;
-        if (keys[SDL_SCANCODE_RIGHT])
+        if (keys[PLAT_KEY_RIGHT])
             b |= 1u << GT4_PAD_RIGHT;
-        if (keys[SDL_SCANCODE_UP])
+        if (keys[PLAT_KEY_UP])
             b |= 1u << GT4_PAD_UP;
-        if (keys[SDL_SCANCODE_DOWN])
+        if (keys[PLAT_KEY_DOWN])
             b |= 1u << GT4_PAD_DOWN;
-        if (keys[SDL_SCANCODE_TAB])
+        if (keys[PLAT_KEY_TAB])
             b |= 1u << GT4_PAD_R1;
-        if (keys[SDL_SCANCODE_O])
+        if (keys[PLAT_KEY_O])
             b |= 1u << GT4_PAD_TRIANGLE;
-        if (keys[SDL_SCANCODE_P])
+        if (keys[PLAT_KEY_P])
             b |= 1u << GT4_PAD_CIRCLE;
-        if (keys[SDL_SCANCODE_V] || keys[SDL_SCANCODE_M])
+        if (keys[PLAT_KEY_V] || keys[PLAT_KEY_M])
             b |= 1u << GT4_PAD_CROSS;
-        if (keys[SDL_SCANCODE_LSHIFT])
+        if (keys[PLAT_KEY_SHIFT])
             b |= 1u << GT4_PAD_L1;
         int l1 = (b >> GT4_PAD_L1) & 1;
         if (b & (1u << GT4_PAD_R1))

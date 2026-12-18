@@ -80,9 +80,9 @@ static void native_result_draw(race_game *g, const gt4_race_entrant *e, int n, i
 static void draw_result(race_game *g, int cars, double dt)
 {
     race_result_state rs;
-    const uint8_t *keys = SDL_GetKeyboardState(NULL);
-    int confirm = keys[SDL_SCANCODE_RETURN] ||
-                  (g->pad && SDL_GameControllerGetButton(g->pad, SDL_CONTROLLER_BUTTON_START));
+    const uint8_t *keys = plat_key_state();
+    int confirm = keys[PLAT_KEY_RETURN] ||
+                  (g->pad && plat_pad_button(0, PLAT_PAD_START));
     if (g->split) {
         plat_pad_state p;
         if (plat_input_poll(1, &p))
@@ -179,7 +179,7 @@ static void draw_result(race_game *g, int cars, double dt)
         }
         int visible = nclass < 7 ? nclass : 7;
         int maxscroll = nclass > visible ? nclass - visible : 0;
-        int down = keys[SDL_SCANCODE_DOWN], up = keys[SDL_SCANCODE_UP];
+        int down = keys[PLAT_KEY_DOWN], up = keys[PLAT_KEY_UP];
         if (down && !native_result_down && native_result_scroll < maxscroll)
             native_result_scroll++;
         if (up && !native_result_up && native_result_scroll > 0)

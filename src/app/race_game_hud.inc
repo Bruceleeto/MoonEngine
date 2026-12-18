@@ -17,7 +17,7 @@ static int prepare_hud(race_game *g)
 {
     /* Headless simulation tests have no renderer to receive font textures. */
 #ifndef __SWITCH__
-    if (!plat_sdl_window())
+    if (!plat_window_size(NULL, NULL))
         return 1;
 #endif
     if (g->split)
@@ -1630,7 +1630,7 @@ void race_game_draw_hud(race_game *g, double dt)
         split_hud(g, dt);
         return;
     }
-    g->pad = plat_sdl_pad(0);
+    g->pad = plat_pad_id(0) >= 0;
     if (getenv("MOON_RACE_SNAPSHOT"))
         return; /* tests: the captured scene alone */
     if (getenv("MOON_RACE_FILM"))

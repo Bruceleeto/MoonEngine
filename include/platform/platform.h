@@ -179,9 +179,34 @@ void plat_pump_events(void);
 /* Keys held now (the PC's keyboard; 0 on consoles without one). */
 enum {
     PLAT_KEY_UP, PLAT_KEY_DOWN, PLAT_KEY_LEFT, PLAT_KEY_RIGHT, PLAT_KEY_PAGEUP, PLAT_KEY_PAGEDOWN,
-    PLAT_KEY_HOME, PLAT_KEY_END, PLAT_KEY_Q, PLAT_KEY_E, PLAT_KEY_COUNT
+    PLAT_KEY_HOME, PLAT_KEY_END, PLAT_KEY_Q, PLAT_KEY_E, PLAT_KEY_W, PLAT_KEY_A, PLAT_KEY_S,
+    PLAT_KEY_D, PLAT_KEY_SHIFT, PLAT_KEY_C, PLAT_KEY_Z, PLAT_KEY_R, PLAT_KEY_V, PLAT_KEY_O,
+    PLAT_KEY_P, PLAT_KEY_M, PLAT_KEY_TAB, PLAT_KEY_SPACE, PLAT_KEY_CTRL, PLAT_KEY_RETURN,
+    PLAT_KEY_COUNT
 };
 int plat_key_held(int key);
+/* All of them, indexed by PLAT_KEY_* (valid until the next call). */
+const uint8_t *plat_key_state(void);
+/* Keycodes in plat_key_event.key besides ASCII (SDL's values). */
+#define PLAT_KEYCODE_BACKSPACE 8
+#define PLAT_KEYCODE_TAB 9
+#define PLAT_KEYCODE_RETURN 13
+#define PLAT_KEYCODE_ESCAPE 27
+#define PLAT_KEYCODE_F5 0x4000003E
+#define PLAT_KEYCODE_RIGHT 0x4000004F
+#define PLAT_KEYCODE_LEFT 0x40000050
+#define PLAT_KEYCODE_DOWN 0x40000051
+#define PLAT_KEYCODE_UP 0x40000052
+#define PLAT_KEYCODE_KP_ENTER 0x40000058
+/* Pad buttons by position (Xbox names: A bottom, B right, X left, Y top). */
+enum {
+    PLAT_PAD_A, PLAT_PAD_B, PLAT_PAD_X, PLAT_PAD_Y, PLAT_PAD_BACK, PLAT_PAD_GUIDE, PLAT_PAD_START,
+    PLAT_PAD_LEFTSTICK, PLAT_PAD_RIGHTSTICK, PLAT_PAD_LEFTSHOULDER, PLAT_PAD_RIGHTSHOULDER,
+    PLAT_PAD_DPAD_UP, PLAT_PAD_DPAD_DOWN, PLAT_PAD_DPAD_LEFT, PLAT_PAD_DPAD_RIGHT, PLAT_PAD_COUNT
+};
+int plat_pad_button(int port, int button);
+/* A pad's identity (changes when another pad takes the port); -1 for none. */
+int plat_pad_id(int port);
 enum { PLAT_MOD_SHIFT = 1, PLAT_MOD_CTRL = 2, PLAT_MOD_ALT = 4 };
 int plat_key_mods(void);
 /* Test hooks: a key press (keycode as in plat_key_event) or a pointer move
@@ -195,6 +220,18 @@ void plat_video_set_fullscreen(int fullscreen, int width, int height);
 void plat_video_set_icon(const uint8_t *rgba, int width, int height);
 void plat_show_cursor(int shown);
 const char *plat_error(void);
+/* Pad rumble: low and high motor strength 0..1, for ms milliseconds. */
+void plat_input_rumble(int port, float low, float high, int ms);
+/* The PC's mouse, for the free cameras: relative mode (hidden, unbounded),
+   motion since the last call, and the pointer with its held buttons. */
+enum { PLAT_MOUSE_LEFT = 1, PLAT_MOUSE_MIDDLE = 2, PLAT_MOUSE_RIGHT = 4 };
+void plat_mouse_relative(int on);
+int plat_mouse_relative_on(void);
+void plat_mouse_delta(int *dx, int *dy);
+int plat_mouse_state(int *x, int *y);
+/* A WAV file as interleaved stereo s16 at rate (malloc'd, free() it);
+   NULL if it is missing or unreadable. */
+int16_t *plat_wav_load(const char *path, int rate, size_t *frames);
 
 /* ---- process metrics (the debug overlay's own readings) ---- */
 /* Resident set size of this process in bytes, and the machine's total RAM.
