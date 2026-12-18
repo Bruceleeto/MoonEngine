@@ -62,7 +62,7 @@ typedef struct {
     int race, slide, catalog;
     int folder[2]; /* P: Menu and Replay folders, -1 without audio.jukebox_folders */
     unsigned serial;
-    SDL_atomic_t playing, paused, volume;
+    plat_atomic playing, paused, volume;
 } ml_jukebox;
 static ml_jukebox app_jukebox;
 static void app_music_ensure(int force)
@@ -461,9 +461,9 @@ static void mlj_store(ml_jukebox *j)
 static void mlj_audio(int16_t *out, int frames, void *user)
 {
     ml_jukebox *j = user;
-    if (!SDL_AtomicGet(&j->playing) ||
-        !music_library_render(j->library, ML_MENU, out, frames, SDL_AtomicGet(&j->volume),
-                              SDL_AtomicGet(&j->paused)))
+    if (!plat_atomic_get(&j->playing) ||
+        !music_library_render(j->library, ML_MENU, out, frames, plat_atomic_get(&j->volume),
+                              plat_atomic_get(&j->paused)))
         memset(out, 0, (size_t)frames * 4);
 }
 /* The page's sound.startStreamEx(group, volume, sequence) names a Library row; that
@@ -481,24 +481,24 @@ static void mlj_audio_tick(ml_jukebox *j, int allowed)
         const ml_playlist *p = music_library_list(j->library, j->catalog);
         int playing = group && *group && p && sequence >= 0 && sequence < p->count;
         music_library_preview(j->library, playing ? j->catalog : -1, playing ? sequence : -1);
-        SDL_AtomicSet(&j->playing, playing);
+        plat_atomic_set(&j->playing, playing);
     }
-    if ((!allowed || (group && !*group)) && SDL_AtomicGet(&j->playing)) {
+    if ((!allowed || (group && !*group)) && plat_atomic_get(&j->playing)) {
         music_library_preview(j->library, -1, -1);
-        SDL_AtomicSet(&j->playing, 0);
+        plat_atomic_set(&j->playing, 0);
     }
-    SDL_AtomicSet(&j->paused, menu_pcm_paused(j->page));
-    SDL_AtomicSet(&j->volume, volume);
+    plat_atomic_set(&j->paused, menu_pcm_paused(j->page));
+    plat_atomic_set(&j->volume, volume);
     /* Installed once: each install restarts the stream and reads its preroll
        from the song again, which ran it ahead (played fast) when done per frame. */
-    if (SDL_AtomicGet(&j->playing)) {
+    if (plat_atomic_get(&j->playing)) {
         if (!plat_audio_music_owned(j))
             plat_audio_set_music(mlj_audio, j);
     }
     else
         plat_audio_release_music(j);
     menu_pcm_state(j->page,
-                   SDL_AtomicGet(&j->playing) && music_library_preview_playing(j->library));
+                   plat_atomic_get(&j->playing) && music_library_preview_playing(j->library));
 }
 /* Called by both PCM update paths; nonzero means the Jukebox owns this page's stream. */
 static void mlj_file_buttons(menu *m);
@@ -556,8 +556,8 @@ static void mlj_egg_stop_audio(void)
 {
     if (app_jukebox.library)
         music_library_preview(app_jukebox.library, -1, -1);
-    SDL_AtomicSet(&app_jukebox.playing, 0);
-    SDL_AtomicSet(&app_jukebox.paused, 0);
+    plat_atomic_set(&app_jukebox.playing, 0);
+    plat_atomic_set(&app_jukebox.paused, 0);
 }
 static void mlj_egg_cancel_list(void)
 {
@@ -574,8 +574,8 @@ static void mlj_egg_resume_music(void)
     unsigned serial = 0;
     menu_pcm_parameters(app_jukebox.page, &sequence, &repeat, &serial);
     app_jukebox.serial = serial ^ 1u; /* force the page's own preview to restart */
-    SDL_AtomicSet(&app_jukebox.playing, 0);
-    SDL_AtomicSet(&app_jukebox.paused, 0);
+    plat_atomic_set(&app_jukebox.playing, 0);
+    plat_atomic_set(&app_jukebox.paused, 0);
 }
 static void mlj_egg_finish(int fade_in)
 {
@@ -605,9 +605,9 @@ static void mlj_egg_audio_start(void *user)
     mlj_egg.audio_base = music_library_played(j->library);
     mlj_egg.audio_started = 0;
     music_library_preview(j->library, mlj_egg.audio_list, mlj_egg.audio_track);
-    SDL_AtomicSet(&j->playing, 1);
-    SDL_AtomicSet(&j->paused, 0);
-    SDL_AtomicSet(&j->volume, 120);
+    plat_atomic_set(&j->playing, 1);
+    plat_atomic_set(&j->paused, 0);
+    plat_atomic_set(&j->volume, 120);
     fprintf(stderr, "wall: wall\n");
 }
 static double mlj_egg_clock(void *user)
@@ -1589,7 +1589,7 @@ static void app_jukebox_attach(menu *m)
         app_jukebox.folder[0] = j.folder[0];
         app_jukebox.folder[1] = j.folder[1];
         app_jukebox.serial = 0;
-        SDL_AtomicSet(&app_jukebox.playing, 0);
+        plat_atomic_set(&app_jukebox.playing, 0);
         mlj_buttons_done = 0;
         printf("jukebox: original Library, master=%d folders=%d\n", music_library_enabled(j.library),
                j.folder[0] >= 0);
@@ -1604,7 +1604,7 @@ static void app_jukebox_leave(void)
     if (!j->page)
         return;
     music_library_preview(j->library, -1, -1);
-    SDL_AtomicSet(&j->playing, 0);
+    plat_atomic_set(&j->playing, 0);
     plat_audio_release_music(j);
     mlj_store(j);
     printf("custom music: rendered %u external frames, peak %d\n", music_library_played(j->library),

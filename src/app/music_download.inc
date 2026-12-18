@@ -30,14 +30,14 @@ static struct {
     char pl_title[256];
     int pl_count;
     int has_playlist;
-    SDL_mutex *lock;
-    SDL_Thread *worker, *tool_worker;
+    plat_mutex *lock;
+    plat_thread *worker, *tool_worker;
     char tool[1200];
     char deno[1200];
 } md;
 
-static void md_lock(void) { if (md.lock) SDL_LockMutex(md.lock); }
-static void md_unlock(void) { if (md.lock) SDL_UnlockMutex(md.lock); }
+static void md_lock(void) { if (md.lock) plat_mutex_lock(md.lock); }
+static void md_unlock(void) { if (md.lock) plat_mutex_unlock(md.lock); }
 
 static void md_log(const char *fmt, ...)
 {
@@ -373,7 +373,7 @@ static void md_tools_begin(void)
 #endif
     md_log("tools: %s", md.tool);
     md.tool_fetching = 1;
-    md.tool_worker = SDL_CreateThread(md_tool_worker, "yt-dlp fetch", NULL);
+    md.tool_worker = plat_thread_create(md_tool_worker, "yt-dlp fetch", NULL);
 }
 
 static int md_worker(void *);
@@ -390,7 +390,7 @@ static void md_start(void)
     md.count = md.at = 0;
     snprintf(md.job_url, sizeof md.job_url, "%s", md.url);
     md.url[0] = 0;
-    md.worker = SDL_CreateThread(md_worker, "music download", NULL);
+    md.worker = plat_thread_create(md_worker, "music download", NULL);
 }
 
 static int md_url_ok(const char *u)
@@ -512,7 +512,7 @@ static int md_wall_media_cached(char *out, size_t size)
 static void md_wall_media_begin(void)
 {
     if (!md.lock)
-        md.lock = SDL_CreateMutex();
+        md.lock = plat_mutex_create();
     if (md.running)
         return; /* a job is already running; the poll waits for it */
     if (md.wall_media_started && !md.wall_media_failed)
@@ -693,7 +693,7 @@ static int md_worker(void *unused)
 void app_music_download_open(void)
 {
     if (!md.lock)
-        md.lock = SDL_CreateMutex();
+        md.lock = plat_mutex_create();
     if (!md.running)
         md.wall_media = 0;
     md.active = 1;

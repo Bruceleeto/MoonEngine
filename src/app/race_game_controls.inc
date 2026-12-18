@@ -69,7 +69,7 @@ static void read_controls(race_game *g)
     float throttle = keys[SDL_SCANCODE_UP] ? 1.f : 0.f, brake = keys[SDL_SCANCODE_DOWN] ? 1.f : 0.f;
     if (getenv(
             "MOON_RACE_TEST_DRIVE")) { /* tests: throttle on, the wheel swinging with the wall clock */
-        double t = SDL_GetTicks() / 1000.0;
+        double t = plat_ticks_ms() / 1000.0;
         throttle = 1;
         steer = (float)(sin(t * 1.7) * .5);
     }

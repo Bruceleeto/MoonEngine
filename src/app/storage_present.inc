@@ -6,7 +6,7 @@ typedef struct {
     size_t size;
     uint8_t **read_data;
     size_t *read_size;
-    SDL_atomic_t done;
+    plat_atomic done;
     int result;
 } storage_io_job;
 static int storage_io_worker(void *user)
@@ -14,7 +14,7 @@ static int storage_io_worker(void *user)
     storage_io_job *job = user;
     job->result = job->read_data ? gt4_save_read(job->path, job->read_data, job->read_size, NULL)
                                  : gt4_save_write(job->path, job->data, job->size);
-    SDL_AtomicSet(&job->done, 1);
+    plat_atomic_set(&job->done, 1);
     return 0;
 }
 static int storage_io_presented(menu *m, storage_io_job *job)
@@ -24,13 +24,13 @@ static int storage_io_presented(menu *m, storage_io_job *job)
     const char *shot = getenv("MOON_STORAGE_SHOT");
     if (shot)
         screenshot(shot);
-    SDL_Thread *thread = SDL_CreateThread(storage_io_worker, "profile I/O", job);
+    plat_thread *thread = plat_thread_create(storage_io_worker, "profile I/O", job);
     if (!thread)
         storage_io_worker(job);
-    while (!SDL_AtomicGet(&job->done))
+    while (!plat_atomic_get(&job->done))
         present_wait(m, 1.0f / 60.0f, NULL);
     if (thread)
-        SDL_WaitThread(thread, NULL);
+        plat_thread_wait(thread, NULL);
     return job->result;
 }
 static int storage_write_presented(const char *path, const uint8_t *data, size_t size, void *user)

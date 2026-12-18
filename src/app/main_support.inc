@@ -1408,7 +1408,7 @@ static int present_dialog(menu *m, const char *title, const char *message, int t
             menu_play_effect(m, "ok");
             result = selected;
         }
-        SDL_Delay(1);
+        plat_sleep_ms(1);
     } while (!closing || motion_time < .5f);
     printf("dialog motion: entry=480 exit=%.1f result=%d close=%.3fs\n", result ? -pane->h : 480,
            result, motion_time);

@@ -1,3 +1,4 @@
+#include "platform/plat_thread.h"
 #include "photo_travel.h"
 #include "race_view.h"
 #include "video_gl.h"
@@ -114,7 +115,7 @@ int photo_travel_load_from(photo_travel *p, menu *m, menu *source, const char *c
         if (pump)
             pump(user);
         if (!ready)
-            SDL_Delay(1);
+            plat_sleep_ms(1);
     }
     if (ready != 1)
         return 0;
@@ -1033,7 +1034,7 @@ int photo_travel_develop(photo_travel *p, menu *preview, const char *path, void 
         if (pump)
             pump(user);
         if (!ready)
-            SDL_Delay(1);
+            plat_sleep_ms(1);
     }
     if (ready != 1)
         return 0;

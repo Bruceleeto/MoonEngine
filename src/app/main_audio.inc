@@ -7,34 +7,34 @@ typedef struct {
     unsigned sequence, count;
     int played;
     gt4_music **playlist;
-    SDL_atomic_t *track_ready, *track_frames;
-    SDL_atomic_t frames;
-    SDL_atomic_t ready, volume, current_sequence;
-    SDL_Thread *thread;
+    plat_atomic *track_ready, *track_frames;
+    plat_atomic frames;
+    plat_atomic ready, volume, current_sequence;
+    plat_thread *thread;
 } music_job;
 static void render_menu_music(int16_t *out, int frames, void *user)
 {
     music_job *job = user;
-    int custom_gain=SDL_AtomicGet(&job->volume)*128/120;
+    int custom_gain=plat_atomic_get(&job->volume)*128/120;
     if(!strcmp(job->name,"map") && moon_music_override_render(0,out,frames,custom_gain,0))return;
     if (job->playlist) {
-        unsigned sequence = (unsigned)SDL_AtomicGet(&job->current_sequence);
+        unsigned sequence = (unsigned)plat_atomic_get(&job->current_sequence);
         gt4_music *tracks[256] = {0};
         unsigned available[256] = {0};
         for (unsigned i = 0; i < job->count; i++)
-            if (SDL_AtomicGet(&job->track_ready[i])) {
+            if (plat_atomic_get(&job->track_ready[i])) {
                 tracks[i] = job->playlist[i];
-                available[i] = (unsigned)SDL_AtomicGet(&job->track_frames[i]);
+                available[i] = (unsigned)plat_atomic_get(&job->track_frames[i]);
             }
         if (!strcmp(job->name, "map"))
             sequence = gt4_music_render_playlist_available(out, frames, tracks, available,
                                                            job->count, sequence);
         else
             gt4_music_render_available(out, frames, tracks[sequence], available[sequence]);
-        SDL_AtomicSet(&job->current_sequence, (int)sequence);
+        plat_atomic_set(&job->current_sequence, (int)sequence);
     } else
-        gt4_music_render_available(out, frames, job->music, (unsigned)SDL_AtomicGet(&job->frames));
-    int volume = SDL_AtomicGet(&job->volume);
+        gt4_music_render_available(out, frames, job->music, (unsigned)plat_atomic_get(&job->frames));
+    int volume = plat_atomic_get(&job->volume);
     if (volume != 120)
         for (int i = 0; i < frames * 2; i++)
             out[i] = (int16_t)((int)out[i] * volume / 120);
@@ -49,16 +49,16 @@ static void publish_music_prefix(void *user, unsigned frames)
     music_prefix *prefix = user;
     music_job *j = prefix->job;
     if (j->playlist) {
-        SDL_AtomicSet(&j->track_frames[prefix->sequence], (int)frames);
+        plat_atomic_set(&j->track_frames[prefix->sequence], (int)frames);
         if (frames >= PLAT_SDL_MUSIC_PREROLL) {
-            SDL_AtomicSet(&j->track_ready[prefix->sequence], 1);
+            plat_atomic_set(&j->track_ready[prefix->sequence], 1);
             if (prefix->first)
-                SDL_AtomicSet(&j->ready, 1);
+                plat_atomic_set(&j->ready, 1);
         }
     } else {
-        SDL_AtomicSet(&j->frames, (int)frames);
+        plat_atomic_set(&j->frames, (int)frames);
         if (frames >= PLAT_SDL_MUSIC_PREROLL)
-            SDL_AtomicSet(&j->ready, 1);
+            plat_atomic_set(&j->ready, 1);
     }
 }
 static int prepare_music(void *arg)
@@ -78,7 +78,7 @@ static int prepare_music(void *arg)
                 /* Publish the first track immediately; prefetch the others
                    without delaying startup or allocating in the callback. */
                 unsigned first = j->sequence;
-                SDL_AtomicSet(&j->current_sequence, (int)first);
+                plat_atomic_set(&j->current_sequence, (int)first);
                 for (unsigned offset = 0; offset < count; offset++) {
                     unsigned i = (first + offset) % count;
                     gt4_music *track = gt4_music_open_sequence(v, j->name, i);
@@ -106,10 +106,10 @@ static int prepare_music(void *arg)
                         int pending =
                             gt4_music_prepare_step(j->playlist[i], publish_music_prefix, &prefix);
                         more |= pending;
-                        if (!pending && j->playlist[i] && SDL_AtomicGet(&j->track_frames[i])) {
-                            SDL_AtomicSet(&j->track_ready[i], 1);
+                        if (!pending && j->playlist[i] && plat_atomic_get(&j->track_frames[i])) {
+                            plat_atomic_set(&j->track_ready[i], 1);
                             if (!offset)
-                                SDL_AtomicSet(&j->ready, 1);
+                                plat_atomic_set(&j->ready, 1);
                         }
                     }
                 } while (more);
@@ -131,10 +131,10 @@ static int prepare_music(void *arg)
             }
         }
         if (!j->playlist)
-            SDL_AtomicSet(&j->current_sequence, (int)j->sequence);
+            plat_atomic_set(&j->current_sequence, (int)j->sequence);
         gt4_vol_close(v);
     }
-    SDL_AtomicSet(&j->ready, 1);
+    plat_atomic_set(&j->ready, 1);
     return 0;
 }
 
@@ -220,10 +220,10 @@ static void prepare_menu_audio(menu *m, void *user)
     job->disc = preparing_audio->disc;
     job->tempo = preparing_audio->tempo;
     snprintf(job->name, sizeof job->name, "%s", name);
-    SDL_AtomicSet(&job->volume, 120);
-    job->thread = SDL_CreateThread(prepare_music, "menu music preparation", job);
+    plat_atomic_set(&job->volume, 120);
+    job->thread = plat_thread_create(prepare_music, "menu music preparation", job);
     if (!job->thread)
-        SDL_AtomicSet(&job->ready, 1);
+        plat_atomic_set(&job->ready, 1);
 }
 
 /* Original: func_0023E3D8 +0xAC, func_004616E8 +0x30..+0xF0.
@@ -261,31 +261,31 @@ static void update_present_midi(menu *m)
             if (!strcmp(audio->jobs[i].name, audio->desired))
                 requested_music = &audio->jobs[i];
         if (requested_music && requested_music != audio->playing && requested_music->played &&
-            SDL_AtomicGet(&requested_music->ready)) {
+            plat_atomic_get(&requested_music->ready)) {
             /* func_00461068/00460FE0 saves current sequence + 1;
                func_004616E8 reduces it modulo the disc group count. */
             if (requested_music->playlist) {
-                requested_music->sequence = gt4_music_next_sequence((unsigned)SDL_AtomicGet(
+                requested_music->sequence = gt4_music_next_sequence((unsigned)plat_atomic_get(
                                                 &requested_music->current_sequence)) %
                                             requested_music->count;
-                SDL_AtomicSet(&requested_music->current_sequence,
+                plat_atomic_set(&requested_music->current_sequence,
                               (int)requested_music->sequence);
                 requested_music->music =
-                    SDL_AtomicGet(&requested_music->track_ready[requested_music->sequence])
+                    plat_atomic_get(&requested_music->track_ready[requested_music->sequence])
                         ? requested_music->playlist[requested_music->sequence]
                         : NULL;
             } else if (requested_music->count > 1) {
                 if (requested_music->thread)
-                    SDL_WaitThread(requested_music->thread, NULL);
+                    plat_thread_wait(requested_music->thread, NULL);
                 requested_music->sequence = gt4_music_next_sequence(requested_music->sequence);
                 gt4_music_close(requested_music->music);
                 requested_music->music = NULL;
-                SDL_AtomicSet(&requested_music->frames, 0);
-                SDL_AtomicSet(&requested_music->ready, 0);
+                plat_atomic_set(&requested_music->frames, 0);
+                plat_atomic_set(&requested_music->ready, 0);
                 requested_music->thread =
-                    SDL_CreateThread(prepare_music, "menu music preparation", requested_music);
+                    plat_thread_create(prepare_music, "menu music preparation", requested_music);
                 if (!requested_music->thread)
-                    SDL_AtomicSet(&requested_music->ready, 1);
+                    plat_atomic_set(&requested_music->ready, 1);
             }
             requested_music->played = 0;
         }
@@ -294,11 +294,11 @@ static void update_present_midi(menu *m)
             requested_music->disc = audio->disc;
             requested_music->tempo = audio->tempo;
             snprintf(requested_music->name, sizeof requested_music->name, "%s", audio->desired);
-            SDL_AtomicSet(&requested_music->volume, 120);
+            plat_atomic_set(&requested_music->volume, 120);
             requested_music->thread =
-                SDL_CreateThread(prepare_music, "menu music preparation", requested_music);
+                plat_thread_create(prepare_music, "menu music preparation", requested_music);
             if (!requested_music->thread)
-                SDL_AtomicSet(&requested_music->ready, 1);
+                plat_atomic_set(&requested_music->ready, 1);
         }
     }
     if (!wants_music)
@@ -314,10 +314,10 @@ static void update_present_midi(menu *m)
         printf("music: stopped\n");
     }
     if (requested_music) {
-        if (SDL_AtomicGet(&requested_music->ready) && requested_music->playlist &&
+        if (plat_atomic_get(&requested_music->ready) && requested_music->playlist &&
             !audio->playing_active) {
-            unsigned current = (unsigned)SDL_AtomicGet(&requested_music->current_sequence);
-            requested_music->music = SDL_AtomicGet(&requested_music->track_ready[current])
+            unsigned current = (unsigned)plat_atomic_get(&requested_music->current_sequence);
+            requested_music->music = plat_atomic_get(&requested_music->track_ready[current])
                                          ? requested_music->playlist[current]
                                          : NULL;
         }
@@ -326,8 +326,8 @@ static void update_present_midi(menu *m)
             volume = 0;
         if (volume > 120)
             volume = 120;
-        SDL_AtomicSet(&requested_music->volume, volume);
-        if (!audio->playing_active && SDL_AtomicGet(&requested_music->ready) &&
+        plat_atomic_set(&requested_music->volume, volume);
+        if (!audio->playing_active && plat_atomic_get(&requested_music->ready) &&
             requested_music->music) {
             gt4_music_rewind(requested_music->music);
             audio->playing_active = plat_audio_set_music(render_menu_music, requested_music) == 0;

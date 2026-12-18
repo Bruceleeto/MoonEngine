@@ -1,4 +1,5 @@
 /* P: opt-in local music, with bounded streaming and no file work in audio callbacks. */
+#include "platform/plat_thread.h"
 #include "music_library.h"
 #include "music_override.h"
 #include "pcm_music.h"
@@ -25,11 +26,11 @@ typedef struct {
 struct music_library {
     moon_options *store;
     ml_model model;
-    SDL_mutex *mutex, *transport, *status_lock;
-    SDL_Thread *thread;
-    SDL_atomic_t stop, enabled, revision, wanted, ready, ready_revision, read, write, preview,
+    plat_mutex *mutex, *transport, *status_lock;
+    plat_thread *thread;
+    plat_atomic stop, enabled, revision, wanted, ready, ready_revision, read, write, preview,
         preview_track, preview_eof;
-    SDL_atomic_t valid[ML_CONTEXTS], played, peak;
+    plat_atomic valid[ML_CONTEXTS], played, peak;
     int16_t pcm[RING * 2];
     char path[ML_PATH], status[256], disc[ML_PATH];
 };
@@ -181,17 +182,17 @@ int music_library_available(const char *path)
 }
 static void status(music_library *m, const char *text)
 {
-    SDL_LockMutex(m->status_lock);
+    plat_mutex_lock(m->status_lock);
     snprintf(m->status, sizeof m->status, "%s", text);
-    SDL_UnlockMutex(m->status_lock);
+    plat_mutex_unlock(m->status_lock);
 }
 static void publish(music_library *m)
 {
     for (int c = 0; c < ML_CONTEXTS; c++) {
         int id = m->model.assigned[c];
-        SDL_AtomicSet(&m->valid[c], id >= 0 && id < m->model.count && m->model.lists[id].count > 0);
+        plat_atomic_set(&m->valid[c], id >= 0 && id < m->model.count && m->model.lists[id].count > 0);
     }
-    SDL_AtomicAdd(&m->revision, 1);
+    plat_atomic_add(&m->revision, 1);
 }
 static int write_model(music_library *m)
 {
@@ -332,7 +333,7 @@ static ml_model *begin(music_library *m)
     ml_model *old = malloc(sizeof *old);
     if (!old)
         return NULL;
-    SDL_LockMutex(m->mutex);
+    plat_mutex_lock(m->mutex);
     *old = m->model;
     return old;
 }
@@ -343,7 +344,7 @@ static int commit(music_library *m, ml_model *old, int valid)
         publish(m);
     else
         m->model = *old;
-    SDL_UnlockMutex(m->mutex);
+    plat_mutex_unlock(m->mutex);
     free(old);
     return ok;
 }
@@ -375,12 +376,12 @@ void music_library_disc(music_library *m, const char *disc)
 {
     if (!m || !disc || strlen(disc) >= ML_PATH)
         return;
-    SDL_LockMutex(m->mutex);
+    plat_mutex_lock(m->mutex);
     if (strcmp(m->disc, disc)) {
         strcpy(m->disc, disc);
         publish(m);
     }
-    SDL_UnlockMutex(m->mutex);
+    plat_mutex_unlock(m->mutex);
 }
 int music_library_catalog(music_library *m)
 {
@@ -463,7 +464,7 @@ int music_library_delete(music_library *m, int id)
         else if (m->model.assigned[c] > id)
             m->model.assigned[c]--;
     }
-    SDL_AtomicSet(&m->preview, -1);
+    plat_atomic_set(&m->preview, -1);
     return commit(m, old, 1);
 }
 static int path_equal(const char *a, const char *b);
@@ -1094,7 +1095,7 @@ int music_library_first_audible(const char *path, double *seconds)
         if (n < 0)
             break;
         if (n == 0) {
-            SDL_Delay(1);
+            plat_sleep_ms(1);
             continue;
         }
         for (int i = 0; i < n; i++) {
@@ -1131,18 +1132,18 @@ static int player_thread(void *user)
     uint32_t random = 0x341f234u;
     int16_t chunk[2048 * 2];
     char disc[ML_PATH] = "";
-    while (!SDL_AtomicGet(&m->stop)) {
-        int preview = SDL_AtomicGet(&m->preview),
-            want = preview >= 0 ? ML_CONTEXTS : SDL_AtomicGet(&m->wanted),
-            rev = SDL_AtomicGet(&m->revision);
-        if (!SDL_AtomicGet(&m->enabled) && preview < 0)
+    while (!plat_atomic_get(&m->stop)) {
+        int preview = plat_atomic_get(&m->preview),
+            want = preview >= 0 ? ML_CONTEXTS : plat_atomic_get(&m->wanted),
+            rev = plat_atomic_get(&m->revision);
+        if (!plat_atomic_get(&m->enabled) && preview < 0)
             want = -1;
         if (want != context || rev != revision) {
-            SDL_LockMutex(m->transport);
-            SDL_AtomicSet(&m->ready, -1);
-            SDL_AtomicSet(&m->write, 0);
-            SDL_AtomicSet(&m->read, 0);
-            SDL_UnlockMutex(m->transport);
+            plat_mutex_lock(m->transport);
+            plat_atomic_set(&m->ready, -1);
+            plat_atomic_set(&m->write, 0);
+            plat_atomic_set(&m->read, 0);
+            plat_mutex_unlock(m->transport);
             if (context >= 0 && context < ML_CONTEXTS) {
                 memcpy(saved_order[context], order, sizeof order);
                 saved_at[context] = order_at;
@@ -1154,14 +1155,14 @@ static int player_thread(void *user)
             failures = 0;
             order_at = ML_TRACKS;
             p->count = 0;
-            SDL_LockMutex(m->mutex);
+            plat_mutex_lock(m->mutex);
             int id = preview >= 0                      ? preview
                      : want >= 0 && want < ML_CONTEXTS ? m->model.assigned[want]
                                                        : -1;
             if (id >= 0 && id < m->model.count)
                 *p = m->model.lists[id];
             snprintf(disc, sizeof disc, "%s", m->disc);
-            SDL_UnlockMutex(m->mutex);
+            plat_mutex_unlock(m->mutex);
             if (want >= 0 && want < ML_CONTEXTS) {
                 if (!memcmp(&history[want], p, sizeof *p)) {
                     memcpy(order, saved_order[want], sizeof order);
@@ -1173,7 +1174,7 @@ static int player_thread(void *user)
             }
             /* Consumer discards old-generation samples before ready is published. */
             if (preview >= 0) {
-                int start = SDL_AtomicGet(&m->preview_track);
+                int start = plat_atomic_get(&m->preview_track);
                 if (start >= 0 && start < p->count) {
                     p->tracks[0] = p->tracks[start];
                     p->tracks[0].enabled = 1;
@@ -1184,23 +1185,23 @@ static int player_thread(void *user)
                 index = -1;
             }
         }
-        if (preview >= 0 && SDL_AtomicGet(&m->preview_eof) == rev + 1) {
-            SDL_Delay(4);
+        if (preview >= 0 && plat_atomic_get(&m->preview_eof) == rev + 1) {
+            plat_sleep_ms(4);
             continue;
         }
         if (context < 0 || !p->count || failures >= p->count) {
             if (preview >= 0)
-                SDL_AtomicSet(&m->preview_eof, rev + 1);
-            if (failures >= p->count && SDL_AtomicGet(&m->read) == SDL_AtomicGet(&m->write)) {
-                SDL_LockMutex(m->transport);
-                SDL_AtomicSet(&m->ready, -1);
-                SDL_UnlockMutex(m->transport);
+                plat_atomic_set(&m->preview_eof, rev + 1);
+            if (failures >= p->count && plat_atomic_get(&m->read) == plat_atomic_get(&m->write)) {
+                plat_mutex_lock(m->transport);
+                plat_atomic_set(&m->ready, -1);
+                plat_mutex_unlock(m->transport);
                 if (p->count && failures == p->count) {
                     status(m, "No playable files in this playlist; original music is used.");
                     failures++;
                 }
             }
-            SDL_Delay(4);
+            plat_sleep_ms(4);
             continue;
         }
         if (!d.wav && !d.game
@@ -1234,21 +1235,21 @@ static int player_thread(void *user)
             file_data = 0;
             status(m, p->tracks[index].title);
         }
-        int r = SDL_AtomicGet(&m->read), w = SDL_AtomicGet(&m->write),
+        int r = plat_atomic_get(&m->read), w = plat_atomic_get(&m->write),
             space = (r - w - 1) & (RING - 1);
         if (((w - r) & (RING - 1)) >= 8192) {
-            SDL_Delay(1);
+            plat_sleep_ms(1);
             continue;
         }
         if (space < 2048) {
-            SDL_Delay(1);
+            plat_sleep_ms(1);
             continue;
         }
         int n = decoder_read(&d, chunk, space > 2048 ? 2048 : space);
         if (n < 0) {
             decoder_close(&d);
             if (preview >= 0)
-                SDL_AtomicSet(&m->preview_eof, rev + 1);
+                plat_atomic_set(&m->preview_eof, rev + 1);
             if (!file_data)
                 failures++;
             else
@@ -1256,14 +1257,14 @@ static int player_thread(void *user)
             continue;
         }
         if (!n) {
-            SDL_Delay(1);
+            plat_sleep_ms(1);
             continue;
         }
         failures = 0;
         file_data = 1;
-        SDL_LockMutex(m->transport);
-        if (rev != SDL_AtomicGet(&m->revision)) {
-            SDL_UnlockMutex(m->transport);
+        plat_mutex_lock(m->transport);
+        if (rev != plat_atomic_get(&m->revision)) {
+            plat_mutex_unlock(m->transport);
             continue;
         }
         for (int i = 0; i < n; i++) {
@@ -1271,10 +1272,10 @@ static int player_thread(void *user)
             m->pcm[at * 2] = chunk[i * 2];
             m->pcm[at * 2 + 1] = chunk[i * 2 + 1];
         }
-        SDL_AtomicSet(&m->write, (w + n) & (RING - 1));
-        SDL_AtomicSet(&m->ready, context);
-        SDL_AtomicSet(&m->ready_revision, rev);
-        SDL_UnlockMutex(m->transport);
+        plat_atomic_set(&m->write, (w + n) & (RING - 1));
+        plat_atomic_set(&m->ready, context);
+        plat_atomic_set(&m->ready_revision, rev);
+        plat_mutex_unlock(m->transport);
     }
     decoder_close(&d);
     free(history);
@@ -1286,23 +1287,23 @@ int music_library_render(music_library *m, int context, int16_t *out, int frames
 {
     if (!m || !out || frames < 0 || context < 0 || context >= ML_CONTEXTS)
         return 0;
-    int preview = SDL_AtomicGet(&m->preview);
-    if (preview < 0 && (!SDL_AtomicGet(&m->enabled) || !SDL_AtomicGet(&m->valid[context])))
+    int preview = plat_atomic_get(&m->preview);
+    if (preview < 0 && (!plat_atomic_get(&m->enabled) || !plat_atomic_get(&m->valid[context])))
         return 0;
     int wanted = preview >= 0 ? ML_CONTEXTS : context;
-    SDL_AtomicSet(&m->wanted, context);
-    SDL_LockMutex(m->transport);
-    if (SDL_AtomicGet(&m->ready) != wanted ||
-        SDL_AtomicGet(&m->ready_revision) != SDL_AtomicGet(&m->revision)) {
-        SDL_UnlockMutex(m->transport);
+    plat_atomic_set(&m->wanted, context);
+    plat_mutex_lock(m->transport);
+    if (plat_atomic_get(&m->ready) != wanted ||
+        plat_atomic_get(&m->ready_revision) != plat_atomic_get(&m->revision)) {
+        plat_mutex_unlock(m->transport);
         return 0;
     }
     memset(out, 0, (size_t)frames * 4);
     if (paused) {
-        SDL_UnlockMutex(m->transport);
+        plat_mutex_unlock(m->transport);
         return 1;
     }
-    int r = SDL_AtomicGet(&m->read), w = SDL_AtomicGet(&m->write), n = (w - r) & (RING - 1);
+    int r = plat_atomic_get(&m->read), w = plat_atomic_get(&m->write), n = (w - r) & (RING - 1);
     if (n > frames)
         n = frames;
     if (gain < 0)
@@ -1322,11 +1323,11 @@ int music_library_render(music_library *m, int context, int16_t *out, int frames
         if (value > peak)
             peak = value;
     }
-    if (peak > SDL_AtomicGet(&m->peak))
-        SDL_AtomicSet(&m->peak, peak);
-    SDL_AtomicAdd(&m->played, n);
-    SDL_AtomicSet(&m->read, (r + n) & (RING - 1));
-    SDL_UnlockMutex(m->transport);
+    if (peak > plat_atomic_get(&m->peak))
+        plat_atomic_set(&m->peak, peak);
+    plat_atomic_add(&m->played, n);
+    plat_atomic_set(&m->read, (r + n) & (RING - 1));
+    plat_mutex_unlock(m->transport);
     return 1;
 }
 static int hook(void *m, int c, int16_t *out, int n, int gain, int paused)
@@ -1341,13 +1342,13 @@ music_library *music_library_open(moon_options *store)
     if (!m)
         return NULL;
     m->store = store;
-    m->mutex = SDL_CreateMutex();
-    m->transport = SDL_CreateMutex();
-    m->status_lock = SDL_CreateMutex();
+    m->mutex = plat_mutex_create();
+    m->transport = plat_mutex_create();
+    m->status_lock = plat_mutex_create();
     if (!m->mutex || !m->transport || !m->status_lock) {
-        SDL_DestroyMutex(m->status_lock);
-        SDL_DestroyMutex(m->transport);
-        SDL_DestroyMutex(m->mutex);
+        plat_mutex_destroy(m->status_lock);
+        plat_mutex_destroy(m->transport);
+        plat_mutex_destroy(m->mutex);
         free(m);
         return NULL;
     }
@@ -1356,17 +1357,17 @@ music_library *music_library_open(moon_options *store)
         m->model.assigned[c] = -1;
     if (!load_model(m))
         strcpy(m->status, "Library file is invalid; it has not been replaced.");
-    SDL_AtomicSet(&m->wanted, -1);
-    SDL_AtomicSet(&m->ready, -1);
-    SDL_AtomicSet(&m->preview, -1);
-    SDL_AtomicSet(&m->preview_track, -1);
+    plat_atomic_set(&m->wanted, -1);
+    plat_atomic_set(&m->ready, -1);
+    plat_atomic_set(&m->preview, -1);
+    plat_atomic_set(&m->preview_track, -1);
     publish(m);
     music_library_sync(m);
-    m->thread = SDL_CreateThread(player_thread, "custom music streaming", m);
+    m->thread = plat_thread_create(player_thread, "custom music streaming", m);
     if (!m->thread) {
-        SDL_DestroyMutex(m->status_lock);
-        SDL_DestroyMutex(m->transport);
-        SDL_DestroyMutex(m->mutex);
+        plat_mutex_destroy(m->status_lock);
+        plat_mutex_destroy(m->transport);
+        plat_mutex_destroy(m->mutex);
         free(m);
         return NULL;
     }
@@ -1375,11 +1376,11 @@ music_library *music_library_open(moon_options *store)
 void music_library_sync(music_library *m)
 {
     if (m)
-        SDL_AtomicSet(&m->enabled, moon_options_int(m->store, "audio.custom_music", 0, 0, 1));
+        plat_atomic_set(&m->enabled, moon_options_int(m->store, "audio.custom_music", 0, 0, 1));
 }
 int music_library_enabled(music_library *m)
 {
-    return m ? SDL_AtomicGet(&m->enabled) : 0;
+    return m ? plat_atomic_get(&m->enabled) : 0;
 }
 int music_library_enable(music_library *m, int on)
 {
@@ -1400,47 +1401,47 @@ void music_library_preview(music_library *m, int list, int track)
 {
     if (!m)
         return;
-    SDL_AtomicSet(&m->preview_track, track);
-    SDL_AtomicSet(&m->preview, list);
-    SDL_AtomicAdd(&m->revision, 1);
+    plat_atomic_set(&m->preview_track, track);
+    plat_atomic_set(&m->preview, list);
+    plat_atomic_add(&m->revision, 1);
 }
 int music_library_preview_playing(music_library *m)
 {
-    if (!m || SDL_AtomicGet(&m->preview) < 0)
+    if (!m || plat_atomic_get(&m->preview) < 0)
         return 0;
-    return SDL_AtomicGet(&m->preview_eof) != SDL_AtomicGet(&m->revision) + 1 ||
-           SDL_AtomicGet(&m->read) != SDL_AtomicGet(&m->write);
+    return plat_atomic_get(&m->preview_eof) != plat_atomic_get(&m->revision) + 1 ||
+           plat_atomic_get(&m->read) != plat_atomic_get(&m->write);
 }
 void music_library_status(music_library *m, char *out, int bytes)
 {
     if (!m || bytes < 1)
         return;
-    SDL_LockMutex(m->status_lock);
+    plat_mutex_lock(m->status_lock);
     snprintf(out, (size_t)bytes, "%s", m->status);
-    SDL_UnlockMutex(m->status_lock);
+    plat_mutex_unlock(m->status_lock);
 }
 void music_library_close(music_library *m)
 {
     if (!m)
         return;
     moon_music_override_clear(m);
-    SDL_AtomicSet(&m->stop, 1);
+    plat_atomic_set(&m->stop, 1);
     if (m->thread)
-        SDL_WaitThread(m->thread, NULL);
-    SDL_DestroyMutex(m->status_lock);
-    SDL_DestroyMutex(m->transport);
-    SDL_DestroyMutex(m->mutex);
+        plat_thread_wait(m->thread, NULL);
+    plat_mutex_destroy(m->status_lock);
+    plat_mutex_destroy(m->transport);
+    plat_mutex_destroy(m->mutex);
     free(m);
 }
 /* The app registers only after its complete audio lifecycle is available. */
 static int title_hook(void *user, int context, char *out, int capacity)
 {
     music_library *m = user;
-    if (!m || capacity < 1 || (!SDL_AtomicGet(&m->enabled) && SDL_AtomicGet(&m->preview) < 0))
+    if (!m || capacity < 1 || (!plat_atomic_get(&m->enabled) && plat_atomic_get(&m->preview) < 0))
         return 0;
-    int wanted = SDL_AtomicGet(&m->preview) >= 0 ? ML_CONTEXTS : context;
-    if (SDL_AtomicGet(&m->ready) != wanted ||
-        SDL_AtomicGet(&m->ready_revision) != SDL_AtomicGet(&m->revision))
+    int wanted = plat_atomic_get(&m->preview) >= 0 ? ML_CONTEXTS : context;
+    if (plat_atomic_get(&m->ready) != wanted ||
+        plat_atomic_get(&m->ready_revision) != plat_atomic_get(&m->revision))
         return 0;
     music_library_status(m, out, capacity);
     return 1;
@@ -1453,9 +1454,9 @@ void music_library_install(music_library *m)
 
 unsigned music_library_played(music_library *m)
 {
-    return m ? (unsigned)SDL_AtomicGet(&m->played) : 0;
+    return m ? (unsigned)plat_atomic_get(&m->played) : 0;
 }
 int music_library_peak(music_library *m)
 {
-    return m ? SDL_AtomicGet(&m->peak) : 0;
+    return m ? plat_atomic_get(&m->peak) : 0;
 }

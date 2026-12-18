@@ -7,6 +7,7 @@
  *   arrows = focus, Enter = activate, Escape = cancel, F10 = quit.
  *   F1/F2 = debug screen browsing, PageUp/PageDown = debug project browsing.
  */
+#include "platform/plat_thread.h"
 #include "race_default_field.h"
 #include "moon_pref.h"
 #ifdef _WIN32
@@ -2366,7 +2367,7 @@ static int wiz_checks_passed(const char *path, int valid, const char *message)
 /* ---- a dropped folder: the disc is looked for inside it (and only there) ---- */
 #define WIZ_HITS 6
 static char wiz_hits[WIZ_HITS][LAUNCHER_PATH];
-static SDL_atomic_t wiz_hit_count, wiz_scan_dirs;
+static plat_atomic wiz_hit_count, wiz_scan_dirs;
 static int wiz_scan_skip(const char *name)
 {
     static const char *const skip[] = {"Windows", "Program Files", "Program Files (x86)",
@@ -2381,14 +2382,14 @@ static int wiz_scan_skip(const char *name)
 }
 static void wiz_scan_dir(const char *dir, int depth)
 {
-    if (SDL_AtomicGet(&wiz_hit_count) >= WIZ_HITS || SDL_AtomicGet(&wiz_scan_dirs) > 6000)
+    if (plat_atomic_get(&wiz_hit_count) >= WIZ_HITS || plat_atomic_get(&wiz_scan_dirs) > 6000)
         return;
-    SDL_AtomicAdd(&wiz_scan_dirs, 1);
+    plat_atomic_add(&wiz_scan_dirs, 1);
     DIR *d = opendir(dir);
     if (!d)
         return;
     struct dirent *e;
-    while ((e = readdir(d)) != NULL && SDL_AtomicGet(&wiz_hit_count) < WIZ_HITS) {
+    while ((e = readdir(d)) != NULL && plat_atomic_get(&wiz_hit_count) < WIZ_HITS) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
             continue;
         char path[LAUNCHER_PATH];
@@ -2407,13 +2408,13 @@ static void wiz_scan_dir(const char *dir, int depth)
             continue;
         char msg[256];
         if (launcher_validate_disc(path, msg, sizeof msg)) {
-            int k = SDL_AtomicGet(&wiz_hit_count);
+            int k = plat_atomic_get(&wiz_hit_count);
             int seen = 0;
             for (int i = 0; i < k; i++)
                 seen |= !strcasecmp(wiz_hits[i], path);
             if (!seen && k < WIZ_HITS) {
                 snprintf(wiz_hits[k], sizeof wiz_hits[k], "%s", path);
-                SDL_AtomicSet(&wiz_hit_count, k + 1);
+                plat_atomic_set(&wiz_hit_count, k + 1);
             }
         }
     }
@@ -2430,10 +2431,10 @@ static int wiz_dropped_disc(const char *path, char *out, size_t size)
         return 1; /* a file: validated by the caller, which shows why it is not the disc */
     }
     closedir(d);
-    SDL_AtomicSet(&wiz_hit_count, 0);
-    SDL_AtomicSet(&wiz_scan_dirs, 0);
+    plat_atomic_set(&wiz_hit_count, 0);
+    plat_atomic_set(&wiz_scan_dirs, 0);
     wiz_scan_dir(path, 3);
-    if (SDL_AtomicGet(&wiz_hit_count) > 0 &&
+    if (plat_atomic_get(&wiz_hit_count) > 0 &&
         launcher_validate_disc(wiz_hits[0], msg, sizeof msg)) {
         snprintf(out, size, "%s", wiz_hits[0]);
         return 1;
@@ -2730,8 +2731,8 @@ static int first_run_wizard(launcher_preferences *prefs)
     int vk_probed = 0, vk_ok = 0;
     char vk_text[256] = "";
     wiz_layout L = {0};
-    SDL_AtomicSet(&wiz_hit_count, 0);
-    SDL_AtomicSet(&wiz_scan_dirs, 0);
+    plat_atomic_set(&wiz_hit_count, 0);
+    plat_atomic_set(&wiz_scan_dirs, 0);
     video_set_fill_window(1);
     SDL_ShowCursor(SDL_ENABLE);
     SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
@@ -2796,7 +2797,7 @@ static int first_run_wizard(launcher_preferences *prefs)
                         activate = hit;
                 }
                 /* the found discs, as rows */
-                int hits = SDL_AtomicGet(&wiz_hit_count);
+                int hits = plat_atomic_get(&wiz_hit_count);
                 for (int i = 0; step == 0 && scanning && i < hits; i++) {
                     float ry = L.oy + (232.f + 18.f * i) * L.S;
                     if (my > ry - 13.f * L.S && my < ry + 5.f * L.S && fabsf(mx - fw * .5f) < 250.f * L.S) {
@@ -2851,10 +2852,10 @@ static int first_run_wizard(launcher_preferences *prefs)
                 sel = (sel + L.n - 1) % L.n, list_sel = -1;
             else if (k == SDLK_RIGHT)
                 sel = (sel + 1) % L.n, list_sel = -1;
-            else if (k == SDLK_UP && scanning && SDL_AtomicGet(&wiz_hit_count))
-                list_sel = list_sel <= 0 ? SDL_AtomicGet(&wiz_hit_count) - 1 : list_sel - 1;
+            else if (k == SDLK_UP && scanning && plat_atomic_get(&wiz_hit_count))
+                list_sel = list_sel <= 0 ? plat_atomic_get(&wiz_hit_count) - 1 : list_sel - 1;
             else if (k == SDLK_DOWN && list_sel >= 0)
-                list_sel = list_sel + 1 >= SDL_AtomicGet(&wiz_hit_count) ? -1 : list_sel + 1;
+                list_sel = list_sel + 1 >= plat_atomic_get(&wiz_hit_count) ? -1 : list_sel + 1;
             else if (k == SDLK_RETURN || k == SDLK_KP_ENTER)
                 activate = list_sel >= 0 ? 100 + list_sel : sel;
         }
@@ -2871,7 +2872,7 @@ static int first_run_wizard(launcher_preferences *prefs)
                     SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN),
                     SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A),
                     SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_B)};
-                int hits = SDL_AtomicGet(&wiz_hit_count);
+                int hits = plat_atomic_get(&wiz_hit_count);
                 if (frame > 1) {
                     if (now[0] && !pad_prev[0])
                         sel = (sel + L.n - 1) % L.n, list_sel = -1;
@@ -5256,10 +5257,7 @@ static void print_user_inventory(const char *saves)
 /* Bench wall/process time without requiring clock_gettime on MinGW. */
 static double bench_wall_seconds(void)
 {
-    static uint64_t freq;
-    if (!freq)
-        freq = SDL_GetPerformanceFrequency();
-    return freq ? (double)SDL_GetPerformanceCounter() / (double)freq : 0;
+    return (double)plat_time_ns() * 1e-9;
 }
 
 static double bench_cpu_seconds(void)
@@ -6642,10 +6640,10 @@ int main(int argc, char **argv)
     movie.volume = gt4_vol_open_movies(argv[1], &err);
     layer_movie = &movie;
     presentation_movie_layer = movie_layer;
-    movie.lock = SDL_CreateMutex();
-    movie.wake = SDL_CreateCond();
+    movie.lock = plat_mutex_create();
+    movie.wake = plat_cond_create();
     if (movie.lock && movie.wake)
-        movie.thread = SDL_CreateThread(movie_worker, "movie loader", &movie);
+        movie.thread = plat_thread_create(movie_worker, "movie loader", &movie);
     /* The legal notice and "SCEA Presents" come before the boot project. */
     gt4_boot_notices notices = {0};
     plat_texture *notice_tex[GT4_NOTICE_COUNT] = {0};
@@ -6676,10 +6674,10 @@ int main(int argc, char **argv)
     map_prefetch->disc = argv[1];
     map_prefetch->tempo = music_tempo;
     snprintf(map_prefetch->name, sizeof map_prefetch->name, "map");
-    SDL_AtomicSet(&map_prefetch->volume, 120);
-    map_prefetch->thread = SDL_CreateThread(prepare_music, "menu music preparation", map_prefetch);
+    plat_atomic_set(&map_prefetch->volume, 120);
+    map_prefetch->thread = plat_thread_create(prepare_music, "menu music preparation", map_prefetch);
     if (!map_prefetch->thread)
-        SDL_AtomicSet(&map_prefetch->ready, 1);
+        plat_atomic_set(&map_prefetch->ready, 1);
     pregrid_audio *pregrid_music = pregrid_audio_create(argv[1]);
     menu_audio_context menu_audio_state = {0};
     menu_audio_state.jobs = music_load;
@@ -8746,9 +8744,9 @@ int main(int argc, char **argv)
             pregrid_audio_update(pregrid_music, NULL, 0, 0);
         if (!strcmp(page, "MovieRoot") && (root != movie_page_root || proj != movie_page_project)) {
             if (movie.lock) {
-                SDL_LockMutex(movie.lock);
+                plat_mutex_lock(movie.lock);
                 movie.name[0] = 0;
-                SDL_UnlockMutex(movie.lock);
+                plat_mutex_unlock(movie.lock);
             }
         }
         movie_page_root = root;
@@ -9052,13 +9050,13 @@ int main(int argc, char **argv)
            stops sound (0023E078 -> 0023F890); never leak the movie bus into
            race/replay. Resume is handled by draw_movie above. */
         if (!movie.seen && movie.lock) {
-            SDL_LockMutex(movie.lock);
+            plat_mutex_lock(movie.lock);
             sdl_movie_audio(movie.decoder, 0);
             sdl_movie_audio(movie.previous, 0);
             /* Request a fresh decoder on re-entry; the stopped decoder's
                audio_attempted flag cannot start its sound a second time. */
             movie.name[0] = 0;
-            SDL_UnlockMutex(movie.lock);
+            plat_mutex_unlock(movie.lock);
         }
         if (loading_screen_active()) {
             loading_screen_draw();
@@ -9101,7 +9099,7 @@ int main(int argc, char **argv)
             if (!(sk && strstr(sk, "frame")))
                 plat_video_end_frame();
         }
-                SDL_Delay(10);
+                plat_sleep_ms(10);
                 continue;
             }
             fprintf(stderr, "presentation: timed out waiting for requested asset\n");
@@ -9461,11 +9459,11 @@ done:
         plat_texture_destroy(notice_tex[i]);
     gt4_boot_notices_close(&notices);
     if (movie.thread) {
-        SDL_LockMutex(movie.lock);
+        plat_mutex_lock(movie.lock);
         movie.stop = 1;
-        SDL_CondSignal(movie.wake);
-        SDL_UnlockMutex(movie.lock);
-        SDL_WaitThread(movie.thread, NULL);
+        plat_cond_signal(movie.wake);
+        plat_mutex_unlock(movie.lock);
+        plat_thread_wait(movie.thread, NULL);
     }
     plat_texture_destroy(movie.poster);
     free(movie.ipic_pixels);
@@ -9475,9 +9473,9 @@ done:
     sdl_movie_close(movie.pending);
     sdl_movie_close(movie.retired);
     if (movie.wake)
-        SDL_DestroyCond(movie.wake);
+        plat_cond_destroy(movie.wake);
     if (movie.lock)
-        SDL_DestroyMutex(movie.lock);
+        plat_mutex_destroy(movie.lock);
     gt4_vol_close(movie.volume);
     preparing_audio = NULL;
     app_jukebox_leave();
@@ -9486,7 +9484,7 @@ done:
     music_library_install(NULL);music_library_close(app_music_library);app_music_library=NULL;
     for (int i = 0; i < music_count; i++) {
         if (music_load[i].thread)
-            SDL_WaitThread(music_load[i].thread, NULL);
+            plat_thread_wait(music_load[i].thread, NULL);
         if (music_load[i].playlist) {
             for (unsigned j = 0; j < music_load[i].count; j++)
                 gt4_music_close(music_load[i].playlist[j]);

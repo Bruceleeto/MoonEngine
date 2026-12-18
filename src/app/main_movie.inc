@@ -6,9 +6,9 @@ typedef struct {
     uint8_t *ipic_data, *ipic_pixels;
     plat_texture *poster;
     int poster_index;
-    SDL_Thread *thread;
-    SDL_mutex *lock;
-    SDL_cond *wake;
+    plat_thread *thread;
+    plat_mutex *lock;
+    plat_cond *wake;
     sdl_movie *decoder, *pending, *retired, *previous;
     uint64_t switched;
     char name[128], request[128];
@@ -32,11 +32,11 @@ static void movie_preload_ipic(movie_view *v)
         free(data);
         return;
     }
-    SDL_LockMutex(v->lock);
+    plat_mutex_lock(v->lock);
     v->ipic = archive;
     v->ipic_data = data;
     v->ipic_pixels = pixels;
-    SDL_UnlockMutex(v->lock);
+    plat_mutex_unlock(v->lock);
     fprintf(stderr, "movie: preloaded %u original menu pictures\n", archive.count);
 #endif
 }
@@ -79,13 +79,13 @@ static int movie_worker(void *arg)
     if (!moon_movies_disabled())
         movie_preload_ipic(v);
     for (;;) {
-        SDL_LockMutex(v->lock);
+        plat_mutex_lock(v->lock);
         while (!v->stop && handled == v->generation && !v->retired)
-            SDL_CondWait(v->wake, v->lock);
+            plat_cond_wait(v->wake, v->lock);
         sdl_movie *old = v->retired;
         v->retired = NULL;
         if (v->stop) {
-            SDL_UnlockMutex(v->lock);
+            plat_mutex_unlock(v->lock);
             sdl_movie_close(old);
             break;
         }
@@ -93,7 +93,7 @@ static int movie_worker(void *arg)
         char name[128];
         strcpy(name, v->request);
         int interlace = v->interlace, repeat = v->repeat, audio_track = v->audio_track;
-        SDL_UnlockMutex(v->lock);
+        plat_mutex_unlock(v->lock);
         sdl_movie_close(old);
         if (gen == handled)
             continue;
@@ -116,7 +116,7 @@ static int movie_worker(void *arg)
 #endif
         if (!next)
             fprintf(stderr, "movie: cannot load %s; skipping unavailable movie\n", name);
-        SDL_LockMutex(v->lock);
+        plat_mutex_lock(v->lock);
         handled = gen;
         if (gen == v->generation) {
             old = v->pending;
@@ -126,7 +126,7 @@ static int movie_worker(void *arg)
             next = NULL;
         } else
             old = NULL;
-        SDL_UnlockMutex(v->lock);
+        plat_mutex_unlock(v->lock);
         sdl_movie_close(old);
         sdl_movie_close(next);
     }
@@ -182,7 +182,7 @@ static int draw_movie(void *user, const char *name, float x, float y, float w, f
         v->generation = 1;
         return 0;
     }
-    SDL_LockMutex(v->lock);
+    plat_mutex_lock(v->lock);
     if (strcmp(v->name, name) || v->interlace != interlace || v->repeat != repeat ||
         v->audio_track != audio_track) {
         sdl_movie_audio(v->decoder, 0);
@@ -193,7 +193,7 @@ static int draw_movie(void *user, const char *name, float x, float y, float w, f
         v->repeat = repeat;
         v->audio_track = audio_track;
         v->generation++;
-        SDL_CondSignal(v->wake);
+        plat_cond_signal(v->wake);
     }
     int poster_index = gt4_ipic_find(&v->ipic, name);
     const uint8_t *poster_pixels =
@@ -209,7 +209,7 @@ static int draw_movie(void *user, const char *name, float x, float y, float w, f
         v->switched = plat_time_ns();
         sdl_movie_audio(v->decoder, !v->muted && audio_track > 0);
     }
-    SDL_UnlockMutex(v->lock);
+    plat_mutex_unlock(v->lock);
     /* Only a visible MovieFace may enable movie audio. */
     sdl_movie_audio(v->decoder, v->displayed == v->generation && !v->muted && audio_track > 0);
     float blend = v->previous ? (float)((plat_time_ns() - v->switched) / 180000000.0) : 1;
@@ -235,14 +235,14 @@ static int draw_movie(void *user, const char *name, float x, float y, float w, f
        decoder here made the outer loading gate consume course-card input. */
     v->drawn = has_poster || (drawn && v->displayed == v->generation && blend >= 1);
     if (v->previous && blend >= 1) {
-        SDL_LockMutex(v->lock);
+        plat_mutex_lock(v->lock);
         if (!v->retired) {
             sdl_movie_release_texture(v->previous);
             v->retired = v->previous;
             v->previous = NULL;
-            SDL_CondSignal(v->wake);
+            plat_cond_signal(v->wake);
         }
-        SDL_UnlockMutex(v->lock);
+        plat_mutex_unlock(v->lock);
     }
     return drawn;
 }

@@ -6,6 +6,7 @@
  * stick and triggers as an analog one; the other cars keep the AI. The
  * view draws the course and every car where the physics has it.
  */
+#include "platform/plat_thread.h"
 #include "platform/switch_profile.h"
 #include "race_game.h"
 #include "fields_conductor.h"
@@ -1405,7 +1406,7 @@ void race_game_stop(race_game *g)
     g->pitmenu = NULL;
     if (g->loading) /* the loader finishes, what it made dropped */
         while (race_view_poll(g->view, 1) == 0)
-            SDL_Delay(5);
+            plat_sleep_ms(5);
     gt4_pregrid_close(g->pregrid);
     g->pregrid = NULL;
     g->pregrid_acc = 0;

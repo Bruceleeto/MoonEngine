@@ -1,6 +1,7 @@
 /* P: the first-run preparation step for the movie decoder (see the header).
    Nothing here is game simulation or disc data; it is host housekeeping, so the
    menu's cutscene and its car work on a machine that only received the exe. */
+#include "platform/plat_thread.h"
 #include "prepare_ffmpeg.h"
 #include "platform/platform.h"
 #include <stdio.h>
@@ -506,7 +507,7 @@ static void prep_show(prep_job *j, const char *shot)
             if (GetTickCount64() - finished_at > 10000)   /* "continue anyway" */
                 break;
         }
-        SDL_Delay(16);
+        plat_sleep_ms(16);
     }
     if (u.face_body)
         lt_close(u.face_body);

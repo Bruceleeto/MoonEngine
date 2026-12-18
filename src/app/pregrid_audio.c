@@ -1,5 +1,6 @@
 /* PCM stream bridge: quick-arcade.ad L159, 0023E740 and 0045FFF8.
    Keep it independent of the menu MIDI worker: these files live in /bgm. */
+#include "platform/plat_thread.h"
 #include "pregrid_audio.h"
 #include "music_override.h"
 #include "pcm_music.h"
@@ -13,8 +14,8 @@
 struct pregrid_audio {
     const char *disc;
     gt4_pcm_music *pcm;
-    SDL_Thread *thread;
-    SDL_atomic_t ready, volume, ended, paused, custom_context;
+    plat_thread *thread;
+    plat_atomic ready, volume, ended, paused, custom_context;
     char group[64], worker_group[64], loaded_group[64];
     int selected, repeat, worker_selected, worker_repeat;
     unsigned serial;
@@ -26,16 +27,16 @@ static void render(int16_t *out, int frames, void *user)
 {
     pregrid_audio *p = user;
     /* Menu songs belong only to the map MIDI producer, never menu PCM. */
-    if(SDL_AtomicGet(&p->custom_context)>0 && (p->repeat || SDL_AtomicGet(&p->custom_context)==3 || !strcmp(p->group,"racing") || !strcmp(p->group,"replay_theater")) && moon_music_override_render(SDL_AtomicGet(&p->custom_context),out,frames,SDL_AtomicGet(&p->volume),SDL_AtomicGet(&p->paused)))return;
-    if (SDL_AtomicGet(&p->paused)) {
+    if(plat_atomic_get(&p->custom_context)>0 && (p->repeat || plat_atomic_get(&p->custom_context)==3 || !strcmp(p->group,"racing") || !strcmp(p->group,"replay_theater")) && moon_music_override_render(plat_atomic_get(&p->custom_context),out,frames,plat_atomic_get(&p->volume),plat_atomic_get(&p->paused)))return;
+    if (plat_atomic_get(&p->paused)) {
         memset(out, 0, (size_t)frames * 4);
         return;
     } /* sound.pauseStream: held where it is */
     gt4_pcm_music_render(out, frames, p->pcm);
     if (gt4_pcm_music_ended(p->pcm))
-        SDL_AtomicSet(&p->ended, 1);
+        plat_atomic_set(&p->ended, 1);
     /* quick-arcade.ad L159 / 00180AA8 +0x78..+0xA4: saved raw /128. */
-    int volume = SDL_AtomicGet(&p->volume);
+    int volume = plat_atomic_get(&p->volume);
     if (volume != 128)
         for (int i = 0; i < frames * 2; i++)
             out[i] = (int16_t)((int)out[i] * volume / 128);
@@ -66,7 +67,7 @@ static int prepare(void *user)
         gt4_vol_close(v);
     if (!p->pcm)
         fprintf(stderr, "music: cannot decode PCM/%s\n", p->worker_group);
-    SDL_AtomicSet(&p->ready, 1);
+    plat_atomic_set(&p->ready, 1);
     SWP_CHECKPOINT("pregrid PCM worker ready");
     return 0;
 }
@@ -82,21 +83,21 @@ void pregrid_audio_update(pregrid_audio *p, const char *group, int volume, uint3
     pregrid_audio_update_ex(p, group, volume, clock, -1, 1, 0);
 }
 void pregrid_audio_context(pregrid_audio *p,int context)
-{if(p)SDL_AtomicSet(&p->custom_context,context);}
+{if(p)plat_atomic_set(&p->custom_context,context);}
 void pregrid_audio_pause(pregrid_audio *p, int paused)
 {
     if (p)
-        SDL_AtomicSet(&p->paused, paused != 0);
+        plat_atomic_set(&p->paused, paused != 0);
 }
 int pregrid_audio_playing(pregrid_audio *p)
 {
     return p && p->wanted &&
            ((!p->playing && (p->thread || p->worker_request != p->request)) ||
-            (p->playing && !SDL_AtomicGet(&p->ended)));
+            (p->playing && !plat_atomic_get(&p->ended)));
 }
 int pregrid_audio_prepared(pregrid_audio *p)
 {
-    return p && p->wanted && p->request == p->worker_request && SDL_AtomicGet(&p->ready);
+    return p && p->wanted && p->request == p->worker_request && plat_atomic_get(&p->ready);
 }
 void pregrid_audio_update_ex(pregrid_audio *p, const char *group, int volume, uint32_t clock,
                              int sequence, int repeat, unsigned serial)
@@ -122,7 +123,7 @@ void pregrid_audio_update_gated(pregrid_audio *p, const char *group, int volume,
         volume = 0;
     if (volume > 128)
         volume = 128;
-    SDL_AtomicSet(&p->volume, volume);
+    plat_atomic_set(&p->volume, volume);
     if (!p->wanted || strcmp(p->group, group) || p->selected != sequence || p->repeat != repeat ||
         p->serial != serial) {
         if (p->playing)
@@ -138,9 +139,9 @@ void pregrid_audio_update_gated(pregrid_audio *p, const char *group, int volume,
         p->pending_random = gt4_pcm_music_random(&p->random_state, clock);
     }
     if (p->thread) {
-        if (!SDL_AtomicGet(&p->ready))
+        if (!plat_atomic_get(&p->ready))
             return;
-        SDL_WaitThread(p->thread, NULL);
+        plat_thread_wait(p->thread, NULL);
         p->thread = NULL;
     }
     if (p->worker_request != p->request) {
@@ -149,8 +150,8 @@ void pregrid_audio_update_gated(pregrid_audio *p, const char *group, int volume,
         snprintf(p->worker_group, sizeof p->worker_group, "%s", p->group);
         p->worker_selected = p->selected;
         p->worker_repeat = p->repeat;
-        SDL_AtomicSet(&p->ready, 0);
-        p->thread = SDL_CreateThread(prepare, "pregrid PCM preparation", p);
+        plat_atomic_set(&p->ready, 0);
+        p->thread = plat_thread_create(prepare, "pregrid PCM preparation", p);
         if (!p->thread)
             fprintf(stderr, "music: cannot start PCM worker: %s\n", SDL_GetError());
         return;
@@ -167,9 +168,9 @@ void pregrid_audio_update_gated(pregrid_audio *p, const char *group, int volume,
         plat_audio_release_music(p);
         p->playing = 0;
     }
-    if (publish && !p->playing && SDL_AtomicGet(&p->ready) && p->pcm) {
+    if (publish && !p->playing && plat_atomic_get(&p->ready) && p->pcm) {
         gt4_pcm_music_rewind(p->pcm);
-        SDL_AtomicSet(&p->ended, 0);
+        plat_atomic_set(&p->ended, 0);
         p->playing = plat_audio_set_music(render, p) == 0;
         if (p->playing) {
             printf("music: PCM/%s sequence=%u, 48000 Hz\n", p->loaded_group, p->sequence);
@@ -184,7 +185,7 @@ void pregrid_audio_close(pregrid_audio *p)
     if (p->playing)
         plat_audio_release_music(p);
     if (p->thread)
-        SDL_WaitThread(p->thread, NULL);
+        plat_thread_wait(p->thread, NULL);
     gt4_pcm_music_close(p->pcm);
     free(p);
 }

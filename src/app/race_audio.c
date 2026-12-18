@@ -4,6 +4,7 @@
    One driver tick per race frame, as the game. Decoding and file IO happen
    before the callback is installed; the callback neither allocates nor
    touches the race's memory. */
+#include "platform/plat_thread.h"
 #include "race_audio.h"
 #include "video_settings.h"
 #include "music_override.h"
@@ -71,7 +72,7 @@ struct race_audio {
     float sdvol, sdvol_music;
     int16_t sine[4096];
     /* the registers the callback plays, and what it reports back */
-    SDL_mutex *mutex;
+    plat_mutex *mutex;
     gt4_spu_regs regs[VOICES];
     uint8_t ended[VOICES];
     uint32_t ended_on[VOICES];
@@ -81,15 +82,15 @@ struct race_audio {
     gt4_spu_reverb reverb[2];
     int16_t *reverb_area;
     float music_volume;
-    SDL_atomic_t wind_on, wind_speed;
+    plat_atomic wind_on, wind_speed;
     float wind_lp, wind_bp;
     uint32_t wind_seed;
     int bgm_option;
     /* music, as before */
     gt4_pcm_music *music;
     const char *disc;
-    SDL_Thread *music_worker;
-    SDL_atomic_t music_ready, music_ended, music_paused, music_muted;
+    plat_thread *music_worker;
+    plat_atomic music_ready, music_ended, music_paused, music_muted;
     gt4_pcm_music *prepared;
     int requested_music, worker_music, active_music;
     int music_serial; /* a new stream each time one starts */
@@ -113,44 +114,44 @@ static void completed_voices(const race_audio *a, uint8_t ended[VOICES])
 /* Hold the decoder cursor while paused; pause-menu SE continue mixing. */
 static void render_race_music(race_audio *a,int16_t *out,int frames)
 {
-    if(SDL_AtomicGet(&a->music_muted)) {
-        if(!SDL_AtomicGet(&a->music_paused) && a->music) {
+    if(plat_atomic_get(&a->music_muted)) {
+        if(!plat_atomic_get(&a->music_paused) && a->music) {
             int16_t discarded[BLOCK*2];
             for(int left=frames;left>0;) {
                 int take=left>BLOCK?BLOCK:left;
                 gt4_pcm_music_render(discarded,take,a->music);
                 left-=take;
             }
-            if(gt4_pcm_music_ended(a->music))SDL_AtomicSet(&a->music_ended,1);
+            if(gt4_pcm_music_ended(a->music))plat_atomic_set(&a->music_ended,1);
         }
         memset(out,0,(size_t)frames*2*sizeof(*out));
         return;
     }
-    if(a->active_music==12 && moon_music_override_render(a->replay?2:1,out,frames,128,SDL_AtomicGet(&a->music_paused))) {
+    if(a->active_music==12 && moon_music_override_render(a->replay?2:1,out,frames,128,plat_atomic_get(&a->music_paused))) {
         /* Keep authored replay cue timing alive without mixing a second song. */
-        if(!SDL_AtomicGet(&a->music_paused)) {
+        if(!plat_atomic_get(&a->music_paused)) {
             int16_t discarded[BLOCK*2];
             for(int left=frames;left>0;) {int take=left>BLOCK?BLOCK:left;gt4_pcm_music_render(discarded,take,a->music);left-=take;}
-            if(gt4_pcm_music_ended(a->music))SDL_AtomicSet(&a->music_ended,1);
+            if(gt4_pcm_music_ended(a->music))plat_atomic_set(&a->music_ended,1);
         }
         return;
     }
-    if(SDL_AtomicGet(&a->music_paused)) {
+    if(plat_atomic_get(&a->music_paused)) {
         memset(out,0,(size_t)frames*2*sizeof(*out));
         return;
     }
     gt4_pcm_music_render(out,frames,a->music);
-    if(gt4_pcm_music_ended(a->music)) SDL_AtomicSet(&a->music_ended,1);
+    if(gt4_pcm_music_ended(a->music)) plat_atomic_set(&a->music_ended,1);
 }
 static void render(int16_t *out, int frames, void *user)
 {
     race_audio *a = user;
     gt4_spu_regs regs[VOICES];
     float music_volume;
-    SDL_LockMutex(a->mutex);
+    plat_mutex_lock(a->mutex);
     memcpy(regs, a->regs, sizeof regs);
     music_volume = a->music_volume;
-    SDL_UnlockMutex(a->mutex);
+    plat_mutex_unlock(a->mutex);
     for (int i = 0; i < VOICES; i++) {
         gt4_spu_voice *v = a->voice + i;
         const gt4_spu_regs *r = regs + i;
@@ -187,8 +188,8 @@ static void render(int16_t *out, int frames, void *user)
            reverb unit */
         for (int i = 0; i < VOICES; i++)
             gt4_spu_voice_render(a->voice + i, dry, wet[i >= 24], n);
-        int wind_speed = SDL_AtomicGet(&a->wind_speed);
-        if (SDL_AtomicGet(&a->wind_on) && wind_speed > 0) {
+        int wind_speed = plat_atomic_get(&a->wind_speed);
+        if (plat_atomic_get(&a->wind_on) && wind_speed > 0) {
             float speed = (float)wind_speed / 100.f;
             float gain = fminf(1.f, speed / 260.f);
             gain = gain * gain * .22f;
@@ -204,9 +205,9 @@ static void render(int16_t *out, int frames, void *user)
         }
         for (int c = 0; c < 2; c++)
             gt4_spu_reverb_render(a->reverb + c, wet[c], dry, n);
-        SDL_LockMutex(a->mutex);
+        plat_mutex_lock(a->mutex);
         render_race_music(a,music,n);
-        SDL_UnlockMutex(a->mutex);
+        plat_mutex_unlock(a->mutex);
         for (int i = 0; i < n * 2; i++) {
             int64_t v = dry[i] + (int64_t)(music[i] * music_volume);
             out[i] = (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
@@ -214,12 +215,12 @@ static void render(int16_t *out, int frames, void *user)
         out += n * 2;
         frames -= n;
     }
-    SDL_LockMutex(a->mutex);
+    plat_mutex_lock(a->mutex);
     for (int i = 0; i < VOICES; i++) {
         a->ended_on[i] = a->seen_on[i];
         a->ended[i] = a->voice[i].phase == GT4_SPU_OFF && a->seen_on[i] == a->regs[i].key_on;
     }
-    SDL_UnlockMutex(a->mutex);
+    plat_mutex_unlock(a->mutex);
 }
 
 int race_audio_music_title(race_audio *a, char *title, size_t title_size, char *artist,
@@ -232,7 +233,7 @@ int race_audio_music_title(race_audio *a, char *title, size_t title_size, char *
     if(a->active_music==12 && moon_music_override_title(a->replay?2:1,title,(int)title_size)) {
         snprintf(artist,artist_size,"Local music");return 1;
     }
-    SDL_LockMutex(a->mutex);
+    plat_mutex_lock(a->mutex);
     t = a->record_title;
     r = a->record_artist;
     ok = *t != 0;
@@ -240,7 +241,7 @@ int race_audio_music_title(race_audio *a, char *title, size_t title_size, char *
         snprintf(title, title_size, "%s", t);
         snprintf(artist, artist_size, "%s", r);
     }
-    SDL_UnlockMutex(a->mutex);
+    plat_mutex_unlock(a->mutex);
     return ok;
 }
 
@@ -252,14 +253,14 @@ float race_audio_music_cue(race_audio *a, int *passed)
     *passed = 0;
     if (!a)
         return NAN;
-    SDL_LockMutex(a->mutex);
+    plat_mutex_lock(a->mutex);
     if (a->music) {
         n = gt4_pcm_music_cues(a->music, &cues, &rate);
         now = (float)gt4_pcm_music_seconds(a->music);
     }
     next = gt4_music_cue_step(&a->cue, n ? cues : NULL, n, rate, now,
                               a->music ? a->music_serial : 0, passed);
-    SDL_UnlockMutex(a->mutex);
+    plat_mutex_unlock(a->mutex);
     return next;
 }
 
@@ -340,7 +341,7 @@ race_audio *race_audio_open_replay(const char *disc, const gt4_race_run *run,
     if (!a)
         return NULL;
     const char *error;
-    a->mutex = SDL_CreateMutex();
+    a->mutex = plat_mutex_create();
     a->disc = disc;
     a->replay = replay;
     a->requested_music = a->worker_music = a->active_music = -1;
@@ -590,7 +591,7 @@ static int prepare_music(void *user)
     gt4_pcm_music_once(a->prepared, 1);
     if (v)
         gt4_vol_close(v);
-    SDL_AtomicSet(&a->music_ready, 1);
+    plat_atomic_set(&a->music_ready, 1);
     return 0;
 }
 static void music_update(race_audio *a, const gt4_race_run *run)
@@ -619,19 +620,19 @@ static void music_update(race_audio *a, const gt4_race_run *run)
         a->requested_music =
             license ? gt4_career_license_music(license_state) : 11; /* 003E1C80/003E1EA0 */
     a->finished = finished;
-    if (a->active_music == 12 && SDL_AtomicGet(&a->music_ended)) {
+    if (a->active_music == 12 && plat_atomic_get(&a->music_ended)) {
         /* 0033D170 +0x2BC..+0x2FC: next racing stream at stream end. */
         a->active_music = -1;
         a->requested_music = 12;
     }
     if (a->music_worker) {
-        if (!SDL_AtomicGet(&a->music_ready))
+        if (!plat_atomic_get(&a->music_ready))
             return;
-        SDL_WaitThread(a->music_worker, NULL);
+        plat_thread_wait(a->music_worker, NULL);
         a->music_worker = NULL;
         gt4_pcm_music *old = NULL;
         if (a->worker_music == a->requested_music) {
-            SDL_LockMutex(a->mutex);
+            plat_mutex_lock(a->mutex);
             old = a->music;
             a->music = a->prepared;
             a->prepared = NULL;
@@ -640,9 +641,9 @@ static void music_update(race_audio *a, const gt4_race_run *run)
                 snprintf(a->record_title, sizeof a->record_title, "%s", title);
                 snprintf(a->record_artist, sizeof a->record_artist, "%s", artist);
             }
-            SDL_AtomicSet(&a->music_ended, 0);
+            plat_atomic_set(&a->music_ended, 0);
             a->music_serial++;
-            SDL_UnlockMutex(a->mutex);
+            plat_mutex_unlock(a->mutex);
             a->active_music = a->worker_music;
             printf("race music: PCM/%s\n", music_group(a->active_music));
             fflush(stdout);
@@ -655,10 +656,10 @@ static void music_update(race_audio *a, const gt4_race_run *run)
         return;
     /* 0033D568 -> 00462188 -> 0045FFF8: stop the previous stream when
        the request changes, without a made-up crossfade during decode. */
-    SDL_LockMutex(a->mutex);
+    plat_mutex_lock(a->mutex);
     gt4_pcm_music *previous = a->music;
     a->music = NULL;
-    SDL_UnlockMutex(a->mutex);
+    plat_mutex_unlock(a->mutex);
     gt4_pcm_music_close(previous);
     a->worker_music = a->requested_music;
     if (a->worker_music == 12) {
@@ -673,8 +674,8 @@ static void music_update(race_audio *a, const gt4_race_run *run)
     }
     /* 0045FFF8 +0x48. A: PC timer replaces PS2 GetSystemTime. */
     a->worker_random = gt4_pcm_music_random(&a->random_state, (uint32_t)plat_time_ns());
-    SDL_AtomicSet(&a->music_ready, 0);
-    a->music_worker = SDL_CreateThread(prepare_music, "race PCM preparation", a);
+    plat_atomic_set(&a->music_ready, 0);
+    a->music_worker = plat_thread_create(prepare_music, "race PCM preparation", a);
 }
 
 /* The camera as 003B5E80 asks it: the view the race draws (view = R *
@@ -864,28 +865,28 @@ static void driver_tick(race_audio *a)
         a->pending[k] = a->pending[--a->pendings];
     }
     uint8_t ended[VOICES];
-    SDL_LockMutex(a->mutex);
+    plat_mutex_lock(a->mutex);
     /* 0055D890 +0x2C..0x90 reads current IOP voice status. A: our async
        callback can report the previous occupant. Bind completion to KON
        serial so that stale OFF cannot release a newly started engine. */
     completed_voices(a, ended);
-    SDL_UnlockMutex(a->mutex);
+    plat_mutex_unlock(a->mutex);
     gt4_spu_regs regs[VOICES];
-    SDL_LockMutex(a->mutex);
+    plat_mutex_lock(a->mutex);
     memcpy(regs, a->regs, sizeof regs);
-    SDL_UnlockMutex(a->mutex);
+    plat_mutex_unlock(a->mutex);
     gt4_sd_tick(a->sd, ended, regs);
-    SDL_LockMutex(a->mutex);
+    plat_mutex_lock(a->mutex);
     memcpy(a->regs, regs, sizeof regs);
     for (int c = 0; c < 2; c++)
         a->reverb[c].evoll = a->reverb[c].evolr = a->depth; /* 0055CD18, both cores */
-    SDL_UnlockMutex(a->mutex);
+    plat_mutex_unlock(a->mutex);
 }
 
 static void music_volume_update(race_audio *a, const gt4_race_run *run)
 {
     int bgm = a->bgm_option;
-    SDL_LockMutex(a->mutex);
+    plat_mutex_lock(a->mutex);
     /* 0033D568 +0xFC..0x15C applies option /128 only to enum 12;
        0033D4B8 gates every stream. -1 carries the disabled flag separately
        from a racing-volume setting of zero (jingles retain base gain).
@@ -897,7 +898,7 @@ static void music_volume_update(race_audio *a, const gt4_race_run *run)
     gain = gt4_music_stream_gain(
         gain, gt4_music_fade_gain(GT4_F32(session + 0xd4), GT4_F32(session + 0xd8)), bgm >= 0);
     a->music_volume = (float)gt4_music_gain_q15(gain) / 32768.0f;
-    SDL_UnlockMutex(a->mutex);
+    plat_mutex_unlock(a->mutex);
 }
 
 void race_audio_set_ai_lab(race_audio *a, int on)
@@ -933,8 +934,8 @@ void race_audio_update(race_audio *a, const gt4_race_run *run, const float *eye,
     a->have_camera = 1;
     gt4_race_hud hud;
     float kmh = gt4_race_run_hud(run, 0, &hud) ? hud.speed * 3.6f : 0.f;
-    SDL_AtomicSet(&a->wind_on, video_settings_speed_wind());
-    SDL_AtomicSet(&a->wind_speed, (int)(kmh * 100.f));
+    plat_atomic_set(&a->wind_on, video_settings_speed_wind());
+    plat_atomic_set(&a->wind_speed, (int)(kmh * 100.f));
     music_volume_update(a, run);
     if (!a->playing)
         a->playing = plat_audio_set_music(render, a) == 0;
@@ -974,17 +975,17 @@ void race_audio_step(race_audio *a, const gt4_race_run *run)
     music_volume_update(a, run);
     if (getenv("MOON_SOUND_TRACE") && !(++a->frames % 120)) {
         int on = 0, loud = 0;
-        SDL_LockMutex(a->mutex);
+        plat_mutex_lock(a->mutex);
         for (int i = 0; i < VOICES; i++) {
             on += a->voice[i].phase != GT4_SPU_OFF;
             loud += a->regs[i].voll || a->regs[i].volr;
         }
-        SDL_UnlockMutex(a->mutex);
+        plat_mutex_unlock(a->mutex);
         fprintf(stderr,
                 "race sound: frame %d master %.3f voices on %d with volume %d, view %d, "
                 "wind %d speed %d\n",
                 a->frames, a->setup.master, on, loud, a->camera_view,
-                SDL_AtomicGet(&a->wind_on), SDL_AtomicGet(&a->wind_speed));
+                plat_atomic_get(&a->wind_on), plat_atomic_get(&a->wind_speed));
     }
 }
 
@@ -1054,21 +1055,21 @@ void race_audio_hold(race_audio *a, double dt)
 void race_audio_mute_music(race_audio *a, int on)
 {
     if (a)
-        SDL_AtomicSet(&a->music_muted, on != 0);
+        plat_atomic_set(&a->music_muted, on != 0);
 }
 
 void race_audio_pause(race_audio *a, int on)
 {
     if (!a) return;
-    SDL_AtomicSet(&a->music_paused,on!=0);
+    plat_atomic_set(&a->music_paused,on!=0);
     /* The wind is synthesised in the callback from these atomics, and only
        race_audio_update() refreshes them - which the pause stops calling.
        Silence it with the engines. On resume leave it at 0: the next camera
        update sets it from the live speed, so there is one source of truth. */
     if (on)
-        SDL_AtomicSet(&a->wind_on, 0);
+        plat_atomic_set(&a->wind_on, 0);
     if (getenv("MOON_SOUND_TRACE"))
-        fprintf(stderr, "race sound: pause %d wind %d\n", on, SDL_AtomicGet(&a->wind_on));
+        fprintf(stderr, "race sound: pause %d wind %d\n", on, plat_atomic_get(&a->wind_on));
     if (!a->sd) return;
     if (on) {
         gt4_sd_stop(a->sd, &a->refueling);
@@ -1096,7 +1097,7 @@ void race_audio_close(race_audio *a)
     if (a->playing)
         plat_audio_release_music(a);
     if (a->music_worker)
-        SDL_WaitThread(a->music_worker, NULL);
+        plat_thread_wait(a->music_worker, NULL);
     /* 0033C278 +0x1C..+0x7C writes the playback jukebox back to options. */
     if (a->playlist_preferences && a->playlist_ready && a->playlist_changed)
         gt4_save_option_blob_set("bgm_playlist_ps2", a->playlist.bytes, sizeof a->playlist.bytes);
@@ -1112,7 +1113,7 @@ void race_audio_close(race_audio *a)
     gt4_vol_close(a->vol);
     gt4_pcm_music_close(a->prepared);
     if (a->mutex)
-        SDL_DestroyMutex(a->mutex);
+        plat_mutex_destroy(a->mutex);
     free(a);
 }
 
