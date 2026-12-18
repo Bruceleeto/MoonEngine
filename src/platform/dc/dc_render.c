@@ -89,32 +89,56 @@ dc_course *dc_course_load(const char *path)
         goto fail;
     c->ntex = (int)h.ntex;
     c->tex = calloc(h.ntex + 1, sizeof *c->tex);
-    uint16_t *texels = malloc(256 * 256 * 2);
-    if (!c->tex || !texels) {
-        free(texels);
+    uint8_t *dt = NULL;
+    size_t dt_cap = 0;
+    if (!c->tex)
         goto fail;
-    }
     for (int i = 0; i < c->ntex; i++) {
         dcm_texture t;
-        size_t bytes;
-        if (!read_all(f, &t, sizeof t) || t.w < 8 || t.h < 8 || t.w > 256 || t.h > 256 ||
-            !read_all(f, texels, bytes = (size_t)t.w * t.h * 2)) {
-            free(texels);
-            goto fail;
+        if (!read_all(f, &t, sizeof t) || t.size < 64 || t.size > 512 * 1024)
+            goto fail_dt;
+        if (t.size > dt_cap) {
+            uint8_t *grown = realloc(dt, t.size);
+            if (!grown)
+                goto fail_dt;
+            dt = grown;
+            dt_cap = t.size;
         }
+        if (!read_all(f, dt, t.size) || memcmp(dt, "DcTx", 4))
+            goto fail_dt;
+        /* pvrtex's .dt header (file_dctex.h): +8 header size in 32-byte
+           units - 1, +10 codebook entries - 1, +16 the PVR's texture word */
+        uint32_t chunk, pvr_type;
+        memcpy(&chunk, dt + 4, 4);
+        memcpy(&pvr_type, dt + 16, 4);
+        size_t head = ((size_t)dt[9] + 1) * 32;
+        size_t bytes = (chunk <= t.size ? chunk : t.size) - head;
+        int vq = (pvr_type >> 30) & 1, mip = (int32_t)pvr_type < 0;
         dc_tex *x = &c->tex[i];
         x->tint = t.tint;
         /* keep some VRAM back for the frame's vertices to grow into */
-        if (pvr_mem_available() > bytes + 256 * 1024 && (x->vram = pvr_mem_malloc(bytes))) {
-            pvr_txr_load(texels, x->vram, bytes);
-            pvr_poly_cxt_t cxt;
-            pvr_poly_cxt_txr(&cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_TWIDDLED, t.w,
-                             t.h, x->vram, PVR_FILTER_BILINEAR);
-            cxt.gen.culling = PVR_CULLING_NONE;
-            pvr_poly_compile(&x->hdr, &cxt);
+        if (head >= t.size || pvr_mem_available() <= bytes + 256 * 1024 ||
+            !(x->vram = pvr_mem_malloc(bytes)))
+            continue;
+        pvr_txr_load(dt + head, x->vram, bytes);
+        pvr_poly_cxt_t cxt;
+        pvr_poly_cxt_txr(&cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_TWIDDLED, t.w,
+                         t.h, x->vram, PVR_FILTER_BILINEAR);
+        cxt.gen.culling = PVR_CULLING_NONE;
+        if (mip) {
+            cxt.txr.mipmap = PVR_MIPMAP_ENABLE;
+            cxt.txr.mipmap_bias = PVR_MIPBIAS_NORMAL;
         }
+        pvr_poly_compile(&x->hdr, &cxt);
+        /* size and format from the .dt (fDtSetTAParameters); a VQ codebook
+           smaller than 256 entries starts the texture early */
+        uintptr_t addr = (uintptr_t)x->vram;
+        if (vq)
+            addr = addr - 2048 + ((size_t)dt[10] + 1) * 8;
+        x->hdr.mode2 = (x->hdr.mode2 & ~0x3Fu) | (pvr_type & 0x3Fu);
+        x->hdr.mode3 = (pvr_type & 0xFC000000u) | (0x1ffffffu & (uint32_t)(addr >> 3));
     }
-    free(texels);
+    free(dt);
     for (int s = 0; s < DCM_SETS; s++) {
         dc_set *d = &c->set[s];
         if (!read_all(f, &d->n, sizeof d->n))
@@ -129,6 +153,8 @@ dc_course *dc_course_load(const char *path)
     }
     fclose(f);
     return c;
+fail_dt:
+    free(dt);
 fail:
     if (f)
         fclose(f);

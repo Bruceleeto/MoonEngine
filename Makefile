@@ -212,7 +212,11 @@ DC_SRC := $(DC_APP) $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) \
   src/platform/sdl/license_scene.c src/platform/dc/dc_render.c \
   src/platform/dc/dc_platform.c src/platform/dc/dc_stubs.c \
   $(GEN)/moon_logo.c $(GEN)/wall_media_embedded.c
+# make dc-race: the drawn race test (main_dc.c, no menus) -> MoonEngine_race.elf
+DC_RACE_SRC := $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) src/platform/common/file_stdio.c \
+  src/platform/dc/main_dc.c src/platform/dc/dc_render.c
 DC_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
+DC_RACE_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_RACE_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
 DC_ELF := $(BUILD)/MoonEngine.elf
 
 # Embedded data.
@@ -226,7 +230,7 @@ ALL_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(ALL_SRC))
 
 # ---- rules -------------------------------------------------------------------
 
-.PHONY: all run bench clean assets dc
+.PHONY: all run bench clean assets dc dc-race
 ifeq ($(PLATFORM),dc)
 all: MoonEngine.elf
 else
@@ -237,6 +241,14 @@ endif
 # to the repo root, beside pc/, which it reads as /pc through dcload.
 dc:
 	@. /opt/toolchains/dc/kos/environ.sh && $(MAKE) --no-print-directory PLATFORM=dc
+
+dc-race:
+	@. /opt/toolchains/dc/kos/environ.sh && $(MAKE) --no-print-directory PLATFORM=dc MoonEngine_race.elf
+
+MoonEngine_race.elf: $(DC_RACE_OBJ)
+	$(call say,LINK,$@)
+	$(Q)$(CC) $(OPT) -o $(BUILD)/$@ $^ $(LDLIBS)
+	$(Q)cp $(BUILD)/$@ $@
 
 MoonEngine.elf: $(DC_ELF)
 	$(Q)cp $< $@
@@ -318,8 +330,8 @@ $(PC)/.extracted: $(EXTRACT)
 # Courses converted for the Dreamcast renderer: pc/dc/crs/<course>.dcm
 # (strips, groups, twiddled textures; src/platform/dc/dcm.h).
 DC_COURSES ?= tsukuba
-DC_TEX_MAX ?= 128
-DC_TEX_CAR ?= 64
+DC_TEX_MAX ?= 256
+DC_TEX_CAR ?= 256
 DCMESH := $(BUILD)/gt4_dcmesh
 $(DCMESH): $(OBJ)/tools/assets/gt4_dcmesh.o $(OBJ)/src/platform/sdl/car_model.o $(BENCH_LIB)
 	$(call say,LINK,$@)

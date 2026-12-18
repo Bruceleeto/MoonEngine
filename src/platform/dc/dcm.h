@@ -4,7 +4,8 @@
  * Little-endian, as the SH4. One file per course, pc/dc/crs/<course>.dcm:
  *
  *   dcm_header
- *   textures[ntex]:  dcm_texture, then w * h twiddled RGB565 texels
+ *   textures[ntex]:  dcm_texture, then size bytes: a pvrtex .dt file (its
+ *                    32-byte header gives the PVR format: VQ, mipmaps)
  *   sets[DCM_SETS]:  dcm_set, then groups[ngroups], strips[nstrips],
  *                    verts[nverts]
  *
@@ -17,7 +18,7 @@
 #define MOON_DCM_H
 #include <stdint.h>
 
-#define DCM_MAGIC 0x314d4344u /* "DCM1" */
+#define DCM_MAGIC 0x324d4344u /* "DCM2" */
 enum { DCM_WORLD, DCM_FAR, DCM_SKY, DCM_SETS };
 
 typedef struct {
@@ -27,6 +28,7 @@ typedef struct {
 typedef struct {
     uint16_t w, h;      /* powers of two, 8..256 */
     uint32_t tint;      /* average colour, ARGB, for when it is not in VRAM */
+    uint32_t size;      /* bytes of .dt file that follow (a multiple of 32) */
 } dcm_texture;
 
 typedef struct {

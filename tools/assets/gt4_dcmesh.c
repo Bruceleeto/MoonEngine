@@ -12,9 +12,13 @@
  * renderer does, joins each set's triangles back into strips (a triangle
  * holding the open strip's last two vertices and one new one continues
  * it), groups the strips by source model for culling, and converts the
- * textures to twiddled RGB565 (nearest, power of two from 8 to 256).
+ * textures through pvrtex: VQ, mipmaps when square, powers of two up to 256.
  * Format: src/platform/dc/dcm.h.
  */
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include "car_model.h"
 #include "course.h"
 #include "disc_replay.h"
@@ -32,26 +36,14 @@
 
 /* ---- textures ------------------------------------------------------------- */
 
-static uint32_t spread(uint32_t x)
-{
-    x &= 0x3ff;
-    x = (x | (x << 8)) & 0x00ff00ff;
-    x = (x | (x << 4)) & 0x0f0f0f0f;
-    x = (x | (x << 2)) & 0x33333333;
-    return (x | (x << 1)) & 0x55555555;
-}
-
-/* PVR twiddled order: Morton code of (v, u) in square blocks of the smaller side */
-static uint32_t twiddle(int u, int v, int w, int h)
-{
-    int m = w < h ? w : h, bits = 0;
-    while ((1 << bits) < m)
-        bits++;
-    uint32_t i = spread((uint32_t)v & (m - 1)) | spread((uint32_t)u & (m - 1)) << 1;
-    return i + (uint32_t)((w > h ? u : v) >> bits) * (uint32_t)(m * m);
-}
-
-static int tex_max = 128; /* the Dreamcast's VRAM: ~3 MB for textures */
+/* Textures go through KOS's pvrtex (PVRTEX, default its place in KOS):
+   -f AUTO picks the format, -c makes it VQ, -m adds mipmaps to square ones.
+   Results are kept in <pc>/dc/tex/<hash>.dt, so make assets only converts
+   what changed; up to TEX_JOBS run at once. */
+static int tex_max = 256;
+static char tex_dir[600];
+enum { TEX_JOBS = 8 };
+static int tex_running, tex_failed;
 
 static int pow2_size(int n)
 {
@@ -74,36 +66,136 @@ static uint32_t argb(float r, float g, float b, float a)
 
 static unsigned long tex_bytes;
 
-static int write_texture(FILE *f, const tex1_image *im)
+typedef struct {
+    dcm_texture t;
+    char path[700]; /* the .dt */
+} tex_job;
+
+static void tex_wait_one(void)
 {
-    dcm_texture t = {8, 8, 0xff808080u};
+    int status = 0;
+    if (wait(&status) > 0) {
+        tex_running--;
+        if (!WIFEXITED(status) || WEXITSTATUS(status))
+            tex_failed++;
+    }
+}
+
+static int write_tga(const char *path, const uint8_t *rgba, int w, int h)
+{
+    uint8_t head[18] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        (uint8_t)w, (uint8_t)(w >> 8), (uint8_t)h, (uint8_t)(h >> 8), 32, 0x28};
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return 0;
+    int ok = fwrite(head, sizeof head, 1, f) == 1;
+    for (int i = 0; ok && i < w * h; i++) {
+        uint8_t bgra[4] = {rgba[i * 4 + 2], rgba[i * 4 + 1], rgba[i * 4], rgba[i * 4 + 3]};
+        ok = fwrite(bgra, 4, 1, f) == 1;
+    }
+    return fclose(f) == 0 && ok;
+}
+
+/* Resample to powers of two, find the tint, start pvrtex unless cached. */
+static int tex_start(const tex1_image *im, tex_job *j)
+{
+    int have = im->rgba && im->width > 0 && im->height > 0;
+    int w = have ? pow2_size(im->width) : 8, h = have ? pow2_size(im->height) : 8;
+    uint8_t *rgba = calloc((size_t)w * h, 4);
+    if (!rgba)
+        return 0;
     double sum[3] = {0, 0, 0};
     int n = 0;
-    if (im->rgba && im->width > 0 && im->height > 0) {
-        t.w = (uint16_t)pow2_size(im->width);
-        t.h = (uint16_t)pow2_size(im->height);
-        for (int i = 0; i < im->width * im->height; i += 7, n++)
-            for (int k = 0; k < 3; k++)
-                sum[k] += im->rgba[i * 4 + k];
-        if (n)
-            t.tint = argb((float)(sum[0] / n / 255), (float)(sum[1] / n / 255),
-                          (float)(sum[2] / n / 255), 1);
-    }
-    uint16_t *texels = calloc((size_t)t.w * t.h, 2);
-    if (!texels)
-        return 0;
-    if (im->rgba && im->width > 0 && im->height > 0)
-        for (int y = 0; y < t.h; y++)
-            for (int x = 0; x < t.w; x++) {
-                const uint8_t *c =
-                    im->rgba + ((size_t)(y * im->height / t.h) * im->width + x * im->width / t.w) * 4;
-                texels[twiddle(x, y, t.w, t.h)] =
-                    (uint16_t)((c[0] >> 3) << 11 | (c[1] >> 2) << 5 | c[2] >> 3);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint8_t *o = rgba + ((size_t)y * w + x) * 4;
+            if (!have) {
+                o[0] = o[1] = o[2] = 0x80, o[3] = 0xff;
+                continue;
             }
-    int ok = fwrite(&t, sizeof t, 1, f) == 1 &&
-             fwrite(texels, 2, (size_t)t.w * t.h, f) == (size_t)t.w * t.h;
-    tex_bytes += (unsigned long)t.w * t.h * 2;
-    free(texels);
+            const uint8_t *c =
+                im->rgba + ((size_t)(y * im->height / h) * im->width + x * im->width / w) * 4;
+            memcpy(o, c, 4);
+            if (((x ^ y) & 3) == 0)
+                for (int k = 0; k < 3; k++, n += k == 3)
+                    sum[k] += c[k];
+        }
+    j->t.w = (uint16_t)w;
+    j->t.h = (uint16_t)h;
+    j->t.tint = n ? argb((float)(sum[0] / n / 255), (float)(sum[1] / n / 255),
+                         (float)(sum[2] / n / 255), 1)
+                  : 0xff808080u;
+    uint64_t hash = 1469598103934665603ull; /* FNV-1a over the options and the texels */
+    const char *opts = w == h ? "vq1 AUTO -c -m" : "vq1 AUTO -c";
+    for (const char *c = opts; *c; c++)
+        hash = (hash ^ (uint8_t)*c) * 1099511628211ull;
+    for (size_t i = 0; i < (size_t)w * h * 4; i++)
+        hash = (hash ^ rgba[i]) * 1099511628211ull;
+    snprintf(j->path, sizeof j->path, "%s/%016llx_%dx%d.dt", tex_dir, (unsigned long long)hash, w,
+             h);
+    struct stat st;
+    if (stat(j->path, &st) == 0 && st.st_size > 32) {
+        free(rgba);
+        return 1;
+    }
+    char tga[720];
+    snprintf(tga, sizeof tga, "%s.%d.tga", j->path, (int)getpid());
+    if (!write_tga(tga, rgba, w, h)) {
+        free(rgba);
+        return 0;
+    }
+    free(rgba);
+    while (tex_running >= TEX_JOBS)
+        tex_wait_one();
+    const char *tool = getenv("PVRTEX");
+    if (!tool || !*tool)
+        tool = "/opt/toolchains/dc/kos/utils/pvrtex/pvrtex";
+    pid_t pid = fork();
+    if (pid == 0) {
+        int null = open("/dev/null", O_WRONLY);
+        if (null >= 0) {
+            dup2(null, 1);
+            dup2(null, 2);
+        }
+        /* to a name of its own, renamed when whole: another dcmesh (make -j)
+           may be converting the same texture */
+        char cmd[3000];
+        snprintf(cmd, sizeof cmd, "\"$0\" -i \"$1\" -o \"$2.$$.dt\" -f AUTO -c %s && mv -f \"$2.$$.dt\" \"$2\"",
+                 w == h ? "-m" : "");
+        execl("/bin/sh", "sh", "-c", cmd, tool, tga, j->path, (char *)NULL);
+        _exit(127);
+    }
+    if (pid < 0)
+        return 0;
+    tex_running++;
+    return 1;
+}
+
+static int write_texture(FILE *f, tex_job *j)
+{
+    char tga[720];
+    snprintf(tga, sizeof tga, "%s.%d.tga", j->path, (int)getpid());
+    remove(tga);
+    FILE *in = fopen(j->path, "rb");
+    if (!in) {
+        fprintf(stderr, "dcmesh: pvrtex made no %s\n", j->path);
+        return 0;
+    }
+    fseek(in, 0, SEEK_END);
+    long size = ftell(in);
+    fseek(in, 0, SEEK_SET);
+    uint8_t *data = size > 32 ? malloc((size_t)size) : NULL;
+    int ok = data && fread(data, 1, (size_t)size, in) == (size_t)size && !memcmp(data, "DcTx", 4);
+    fclose(in);
+    if (!ok) {
+        fprintf(stderr, "dcmesh: %s is not a pvrtex .dt\n", j->path);
+        free(data);
+        return 0;
+    }
+    j->t.size = (uint32_t)size;
+    ok = fwrite(&j->t, sizeof j->t, 1, f) == 1 && fwrite(data, 1, (size_t)size, f) == (size_t)size;
+    tex_bytes += (unsigned long)size;
+    free(data);
     return ok;
 }
 
@@ -241,11 +333,22 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
             if (!remap[s][i])
                 remap[s][i] = (int)h.ntex++;
     }
-    int ok = fwrite(&h, sizeof h, 1, f) == 1;
+    tex_bytes = 0;
+    tex_job *jobs = calloc(h.ntex + 1, sizeof *jobs);
+    int ok = jobs && fwrite(&h, sizeof h, 1, f) == 1;
+    tex_failed = 0;
     for (int s = 0; s < DCM_SETS; s++)
         for (int i = 0; ok && sets[s] && i < sets[s]->ntextures; i++)
             if (remap[s][i] >= 0)
-                ok = write_texture(f, &sets[s]->textures[i]);
+                ok = tex_start(&sets[s]->textures[i], &jobs[remap[s][i]]);
+    while (tex_running > 0)
+        tex_wait_one();
+    if (tex_failed)
+        fprintf(stderr, "dcmesh: pvrtex failed %d times (PVRTEX=%s)\n", tex_failed,
+                getenv("PVRTEX") ? getenv("PVRTEX") : "KOS's");
+    for (unsigned i = 0; ok && i < h.ntex; i++)
+        ok = write_texture(f, &jobs[i]);
+    free(jobs);
     static const char *names[DCM_SETS] = {"world", "far", "sky"};
     for (int s = 0; s < DCM_SETS && ok; s++) {
         set_out o;
@@ -327,7 +430,20 @@ int main(int argc, char **argv)
     }
     const char *size_arg = car ? (argc > 5 ? argv[5] : NULL) : (argc == 5 ? argv[4] : NULL);
     if (size_arg)
-        tex_max = atoi(size_arg) >= 8 && atoi(size_arg) <= 1024 ? atoi(size_arg) : 128;
+        tex_max = atoi(size_arg) >= 8 && atoi(size_arg) <= 256 ? atoi(size_arg) : 256;
+    { /* <pc>/dc/tex beside crs/ and car/ */
+        char dir[600];
+        snprintf(dir, sizeof dir, "%s", car ? argv[4] : argv[3]);
+        if (!car) {
+            char *slash = strrchr(dir, '/');
+            if (slash)
+                *slash = 0;
+            else
+                snprintf(dir, sizeof dir, ".");
+        }
+        snprintf(tex_dir, sizeof tex_dir, "%s/../tex", dir);
+        mkdir(tex_dir, 0755);
+    }
     const char *err = NULL;
     gt4_vol *vol = gt4_vol_open(argv[1], &err);
     if (!vol) {
