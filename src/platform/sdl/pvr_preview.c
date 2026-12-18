@@ -1,0 +1,299 @@
+/* PC preview of the Dreamcast renderer (pvr_preview.h). */
+#include "pvr_preview.h"
+#include "render3d.h"
+
+#include <dc/pvr.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "kos_pvr.h"
+#include "pvr_host.h"
+
+/* The shim's VRAM layout leaves room for about 3 MB of vertices (32 bytes
+   each) next to two 640x480 RGB565 frames. */
+#define VERTEX_BYTES (3u * 1024 * 1024)
+#define MAX_VERTS (VERTEX_BYTES / sizeof(pvr_vertex_t) - 64)
+
+struct pvr_preview_mesh {
+    int count;           /* triangles */
+    float (*p)[3];       /* 3 per triangle */
+    uint32_t *argb;      /* 3 per triangle */
+    float lo[3], hi[3];  /* bounds */
+};
+
+static int state; /* 0 not tried, 1 on, -1 off */
+static int recording; /* inside the main view (pvr_preview_pass) */
+static pvr_vertex_t *verts;
+static unsigned nverts, dropped, draws;
+static pvr_poly_hdr_t header;
+
+int pvr_preview_on(void)
+{
+    if (state)
+        return state > 0;
+    const char *env = getenv("MOON_PVR");
+    state = -1;
+    if (!env || !*env || *env == '0')
+        return 0;
+    verts = malloc(MAX_VERTS * sizeof *verts);
+    if (!verts || pvr_host_open("Moon Engine - PVR preview", 1))
+        return 0;
+    kos_pvr_set_vertex_bytes(VERTEX_BYTES);
+    if (pvr_init_defaults()) {
+        fprintf(stderr, "pvr preview: pvr_init failed\n");
+        return 0;
+    }
+    pvr_set_bg_color(0.25f, 0.3f, 0.4f);
+    pvr_poly_cxt_t cxt;
+    pvr_poly_cxt_col(&cxt, PVR_LIST_OP_POLY);
+    cxt.gen.culling = PVR_CULLING_NONE;
+    pvr_poly_compile(&header, &cxt);
+    state = 1;
+    fprintf(stderr, "pvr preview: on (%u vertices a frame)\n", (unsigned)MAX_VERTS);
+    return 1;
+}
+
+static uint32_t pack(const float rgb[3], float scale)
+{
+    uint32_t c = 0xff000000u;
+    for (int k = 0; k < 3; k++) {
+        float v = rgb[k] * scale * 255.0f;
+        int i = v <= 0 ? 0 : v >= 255 ? 255 : (int)v;
+        c |= (uint32_t)i << (16 - 8 * k);
+    }
+    return c;
+}
+
+/* A texture's average colour (sampled), 0..1: stands in for the texture
+   until textures are uploaded. */
+static void texture_average(const tex1_image *t, float out[3])
+{
+    out[0] = out[1] = out[2] = 1.0f;
+    if (!t || !t->rgba || t->width <= 0 || t->height <= 0)
+        return;
+    double sum[3] = {0, 0, 0};
+    int n = 0, step_x = t->width / 16 + 1, step_y = t->height / 16 + 1;
+    for (int y = 0; y < t->height; y += step_y)
+        for (int x = 0; x < t->width; x += step_x) {
+            const uint8_t *px = t->rgba + ((size_t)y * t->width + x) * 4;
+            for (int k = 0; k < 3; k++)
+                sum[k] += px[k];
+            n++;
+        }
+    for (int k = 0; k < 3; k++)
+        out[k] = n ? (float)(sum[k] / n / 255.0) : 1.0f;
+}
+
+pvr_preview_mesh *pvr_preview_mesh_create(const gt4_model *m)
+{
+    if (!m || m->count <= 0 || !pvr_preview_on())
+        return NULL;
+    pvr_preview_mesh *pm = calloc(1, sizeof *pm);
+    if (!pm)
+        return NULL;
+    pm->count = m->count;
+    pm->p = malloc(sizeof *pm->p * 3 * (size_t)m->count);
+    pm->argb = malloc(sizeof *pm->argb * 3 * (size_t)m->count);
+    if (!pm->p || !pm->argb) {
+        pvr_preview_mesh_free(pm);
+        return NULL;
+    }
+    for (int k = 0; k < 3; k++) {
+        pm->lo[k] = INFINITY;
+        pm->hi[k] = -INFINITY;
+    }
+    float (*avg)[3] = calloc((size_t)(m->ntextures > 0 ? m->ntextures : 1), sizeof *avg);
+    for (int i = 0; avg && i < m->ntextures; i++)
+        texture_average(&m->textures[i], avg[i]);
+    for (int t = 0; t < m->count; t++)
+        for (int j = 0; j < 3; j++) {
+            const gt4_triangle *tri = &m->triangles[t];
+            const gt4_vertex *v = &tri->v[j];
+            float rgb[3];
+            int tex = tri->texture;
+            for (int k = 0; k < 3; k++)
+                rgb[k] = v->rgb[k] * 2.0f *
+                         (avg && tex >= 0 && tex < m->ntextures ? avg[tex][k] : 0.5f);
+            memcpy(pm->p[t * 3 + j], v->p, sizeof v->p);
+            pm->argb[t * 3 + j] = pack(rgb, 1.0f);
+            for (int k = 0; k < 3; k++) {
+                pm->lo[k] = v->p[k] < pm->lo[k] ? v->p[k] : pm->lo[k];
+                pm->hi[k] = v->p[k] > pm->hi[k] ? v->p[k] : pm->hi[k];
+            }
+        }
+    free(avg);
+    return pm;
+}
+
+void pvr_preview_mesh_free(pvr_preview_mesh *pm)
+{
+    if (!pm)
+        return;
+    free(pm->p);
+    free(pm->argb);
+    free(pm);
+}
+
+/* A point in camera space: x right, y up, z forward. */
+typedef struct {
+    float x, y, z;
+    uint32_t argb;
+} cam_vert;
+
+static void to_camera(const r3d_view *v, const float p[3], cam_vert *o)
+{
+    float w[3];
+    for (int k = 0; k < 3; k++)
+        w[k] = v->rot[k * 3] * p[0] + v->rot[k * 3 + 1] * p[1] + v->rot[k * 3 + 2] * p[2] +
+               v->pos[k] - v->cam[k];
+    o->x = w[0] * v->r[0] + w[1] * v->r[1] + w[2] * v->r[2];
+    o->y = w[0] * v->u[0] + w[1] * v->u[1] + w[2] * v->u[2];
+    o->z = w[0] * v->f[0] + w[1] * v->f[1] + w[2] * v->f[2];
+}
+
+static float fx_, fy_;
+
+static void emit(const cam_vert *c, int eol)
+{
+    pvr_vertex_t *o = &verts[nverts++];
+    float iz = 1.0f / c->z;
+    o->flags = eol ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+    o->x = 320.0f + fx_ * c->x * iz;
+    o->y = 240.0f - fy_ * c->y * iz;
+    o->z = iz;
+    o->u = o->v = 0;
+    o->argb = c->argb;
+    o->oargb = 0;
+}
+
+static cam_vert lerp(const cam_vert *a, const cam_vert *b, float near)
+{
+    float t = (near - a->z) / (b->z - a->z);
+    cam_vert o = {a->x + (b->x - a->x) * t, a->y + (b->y - a->y) * t, near, a->argb};
+    /* colours: nearest end's (no per-channel lerp needed for a preview) */
+    if (t > 0.5f)
+        o.argb = b->argb;
+    return o;
+}
+
+/* Triangle a, b, c: clipped against z = near, off-screen ones dropped,
+   sent as a 3 or 4 vertex strip. */
+static void triangle(const cam_vert *in, float near)
+{
+    cam_vert poly[4];
+    int n = 0;
+    for (int i = 0; i < 3; i++) {
+        const cam_vert *a = &in[i], *b = &in[(i + 1) % 3];
+        if (a->z >= near)
+            poly[n++] = *a;
+        if ((a->z >= near) != (b->z >= near))
+            poly[n++] = lerp(a, b, near);
+    }
+    if (n < 3)
+        return;
+    /* all on one side outside the view? (x/z beyond the screen edges) */
+    int left = 1, right = 1, top = 1, bottom = 1;
+    for (int i = 0; i < n; i++) {
+        float sx = fx_ * poly[i].x, sy = fy_ * poly[i].y, z = poly[i].z;
+        left &= sx < -320.0f * z;
+        right &= sx > 320.0f * z;
+        top &= sy > 240.0f * z;
+        bottom &= sy < -240.0f * z;
+    }
+    if (left || right || top || bottom)
+        return;
+    if (nverts + 4 > MAX_VERTS) {
+        dropped++;
+        return;
+    }
+    if (n == 3) {
+        emit(&poly[0], 0);
+        emit(&poly[1], 0);
+        emit(&poly[2], 1);
+    } else {
+        emit(&poly[0], 0);
+        emit(&poly[1], 0);
+        emit(&poly[3], 0);
+        emit(&poly[2], 1);
+    }
+}
+
+void pvr_preview_pass(int main_view)
+{
+    recording = main_view;
+}
+
+void pvr_preview_draw(const pvr_preview_mesh *pm, const void *view_)
+{
+    const r3d_view *v = view_;
+    if (state <= 0 || !recording || !pm || !v || v->mirror || v->shadow || v->skin_palette)
+        return;
+    float near = v->near_clip > 0 ? v->near_clip : 0.2f;
+    fx_ = v->focal;
+    fy_ = v->focal_y > 0 ? v->focal_y : v->focal;
+
+    /* the bounds' 8 corners all behind the near plane or past one edge: skip */
+    {
+        int behind = 1, left = 1, right = 1, top = 1, bottom = 1;
+        for (int c = 0; c < 8; c++) {
+            float p[3] = {c & 1 ? pm->hi[0] : pm->lo[0], c & 2 ? pm->hi[1] : pm->lo[1],
+                          c & 4 ? pm->hi[2] : pm->lo[2]};
+            cam_vert q;
+            to_camera(v, p, &q);
+            float z = q.z > near ? q.z : near;
+            behind &= q.z < near;
+            left &= fx_ * q.x < -320.0f * z;
+            right &= fx_ * q.x > 320.0f * z;
+            top &= fy_ * q.y > 240.0f * z;
+            bottom &= fy_ * q.y < -240.0f * z;
+        }
+        if (behind || (left | right | top | bottom))
+            return;
+    }
+    draws++;
+    float scale = v->unlit && v->color_scale > 0 ? v->color_scale : 1.0f;
+    for (int t = 0; t < pm->count; t++) {
+        cam_vert c[3];
+        for (int j = 0; j < 3; j++) {
+            to_camera(v, pm->p[t * 3 + j], &c[j]);
+            c[j].argb = pm->argb[t * 3 + j];
+            (void)scale;
+        }
+        triangle(c, near);
+    }
+}
+
+void pvr_preview_frame(void)
+{
+    static unsigned frames;
+    if (state <= 0)
+        return;
+    pvr_wait_ready();
+    pvr_scene_begin();
+    pvr_list_begin(PVR_LIST_OP_POLY);
+    pvr_prim(&header, sizeof header);
+    if (nverts)
+        pvr_prim(verts, nverts * sizeof *verts);
+    pvr_list_finish();
+    pvr_scene_finish();
+    /* MOON_PVR_SHOT=<n>:<prefix> writes every nth frame to <prefix>NNNNN.ppm */
+    const char *shot = getenv("MOON_PVR_SHOT");
+    int every = shot ? atoi(shot) : 0;
+    if (every > 0 && strchr(shot, ':') && (frames + 1) % (unsigned)every == 0) {
+        static uint8_t rgb[640 * 480 * 3];
+        char path[512];
+        snprintf(path, sizeof path, "%s%05u.ppm", strchr(shot, ':') + 1, frames + 1);
+        FILE *f = pvr_host_read_front(rgb, 640 * 3) ? fopen(path, "wb") : NULL;
+        if (f) {
+            fprintf(f, "P6\n640 480\n255\n");
+            fwrite(rgb, 1, sizeof rgb, f);
+            fclose(f);
+        }
+    }
+    if (++frames % 120 == 0)
+        fprintf(stderr, "pvr preview: %u draws, %u vertices, %u triangles dropped\n", draws,
+                nverts, dropped);
+    nverts = dropped = draws = 0;
+}

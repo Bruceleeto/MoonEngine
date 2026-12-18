@@ -7,6 +7,7 @@ void r3d_texture_smoothing(int enabled)
 #endif
 #include "platform/switch_profile.h"
 #include "render3d.h"
+#include "pvr_preview.h"
 #include "car_service.h"
 #include "video_gl.h"
 #include "fsr.h"
@@ -57,6 +58,7 @@ typedef struct {
 } r3d_texture;
 
 struct r3d_mesh {
+    pvr_preview_mesh *pvr; /* MOON_PVR preview copy (NULL when off) */
     GLuint vao, vbo;
     r3d_group *groups;
     int ngroups;
@@ -1413,6 +1415,7 @@ r3d_mesh *r3d_mesh_create_shared(const gt4_model *m, const r3d_mesh *shared)
         "Switch mesh: %d triangles, textures resident=%d/%d, prepare/upload %.2f ms, shared=%d\n",
         m->count, resident, m->ntextures, (plat_time_ns() - upload_started) / 1e6, shared != NULL);
 #endif
+    mesh->pvr = pvr_preview_mesh_create(m);
     return mesh;
 }
 r3d_mesh *r3d_mesh_create(const gt4_model *m)
@@ -1424,6 +1427,7 @@ void r3d_mesh_destroy(r3d_mesh *mesh)
 {
     if (!mesh)
         return;
+    pvr_preview_mesh_free(mesh->pvr);
     if (!mesh->texture_refs || --*mesh->texture_refs == 0) {
         for (int i = 0; mesh->textures && i < mesh->ntextures; i++) {
             glDeleteTextures(1, &mesh->textures[i].id);
@@ -1445,6 +1449,7 @@ void r3d_mesh_destroy(r3d_mesh *mesh)
 
 void r3d_begin(float x, float y, float w, float h, const tex1_image *environment)
 {
+    pvr_preview_pass(w >= 600 && h >= 400); /* the main view only */
     unsigned prev_draws = frame_stats.draws, prev_merges = frame_stats.merged_groups;
     accumulate_work(&completed_work, &frame_stats);
     memset(&frame_stats, 0, sizeof frame_stats);
@@ -1771,6 +1776,7 @@ static r3d_target_set *target_for_size(int size)
 }
 int r3d_begin_target(int size)
 {
+    pvr_preview_pass(0);
     video_flush2d();
     if (!r3d_available() || size <= 0 || size > 2048)
         return 0;
@@ -1865,6 +1871,7 @@ void r3d_end_target(uint8_t *rgba)
 
 void r3d_begin_ui(float x, float y, float w, float h)
 {
+    pvr_preview_pass(0);
     r3d_begin_ui_environment(x, y, w, h, NULL);
 }
 void r3d_begin_ui_environment(float x, float y, float w, float h, const tex1_image *environment)
@@ -2431,6 +2438,7 @@ static void draw_mesh(r3d_mesh *mesh, const r3d_view *view, const r3d_lights *li
 {
     if (!mesh || !program)
         return;
+    pvr_preview_draw(mesh->pvr, view);
     SWP_PUSH(SWP_GL);
 #ifdef MOON_PC_VULKAN
     if (++material_epoch == 0)

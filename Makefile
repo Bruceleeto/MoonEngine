@@ -15,6 +15,9 @@
 #                      F4 overlay (default DEV=1)
 #   MOVIES=1           play the game's movies: links libav from
 #                      build/libav/linux (run tools/build_libav.sh linux first)
+#   PVR=1              PC preview of the Dreamcast renderer: a second window
+#                      drawn by libpvr (software PVR, tools/gpu_pvr) through
+#                      the KOS pvr API; run with MOON_PVR=1
 #   DISC=<iso>         disc image for `make run` (default: the .iso in disc/)
 #   V=1                show full command lines
 #
@@ -28,6 +31,7 @@ PLATFORM ?= linux
 DEBUG    ?= 0
 DEV      ?= 1
 MOVIES   ?= 0
+PVR      ?= 0
 VERSION  := 0.5.2
 
 ifeq ($(PLATFORM),dc)
@@ -41,7 +45,7 @@ CC      ?= cc
 PYTHON  ?= python3
 PKG     ?= pkg-config
 
-BUILD := build/$(PLATFORM)
+BUILD ?= build/$(PLATFORM)$(if $(filter 1,$(PVR)),-pvr)
 GEN   := $(BUILD)/gen
 OBJ   := $(BUILD)/obj
 EXE   := $(BUILD)/MoonEngine
@@ -150,6 +154,20 @@ else
   APP += src/app/prepare_ffmpeg.c
 endif
 
+# The software PVR (PC only): libpvr + the KOS pvr API on it.
+GPU_PVR := tools/gpu_pvr
+GPU_PVR_CXX := $(GPU_PVR)/libpvr/pvr.cpp $(GPU_PVR)/libpvr/ta.cpp $(GPU_PVR)/libpvr/core.cpp \
+  $(GPU_PVR)/libpvr/texture.cpp $(GPU_PVR)/kos_pvr.cpp
+GPU_PVR_C := $(GPU_PVR)/kos_prim.c $(GPU_PVR)/pvr_host.c
+GPU_PVR_OBJ := $(patsubst %,$(OBJ)/%.o,$(GPU_PVR_CXX) $(GPU_PVR_C))
+GPU_PVR_INC := -I$(GPU_PVR) -I$(GPU_PVR)/kos
+ifeq ($(PVR),1)
+  PLATFORM_SRC += src/platform/sdl/pvr_preview.c
+  CPPFLAGS += -DMOON_PVR_PREVIEW=1 $(GPU_PVR_INC)
+  EXTRA_OBJ += $(GPU_PVR_OBJ)
+  LDLIBS += -lstdc++
+endif
+
 MINIZ := third_party/miniz/miniz.c third_party/miniz/miniz_tdef.c \
   third_party/miniz/miniz_tinfl.c third_party/miniz/miniz_zip.c
 
@@ -177,12 +195,31 @@ ALL_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(ALL_SRC))
 
 # ---- rules -------------------------------------------------------------------
 
-.PHONY: all run bench clean
+.PHONY: all run bench clean pvrtest
 all: $(EXE)
 
-$(EXE): $(ALL_OBJ)
+$(EXE): $(ALL_OBJ) $(EXTRA_OBJ)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) -o $@ $^ $(LDLIBS)
+
+# libpvr is the hot path of the preview: optimised even in DEBUG builds.
+$(OBJ)/$(GPU_PVR)/%.cpp.o: $(GPU_PVR)/%.cpp
+	$(call say,CXX,$<)
+	@mkdir -p $(@D)
+	$(Q)$(CXX) -O2 -std=c++17 -w -MMD -MP -I$(GPU_PVR) -c $< -o $@
+
+$(OBJ)/$(GPU_PVR)/%.c.o: $(GPU_PVR)/%.c
+	$(call say,CC,$<)
+	@mkdir -p $(@D)
+	$(Q)$(CC) -O2 -w -MMD -MP $(GPU_PVR_INC) $(SDL_CFLAGS) -c $< -o $@
+
+# gpu_pvr smoke test: a triangle and a textured quad to build/<platform>/pvrtest.ppm
+pvrtest: $(BUILD)/pvrtest
+	$(BUILD)/pvrtest $(BUILD)/pvrtest.ppm
+
+$(BUILD)/pvrtest: $(GPU_PVR)/test/pvrtest.c $(GPU_PVR_OBJ)
+	$(call say,LINK,$@)
+	$(Q)$(CC) -O2 $(GPU_PVR_INC) $(SDL_CFLAGS) -o $@ $^ $(SDL_LIBS) -lstdc++ -lm -pthread
 
 $(OBJ)/%.o: %.c | $(GEN_HDR)
 	$(call say,CC,$<)

@@ -17,7 +17,8 @@
 #include "video_gl.h"
 #include "frame_profile.h"
 #include "gl.h"
-#include "vk_render.h" /* plain C: the stats type is used with or without Vulkan */
+#include "vk_render.h"
+#include "pvr_preview.h"
 #include "race_view.h"
 #include "fsr.h"
 #include "../common/frame_pacing.h"
@@ -961,6 +962,7 @@ void plat_video_end_frame(void)
 #endif
             SWP_VOID(SWP_SWAP, SDL_GL_SwapWindow(window));
     }
+    pvr_preview_frame();
     if (cpu_present_start) {
 #ifdef MOON_PC_VULKAN
         /* Vulkan: present is the vkQueuePresentKHR call; the flush and submit
