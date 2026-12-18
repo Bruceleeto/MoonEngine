@@ -213,6 +213,20 @@ static int same(const dcm_vert *a, const dcm_vert *b)
     return !memcmp(a, b, sizeof *a);
 }
 
+/* 0: opaque, 1: alpha only on or off, 2: partial alpha */
+static int tex_alpha_class(const tex1_image *im) /* 0 opaque, 1 on/off, 2 partial */
+{
+    int cls = 0;
+    for (int i = 0; im->rgba && i < im->width * im->height; i++) {
+        uint8_t a = im->rgba[i * 4 + 3];
+        if (a != 255)
+            cls = a == 0 && cls < 2 ? 1 : 2;
+        if (cls == 2)
+            break;
+    }
+    return cls;
+}
+
 static void build_set(const gt4_model *m, const int *remap, set_out *o)
 {
     memset(o, 0, sizeof *o);
@@ -223,6 +237,10 @@ static void build_set(const gt4_model *m, const int *remap, set_out *o)
     o->v = calloc((size_t)m->count * 3, sizeof *o->v);
     if (!o->g || !o->s || !o->v)
         return;
+    /* which textures have alpha: 0 none, 1 on/off, 2 partial */
+    int *cls = malloc(sizeof(int) * (size_t)(m->ntextures + 1));
+    for (int i = 0; cls && i < m->ntextures; i++)
+        cls[i] = tex_alpha_class(&m->textures[i]);
     dcm_vert a = {0}, b = {0};
     int model = -1;
     for (int t = 0; t < m->count; t++) {
@@ -230,8 +248,21 @@ static void build_set(const gt4_model *m, const int *remap, set_out *o)
         dcm_strip key = {0};
         int textured = tri->texture >= 0 && tri->texture < m->ntextures;
         key.tex = (int16_t)(textured ? remap[tri->texture] : -1);
-        key.flags = (uint8_t)((tri->blend_enabled ? DCM_STRIP_BLEND : 0) |
-                              (tri->state.alpha_test ? DCM_STRIP_ALPHA_TEST : 0));
+        /* GT4 tests and blends almost everything; what is opaque in
+           effect (an opaque texture, vertex alpha 1, the ordinary blend)
+           goes to the OP list */
+        int tex_alpha = textured && cls ? cls[tri->texture] : 0;
+        int vert_alpha = tri->v[0].alpha < .999f || tri->v[1].alpha < .999f || tri->v[2].alpha < .999f;
+        int blend = tri->blend_enabled;
+        uint8_t ga = tri->state.blend;
+        if (blend && (ga >> 4 & 3) == 1)
+            key.flags |= DCM_STRIP_DEST_ALPHA;
+        else if (blend && ga == 0x44 && !tex_alpha && !vert_alpha)
+            blend = 0; /* Cs As + Cd (1 - As) with As = 1 */
+        else if (blend && (ga >> 4 & 3) == 2 && tri->state.fixed_alpha >= 128 && ga == 0x64)
+            blend = 0; /* the same with FIX = 1 */
+        key.flags |= (uint8_t)((blend ? DCM_STRIP_BLEND : 0) |
+                               (tri->state.alpha_test && tex_alpha ? DCM_STRIP_ALPHA_TEST : 0));
         key.blend = (uint8_t)tri->state.blend;
         key.fixed_alpha = tri->state.fixed_alpha;
         dcm_vert in[3];
@@ -294,6 +325,7 @@ static void build_set(const gt4_model *m, const int *remap, set_out *o)
         g->nstrips = o->ns - g->first_strip;
         g->nverts = o->nv - g->first_vert;
     }
+    free(cls);
 }
 
 /* ---- the course ----------------------------------------------------------- */
@@ -308,8 +340,71 @@ static gt4_model *course_set(const uint8_t *data, size_t size, int field)
 }
 
 /* Writes the sets, keeping the textures some triangle uses. */
+/* DCMESH_STATS=1: triangles by draw state (blend on, GS ALPHA, alpha test,
+   kind), with vertex colour, vertex alpha and texture alpha ranges. */
+
+static void print_stats(const gt4_model *m, const char *what)
+{
+    if (!m || !getenv("DCMESH_STATS"))
+        return;
+    enum { MAXK = 256 };
+    struct {
+        unsigned key, tris, tex[3], untex;
+        float rgb[3], amin, amax;
+    } k[MAXK];
+    int nk = 0;
+    int *cls = malloc(sizeof(int) * (size_t)(m->ntextures + 1));
+    for (int i = 0; i < m->ntextures; i++)
+        cls[i] = tex_alpha_class(&m->textures[i]);
+    for (int t = 0; t < m->count; t++) {
+        const gt4_triangle *tri = &m->triangles[t];
+        unsigned key = (unsigned)tri->blend_enabled << 24 | (unsigned)tri->state.blend << 16 |
+                       (unsigned)tri->state.alpha_test << 8 | tri->kind;
+        int i = 0;
+        while (i < nk && k[i].key != key)
+            i++;
+        if (i == nk) {
+            if (nk == MAXK)
+                continue;
+            memset(&k[nk], 0, sizeof k[nk]);
+            k[nk].key = key;
+            k[nk].amin = 1e9f;
+            k[nk].amax = -1e9f;
+            nk++;
+        }
+        k[i].tris++;
+        if (tri->texture >= 0 && tri->texture < m->ntextures)
+            k[i].tex[cls[tri->texture]]++;
+        else
+            k[i].untex++;
+        for (int v = 0; v < 3; v++) {
+            for (int c = 0; c < 3; c++)
+                k[i].rgb[c] += tri->v[v].rgb[c] / 3;
+            if (tri->v[v].alpha < k[i].amin)
+                k[i].amin = tri->v[v].alpha;
+            if (tri->v[v].alpha > k[i].amax)
+                k[i].amax = tri->v[v].alpha;
+        }
+    }
+    fprintf(stderr, "stats %s: blend alpha(A B C D) atest kind | tris | rgb avg | valpha | tex opaque/onoff/partial/none\n", what);
+    for (int i = 0; i < nk; i++) {
+        unsigned b = k[i].key >> 16 & 255;
+        fprintf(stderr, "  %u  %u%u%u%u  %u  %u | %6u | %.2f %.2f %.2f | %.2f..%.2f | %u/%u/%u/%u\n",
+                k[i].key >> 24, b & 3, b >> 2 & 3, b >> 4 & 3, b >> 6 & 3, k[i].key >> 8 & 255,
+                k[i].key & 255, k[i].tris, k[i].rgb[0] / k[i].tris, k[i].rgb[1] / k[i].tris,
+                k[i].rgb[2] / k[i].tris, k[i].amin, k[i].amax, k[i].tex[0], k[i].tex[1], k[i].tex[2],
+                k[i].untex);
+    }
+    free(cls);
+}
+
 static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const char *name)
 {
+    {
+        static const char *what[DCM_SETS] = {"world", "far", "sky"};
+        for (int s = 0; s < DCM_SETS; s++)
+            print_stats(sets[s], what[s]);
+    }
     FILE *f = fopen(out, "wb");
     if (!f) {
         fprintf(stderr, "dcmesh: cannot write %s\n", out);

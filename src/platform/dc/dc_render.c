@@ -2,7 +2,9 @@
  * The Dreamcast renderer (dc_render.h). Per frame and per set: each group
  * whose bounding box is in view has its strips transformed on the CPU,
  * runs of on-screen triangles sent as PVR strips, triangles across the
- * near plane clipped one by one. All opaque for now (OP list).
+ * near plane clipped one by one. Opaque strips go to the OP list,
+ * alpha-tested ones to PT, blended ones to TR (the PVR sorts those per
+ * pixel); the frame's sets are queued and each list drawn once.
  */
 #include "dc_render.h"
 #include "dcm.h"
@@ -16,14 +18,24 @@
 #define NEAR_CLIP 0.2f
 #define FAR_CLIP 4000.0f /* metres: groups wholly beyond are skipped */
 
+enum { PASS_OP, PASS_PT, PASS_TR, PASSES };
+#define HDR_VARIANTS 4
+
 typedef struct {
     pvr_ptr_t vram;      /* NULL: not in VRAM, the tint stands in */
     uint32_t tint;
-    pvr_poly_hdr_t hdr;
+    uint16_t w, h;
+    uint8_t mip, nvar;
+    uint32_t mode2_size, mode3; /* the .dt's size bits and format word */
+    struct {
+        uint16_t key;    /* pass | src << 2 | dst << 5, + 1 */
+        pvr_poly_hdr_t hdr;
+    } var[HDR_VARIANTS]; /* compiled headers, made on first use */
 } dc_tex;
 
 typedef struct {
     dcm_set n;
+    uint8_t *pass; /* per group: 1 << PASS_* of its strips */
     dcm_group *g;
     dcm_strip *s;
     dcm_vert *v;
@@ -35,12 +47,12 @@ struct dc_course {
     dc_set set[DCM_SETS];
 };
 
-static pvr_poly_hdr_t untextured;
+static dc_tex untextured; /* the headers of strips without a texture */
 
 int dc_render_init(void)
 {
     pvr_init_params_t params = {
-        .opb_sizes = {PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_0, PVR_BINSIZE_0, PVR_BINSIZE_0},
+        .opb_sizes = {PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16},
         .vertex_buf_size = 1024 * 1024,
         .dma_enabled = 0,
         .fsaa_enabled = 0,
@@ -50,11 +62,77 @@ int dc_render_init(void)
     if (pvr_init(&params))
         return 1;
     pvr_set_bg_color(0.45f, 0.6f, 0.8f);
-    pvr_poly_cxt_t cxt;
-    pvr_poly_cxt_col(&cxt, PVR_LIST_OP_POLY);
-    cxt.gen.culling = PVR_CULLING_NONE;
-    pvr_poly_compile(&untextured, &cxt);
     return 0;
+}
+
+/* ---- passes and headers ---------------------------------------------------- */
+
+enum { PASS_NONE = 7 }; /* not drawn: blends by the frame's alpha */
+static int strip_pass(const dcm_strip *s)
+{
+    if (s->flags & DCM_STRIP_DEST_ALPHA)
+        return PASS_NONE;
+    return s->flags & DCM_STRIP_BLEND ? PASS_TR : s->flags & DCM_STRIP_ALPHA_TEST ? PASS_PT : PASS_OP;
+}
+
+/* One colour's factor k + m * alpha as a PVR blend factor (1 + a, which
+   the PVR cannot do, as one; -a, a subtraction, as zero). */
+static int blend_factor(int k, int m)
+{
+    return m > 0 ? (k ? PVR_BLEND_ONE : PVR_BLEND_SRCALPHA)
+           : m < 0 ? (k ? PVR_BLEND_INVSRCALPHA : PVR_BLEND_ZERO)
+                   : (k ? PVR_BLEND_ONE : PVR_BLEND_ZERO);
+}
+
+/* GS ALPHA (A, B, C, D: 2 bits each from bit 0; A, B, D pick Cs, Cd or 0,
+   C picks As, Ad or FIX): out = (A - B) * C + D, with C as the source
+   alpha here (FIX is put in the vertex alpha; Ad, which the 16-bit frame
+   does not keep, read as As). */
+static void gs_blend(uint8_t alpha, int *src, int *dst)
+{
+    int a = alpha & 3, b = alpha >> 2 & 3, d = alpha >> 6 & 3;
+    *src = blend_factor(d == 0, (a == 0) - (b == 0));
+    *dst = blend_factor(d == 1, (a == 1) - (b == 1));
+}
+
+static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst)
+{
+    uint16_t key = (uint16_t)((pass | src << 2 | dst << 5) + 1);
+    for (int i = 0; i < t->nvar; i++)
+        if (t->var[i].key == key)
+            return &t->var[i].hdr;
+    int slot = t->nvar < HDR_VARIANTS ? t->nvar++ : 0;
+    static const int lists[PASSES] = {PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY};
+    pvr_poly_cxt_t cxt;
+    if (t->vram) {
+        pvr_poly_cxt_txr(&cxt, lists[pass], PVR_TXRFMT_RGB565 | PVR_TXRFMT_TWIDDLED, t->w, t->h,
+                         t->vram, PVR_FILTER_BILINEAR);
+        if (t->mip) {
+            cxt.txr.mipmap = PVR_MIPMAP_ENABLE;
+            cxt.txr.mipmap_bias = PVR_MIPBIAS_NORMAL;
+        }
+        if (pass != PASS_OP) {
+            cxt.txr.alpha = PVR_TXRALPHA_ENABLE;
+            cxt.txr.env = PVR_TXRENV_MODULATEALPHA;
+        }
+    } else
+        pvr_poly_cxt_col(&cxt, lists[pass]);
+    cxt.gen.culling = PVR_CULLING_NONE;
+    /* layers lie on the surfaces they decorate: equal depth passes */
+    cxt.depth.comparison = PVR_DEPTHCMP_GEQUAL;
+    if (pass == PASS_TR) {
+        cxt.gen.alpha = PVR_ALPHA_ENABLE;
+        cxt.blend.src = src;
+        cxt.blend.dst = dst;
+    }
+    pvr_poly_hdr_t *h = &t->var[slot].hdr;
+    pvr_poly_compile(h, &cxt);
+    if (t->vram) {
+        h->mode2 = (h->mode2 & ~0x3Fu) | t->mode2_size;
+        h->mode3 = t->mode3;
+    }
+    t->var[slot].key = key;
+    return h;
 }
 
 /* ---- loading -------------------------------------------------------------- */
@@ -73,6 +151,7 @@ void dc_course_free(dc_course *c)
             pvr_mem_free(c->tex[i].vram);
     free(c->tex);
     for (int s = 0; s < DCM_SETS; s++) {
+        free(c->set[s].pass);
         free(c->set[s].g);
         free(c->set[s].s);
         free(c->set[s].v);
@@ -121,22 +200,16 @@ dc_course *dc_course_load(const char *path)
             !(x->vram = pvr_mem_malloc(bytes)))
             continue;
         pvr_txr_load(dt + head, x->vram, bytes);
-        pvr_poly_cxt_t cxt;
-        pvr_poly_cxt_txr(&cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_TWIDDLED, t.w,
-                         t.h, x->vram, PVR_FILTER_BILINEAR);
-        cxt.gen.culling = PVR_CULLING_NONE;
-        if (mip) {
-            cxt.txr.mipmap = PVR_MIPMAP_ENABLE;
-            cxt.txr.mipmap_bias = PVR_MIPBIAS_NORMAL;
-        }
-        pvr_poly_compile(&x->hdr, &cxt);
         /* size and format from the .dt (fDtSetTAParameters); a VQ codebook
            smaller than 256 entries starts the texture early */
         uintptr_t addr = (uintptr_t)x->vram;
         if (vq)
             addr = addr - 2048 + ((size_t)dt[10] + 1) * 8;
-        x->hdr.mode2 = (x->hdr.mode2 & ~0x3Fu) | (pvr_type & 0x3Fu);
-        x->hdr.mode3 = (pvr_type & 0xFC000000u) | (0x1ffffffu & (uint32_t)(addr >> 3));
+        x->w = t.w;
+        x->h = t.h;
+        x->mip = (uint8_t)mip;
+        x->mode2_size = pvr_type & 0x3Fu;
+        x->mode3 = (pvr_type & 0xFC000000u) | (0x1ffffffu & (uint32_t)(addr >> 3));
     }
     free(dt);
     for (int s = 0; s < DCM_SETS; s++) {
@@ -146,10 +219,15 @@ dc_course *dc_course_load(const char *path)
         d->g = malloc(sizeof *d->g * d->n.ngroups + 1);
         d->s = malloc(sizeof *d->s * d->n.nstrips + 1);
         d->v = malloc(sizeof *d->v * d->n.nverts + 1);
-        if (!d->g || !d->s || !d->v || !read_all(f, d->g, sizeof *d->g * d->n.ngroups) ||
+        d->pass = calloc(d->n.ngroups + 1, 1);
+        if (!d->g || !d->s || !d->v || !d->pass ||
+            !read_all(f, d->g, sizeof *d->g * d->n.ngroups) ||
             !read_all(f, d->s, sizeof *d->s * d->n.nstrips) ||
             !read_all(f, d->v, sizeof *d->v * d->n.nverts))
             goto fail;
+        for (unsigned gi = 0; gi < d->n.ngroups; gi++)
+            for (unsigned si = 0; si < d->g[gi].nstrips; si++)
+                d->pass[gi] |= (uint8_t)(1u << strip_pass(&d->s[d->g[gi].first_strip + si]) & 7u);
     }
     fclose(f);
     return c;
@@ -260,15 +338,15 @@ static int box_visible(const dcm_group *g, const float m[12])
     return !all;
 }
 
-static void draw_set(const dc_course *c, const dc_set *d, const float m[12])
+static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int pass)
 {
     static cv *buf;
     static unsigned cap;
     for (unsigned gi = 0; gi < d->n.ngroups; gi++) {
         const dcm_group *g = &d->g[gi];
-        if (!box_visible(g, m))
+        if (!(d->pass[gi] & 1u << pass) || !box_visible(g, m))
             continue;
-        st->groups++;
+        st->groups += pass == PASS_OP;
         if (g->nverts > cap) {
             cv *nb = realloc(buf, sizeof *buf * g->nverts);
             if (!nb)
@@ -295,7 +373,11 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12])
         for (unsigned si = 0; si < g->nstrips; si++) {
             const dcm_strip *s = &d->s[g->first_strip + si];
             int n = s->len;
-            const dc_tex *t = s->tex >= 0 && s->tex < c->ntex ? &c->tex[s->tex] : NULL;
+            if (strip_pass(s) != pass) {
+                sv += n;
+                continue;
+            }
+            dc_tex *t = s->tex >= 0 && s->tex < c->ntex ? &c->tex[s->tex] : NULL;
             if (t && !t->vram) /* not in VRAM: its average colour, modulated */
                 for (int j = 0; j < n; j++) {
                     uint32_t a = sv[j].argb, b = t->tint;
@@ -304,7 +386,16 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12])
                                  ((a >> 8 & 255) * (b >> 8 & 255) / 255) << 8 |
                                  (a & 255) * (b & 255) / 255;
                 }
-            header(t && t->vram ? &t->hdr : &untextured);
+            int src = PVR_BLEND_SRCALPHA, dst = PVR_BLEND_INVSRCALPHA;
+            if (pass == PASS_TR) {
+                gs_blend(s->blend, &src, &dst);
+                if ((s->blend >> 4 & 3) == 2) { /* C = FIX: the strip's alpha */
+                    uint32_t a = s->fixed_alpha >= 128 ? 255u : (uint32_t)s->fixed_alpha * 2u;
+                    for (int j = 0; j < n; j++)
+                        sv[j].argb = (sv[j].argb & 0xffffffu) | a << 24;
+                }
+            }
+            header(strip_header(t && t->vram ? t : &untextured, pass, src, dst));
             for (int j = 0; j + 2 < n;) {
                 uint32_t and3 = sv[j].oc & sv[j + 1].oc & sv[j + 2].oc,
                          or3 = sv[j].oc | sv[j + 1].oc | sv[j + 2].oc;
@@ -335,6 +426,26 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12])
 static float cam_m[12], sky_m[12];
 static dc_cam cur_cam;
 
+/* The frame's sets, drawn once per list by dc_render_end. */
+typedef struct {
+    const dc_course *c;
+    const dc_set *d;
+    float m[12], depth_scale;
+} queued;
+static queued queue[64];
+static int nqueue;
+
+static void enqueue(const dc_course *c, const dc_set *d, const float m[12], float scale)
+{
+    if (nqueue == (int)(sizeof queue / sizeof queue[0]) || !d->n.ngroups)
+        return;
+    queued *q = &queue[nqueue++];
+    q->c = c;
+    q->d = d;
+    memcpy(q->m, m, sizeof q->m);
+    q->depth_scale = scale;
+}
+
 void dc_render_begin(const dc_cam *cam, dc_stats *stats)
 {
     static dc_stats dummy;
@@ -350,10 +461,7 @@ void dc_render_begin(const dc_cam *cam, dc_stats *stats)
         cam_m[k * 4 + 3] = -(a[0] * cam->eye[0] + a[1] * cam->eye[1] + a[2] * cam->eye[2]);
         sky_m[k * 4 + 3] = 0;
     }
-    pvr_wait_ready();
-    pvr_scene_begin();
-    pvr_list_begin(PVR_LIST_OP_POLY);
-    last_hdr = NULL;
+    nqueue = 0;
 }
 
 void dc_render_course(const dc_course *c)
@@ -364,11 +472,9 @@ void dc_render_course(const dc_course *c)
         st->tex_missing += !c->tex[i].vram;
     /* the sky dome (40 m) behind everything, then the rest with its depth
        scaled up past it (the GL renderer clears depth) */
-    depth_scale = 1.0f;
-    draw_set(c, &c->set[DCM_SKY], sky_m);
-    depth_scale = 256.0f;
-    draw_set(c, &c->set[DCM_FAR], cam_m);
-    draw_set(c, &c->set[DCM_WORLD], cam_m);
+    enqueue(c, &c->set[DCM_SKY], sky_m, 1.0f);
+    enqueue(c, &c->set[DCM_FAR], cam_m, 256.0f);
+    enqueue(c, &c->set[DCM_WORLD], cam_m, 256.0f);
 }
 
 void dc_render_model(const dc_course *mdl, const float pos[3], const float rot[9])
@@ -383,14 +489,24 @@ void dc_render_model(const dc_course *mdl, const float pos[3], const float rot[9
             m[k * 4 + j] = a[0] * rot[j] + a[1] * rot[3 + j] + a[2] * rot[6 + j];
         m[k * 4 + 3] = a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
     }
-    depth_scale = 256.0f;
-    draw_set(mdl, &mdl->set[DCM_WORLD], m);
+    enqueue(mdl, &mdl->set[DCM_WORLD], m, 256.0f);
 }
 
 void dc_render_end(void)
 {
-    flush();
-    pvr_list_finish();
+    static const int lists[PASSES] = {PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY};
+    pvr_wait_ready();
+    pvr_scene_begin();
+    for (int pass = 0; pass < PASSES; pass++) {
+        pvr_list_begin(lists[pass]);
+        last_hdr = NULL;
+        for (int i = 0; i < nqueue; i++) {
+            depth_scale = queue[i].depth_scale;
+            draw_set(queue[i].c, queue[i].d, queue[i].m, pass);
+        }
+        flush();
+        pvr_list_finish();
+    }
     pvr_scene_finish();
 }
 

@@ -42,6 +42,8 @@ typedef struct {
 
 #define DCM_STRIP_BLEND 1u      /* GS alpha blending on (TR list) */
 #define DCM_STRIP_ALPHA_TEST 2u /* alpha test on (PT list) */
+#define DCM_STRIP_DEST_ALPHA 4u /* blends by the frame's alpha (C = Ad): the
+                                   reflection and shine passes; not drawn yet */
 typedef struct {
     uint16_t len;   /* vertices, >= 3 */
     int16_t tex;    /* texture index, -1 none */
