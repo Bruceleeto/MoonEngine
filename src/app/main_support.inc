@@ -1164,7 +1164,7 @@ static int present_event(menu *m, void *user)
         dialog_shot = NULL;
     }
     plat_key_event ev;
-    while (plat_sdl_poll(&ev)) {
+    while (plat_poll_key(&ev)) {
         if (desktop_menu_event(m, &ev)) continue;
         const Uint8 *held = SDL_GetKeyboardState(NULL);
         menu_set_pad_held(m, plat_sdl_menu_buttons() | (held[SDL_SCANCODE_Q] ? MENU_PAD_L1 : 0) |
@@ -1314,7 +1314,7 @@ static int present_dialog(menu *m, const char *title, const char *message, int t
     printf("in-game dialog: %s / %s\n", title, message);
     do {
         plat_key_event ev;
-        while (plat_sdl_poll(&ev)) {
+        while (plat_poll_key(&ev)) {
             ui_widget *mouse_items[] = {confirm ? negative : single, positive};
             int mouse_action = 0;
             int hovered = desktop_dialog_input(dialog_ui,
@@ -1514,7 +1514,7 @@ static int present_profile_picker(menu *m)
                 result = slots[selected];
         }
         plat_key_event ev;
-        while (plat_sdl_poll(&ev)) {
+        while (plat_poll_key(&ev)) {
             int mouse_action = 0;
             int hovered = desktop_dialog_input(dialog_ui,
                 app_video_settings && app_video_settings->current.desktop,

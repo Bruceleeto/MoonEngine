@@ -149,7 +149,7 @@ static int exists_dir(const char *path)
 
 #endif /* !__ANDROID__ */
 
-char *moon_pref_path(void)
+static char *pref_path_sdl(void)
 {
 #ifdef __ANDROID__
     /* Android: one reachable root on EXTERNAL files storage, in the same
@@ -183,4 +183,13 @@ char *moon_pref_path(void)
     }
     return path;
 #endif
+}
+
+/* malloc'd (free() it), so callers need no SDL */
+char *moon_pref_path(void)
+{
+    char *p = pref_path_sdl();
+    char *r = p ? strdup(p) : NULL;
+    SDL_free(p);
+    return r;
 }

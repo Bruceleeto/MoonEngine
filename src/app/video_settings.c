@@ -201,7 +201,7 @@ void video_settings_init(video_settings *s, int persist, const char *config_file
         if (!dir)
             return;
         snprintf(s->path, sizeof s->path, "%svideo.ini", dir);
-        SDL_free(dir);
+        free(dir);
     }
 #ifndef __SWITCH__
     char legacy[1024];

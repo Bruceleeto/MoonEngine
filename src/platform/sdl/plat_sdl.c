@@ -109,7 +109,7 @@ int plat_should_quit(void)
     return quit;
 }
 
-int plat_sdl_poll(plat_key_event *ev)
+int plat_poll_key(plat_key_event *ev)
 {
     plat_sdl_confine_mouse(confine_mouse);
     SDL_Event e;
@@ -581,4 +581,106 @@ int plat_sdl_music_fading(void)
     int fading = music_fade_left != 0;
     SDL_UnlockAudioDevice(audio_device);
     return fading;
+}
+
+void plat_pump_events(void)
+{
+    SDL_PumpEvents();
+}
+
+int plat_key_held(int key)
+{
+    static const SDL_Scancode map[PLAT_KEY_COUNT] = {
+        [PLAT_KEY_UP] = SDL_SCANCODE_UP,         [PLAT_KEY_DOWN] = SDL_SCANCODE_DOWN,
+        [PLAT_KEY_LEFT] = SDL_SCANCODE_LEFT,     [PLAT_KEY_RIGHT] = SDL_SCANCODE_RIGHT,
+        [PLAT_KEY_PAGEUP] = SDL_SCANCODE_PAGEUP, [PLAT_KEY_PAGEDOWN] = SDL_SCANCODE_PAGEDOWN,
+        [PLAT_KEY_HOME] = SDL_SCANCODE_HOME,     [PLAT_KEY_END] = SDL_SCANCODE_END,
+        [PLAT_KEY_Q] = SDL_SCANCODE_Q,           [PLAT_KEY_E] = SDL_SCANCODE_E,
+    };
+    const Uint8 *k = SDL_GetKeyboardState(NULL);
+    return key >= 0 && key < PLAT_KEY_COUNT && k && k[map[key]];
+}
+
+int plat_key_mods(void)
+{
+    SDL_Keymod m = SDL_GetModState();
+    return (m & KMOD_SHIFT ? PLAT_MOD_SHIFT : 0) | (m & KMOD_CTRL ? PLAT_MOD_CTRL : 0) |
+           (m & KMOD_ALT ? PLAT_MOD_ALT : 0);
+}
+
+void plat_inject_key(int keycode)
+{
+    SDL_Event e = {0};
+    e.type = SDL_KEYDOWN;
+    e.key.keysym.sym = keycode;
+    SDL_PushEvent(&e);
+}
+
+void plat_inject_pointer(int x, int y, int click)
+{
+    SDL_Window *win = plat_sdl_window();
+    Uint32 id = win ? SDL_GetWindowID(win) : 0;
+    SDL_Event me = {0};
+    me.type = SDL_MOUSEMOTION;
+    me.motion.windowID = id;
+    me.motion.x = x;
+    me.motion.y = y;
+    SDL_PushEvent(&me);
+    if (click) {
+        SDL_Event d = {0}, up;
+        d.type = SDL_MOUSEBUTTONDOWN;
+        d.button.windowID = id;
+        d.button.button = SDL_BUTTON_LEFT;
+        d.button.clicks = 1;
+        d.button.x = x;
+        d.button.y = y;
+        up = d;
+        up.type = SDL_MOUSEBUTTONUP;
+        SDL_PushEvent(&d);
+        SDL_PushEvent(&up);
+    }
+}
+
+int plat_window_size(int *width, int *height)
+{
+    SDL_Window *win = plat_sdl_window();
+    if (!win)
+        return 0;
+    SDL_GetWindowSize(win, width, height);
+    return 1;
+}
+
+void plat_video_set_fullscreen(int fullscreen, int width, int height)
+{
+    SDL_Window *window = plat_sdl_window();
+    if (!window)
+        return;
+    if (fullscreen)
+        SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+    else {
+        SDL_SetWindowFullscreen(window, 0);
+        SDL_SetWindowSize(window, width, height);
+        SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
+}
+
+void plat_video_set_icon(const uint8_t *rgba, int width, int height)
+{
+    SDL_Surface *s = rgba ? SDL_CreateRGBSurfaceWithFormatFrom((void *)rgba, width, height, 32,
+                                                               width * 4, SDL_PIXELFORMAT_ABGR8888)
+                          : NULL;
+    if (s && plat_sdl_window())
+        SDL_SetWindowIcon(plat_sdl_window(), s);
+    if (s)
+        SDL_FreeSurface(s);
+}
+
+void plat_show_cursor(int shown)
+{
+    SDL_ShowCursor(shown ? SDL_ENABLE : SDL_DISABLE);
+}
+
+const char *plat_error(void)
+{
+    return SDL_GetError();
 }

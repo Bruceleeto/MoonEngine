@@ -153,6 +153,49 @@ void plat_input_set_ffb(int index, float torque);
 int plat_input_is_wheel(int index);
 void plat_input_shutdown(void);
 
+/* Key, pointer and touch events for the menus and the race (one per call
+   of plat_poll_key, which also handles window events; 1 when ev is filled). */
+typedef struct {
+#ifdef __ANDROID__
+    int lifecycle; /* 1 background, 2 foreground; cancel contacts and reset frame timing. */
+#endif
+    int touch; /* 1 down, 2 move, 3 up, 4 cancel; normalized display coordinates. */
+    long long touch_id;
+    float touch_x, touch_y;
+    int key;
+    char text[32]; /* key is a keycode with SDL's values (ASCII for letters) */
+    int pad_type; /* P: 2 Xbox glyph labels, 0 original PlayStation labels. */
+    int pad;       /* controller event; race owns its edges */
+    /* a PS2 button the menus' scripts take as its own key (the engine's
+       D_006192E4 keysyms: L1 0xFFC8, L2 0xFFC9, R1 0xFFD2, R2 0xFFD3,
+       Square 0xFF63, Select 0xFFFF), pressed or released; key 0 then */
+    int ps2key, release;
+    int mouse_absolute, mouse_button; /* P: 1/2 releases, 3 left press, 4 left-held motion. */
+    int mouse, mouse_x, mouse_y, wheel; /* PC camera events, never PS2 pad keys */
+} plat_key_event;
+int plat_poll_key(plat_key_event *ev);
+/* Keeps the window answering during long loads. */
+void plat_pump_events(void);
+/* Keys held now (the PC's keyboard; 0 on consoles without one). */
+enum {
+    PLAT_KEY_UP, PLAT_KEY_DOWN, PLAT_KEY_LEFT, PLAT_KEY_RIGHT, PLAT_KEY_PAGEUP, PLAT_KEY_PAGEDOWN,
+    PLAT_KEY_HOME, PLAT_KEY_END, PLAT_KEY_Q, PLAT_KEY_E, PLAT_KEY_COUNT
+};
+int plat_key_held(int key);
+enum { PLAT_MOD_SHIFT = 1, PLAT_MOD_CTRL = 2, PLAT_MOD_ALT = 4 };
+int plat_key_mods(void);
+/* Test hooks: a key press (keycode as in plat_key_event) or a pointer move
+   (and left click) in window pixels, delivered through plat_poll_key. */
+#define PLAT_KEYCODE_F7 0x40000040
+void plat_inject_key(int keycode);
+void plat_inject_pointer(int x, int y, int click);
+/* The window: its size, mode, icon (RGBA) and cursor; the last error. */
+int plat_window_size(int *width, int *height);
+void plat_video_set_fullscreen(int fullscreen, int width, int height);
+void plat_video_set_icon(const uint8_t *rgba, int width, int height);
+void plat_show_cursor(int shown);
+const char *plat_error(void);
+
 /* ---- process metrics (the debug overlay's own readings) ---- */
 /* Resident set size of this process in bytes, and the machine's total RAM.
    Either pointer may be NULL. Returns 1 when the reading was taken, 0 when the

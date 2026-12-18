@@ -48,7 +48,7 @@ int launcher_bootstrap(int *argc,char ***argv,launcher_startup *start)
 #endif
     snprintf(start->video_file,sizeof start->video_file,file?"%s.video.ini":"%svideo.ini",file?file:pref);
     if(!start->preferences.saves[0])snprintf(start->preferences.saves,sizeof start->preferences.saves,"%ssaves",pref);
-    SDL_free(pref);
+    free(pref);
     if(disc){if(strlen(disc)>=LAUNCHER_PATH || strpbrk(disc,"\r\n"))return -1;strcpy(start->preferences.disc,disc);}
     if(v2){   /* our own SDL options front door (a later home for pads/video/audio) */
         int result=launcher_ui_run(start);

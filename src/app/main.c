@@ -5093,7 +5093,7 @@ static int preview_run(showroom *cars,const char *code,const char *shot,int colo
     video_set_fill_window(1);
     {
         char *pref=moon_pref_path();
-        if(pref){snprintf(rig_path,sizeof rig_path,"%sstudio-rig.txt",pref);SDL_free(pref);}
+        if(pref){snprintf(rig_path,sizeof rig_path,"%sstudio-rig.txt",pref);free(pref);}
     }
     rig_defaults(eye,target,car,&angle);
     /* P: MOON_PICTURE=<prefix> -- a mod's dealer picture: the car alone, front three-quarter
@@ -5482,7 +5482,7 @@ int main(int argc, char **argv)
         char *dir = moon_pref_path();
         if (dir) {
             snprintf(game_options_path, sizeof game_options_path, "%svideo.ini.game_options", dir);
-            SDL_free(dir);
+            free(dir);
         }
     }
 #endif
@@ -5499,7 +5499,7 @@ int main(int argc, char **argv)
         char *pref = moon_pref_path();
         if (pref) {
             snprintf(save_directory, sizeof save_directory, "%ssaves", pref);
-            SDL_free(pref);
+            free(pref);
         }
     }
     print_user_inventory(save_directory);
@@ -6274,7 +6274,7 @@ int main(int argc, char **argv)
         app_window_geometry_restore(&desc);
 #endif
     if (plat_video_init(&desc) != 0) {
-        fprintf(stderr, "cannot open a window: %s\n", SDL_GetError());
+        fprintf(stderr, "cannot open a window: %s\n", plat_error());
         return 1;
     }
     moon_debug_overlay_init(); /* F4 / volume chord; off until toggled */
@@ -6282,13 +6282,7 @@ int main(int argc, char **argv)
     { /* the window's icon: Windows has it from moonengine.rc */
         int iw = 0, ih = 0;
         const uint8_t *icon = brand_icon_rgba(&iw, &ih);
-        SDL_Surface *s = icon ? SDL_CreateRGBSurfaceWithFormatFrom((void *)icon, iw, ih, 32, iw * 4,
-                                                                   SDL_PIXELFORMAT_ABGR8888)
-                              : NULL;
-        if (s && plat_sdl_window())
-            SDL_SetWindowIcon(plat_sdl_window(), s);
-        if (s)
-            SDL_FreeSurface(s);
+        plat_video_set_icon(icon, iw, ih);
     }
 #endif
 #ifdef __SWITCH__
@@ -6375,9 +6369,9 @@ int main(int argc, char **argv)
     /* Disc-dependent tables and the volume open now that the disc is known. */
 
     app_car_ratings = gt4_car_ratings_open(argv[1]);
-    SDL_PumpEvents(); /* P: keep the window answering while the disc's tables load */
+    plat_pump_events(); /* P: keep the window answering while the disc's tables load */
     app_car_factory = gt4_career_vehicle_open(argv[1]);
-    SDL_PumpEvents();
+    plat_pump_events();
     gt4_game_set_car_factory(gt4_career_vehicle_create_seeded, app_car_factory);
     gt4_game_set_auto_gears(gt4_career_vehicle_auto_gears, app_car_factory);
     gt4_game_set_stats_reader(gt4_career_vehicle_stats, app_car_factory);
@@ -6390,7 +6384,7 @@ int main(int argc, char **argv)
                                sound_bench_out, sound_bench_mode,
                                getenv("MOON_SOUND_TRACE") != NULL);
     gt4_vol *vol = gt4_vol_open(argv[1], &err);
-    SDL_PumpEvents();
+    plat_pump_events();
     if (vol && !gt4_game_load_disc(argv[1]))
         fprintf(stderr,
                 "career: original calendar, price or oil constants unavailable for this disc\n");
@@ -6421,7 +6415,7 @@ int main(int argc, char **argv)
         printf("sound banks: %d of 8 folders missing\n", missing);
         return 0;
     }
-    SDL_PumpEvents();
+    plat_pump_events();
     if (vol && !present_startup_load(vol)) {
         plat_dialog("Load Game",
                     gt4_save_error()[0] ? gt4_save_error() : "The profile could not be loaded.", 0);
@@ -6492,11 +6486,11 @@ int main(int argc, char **argv)
     showroom *cars = (studio_car || preview_car || front_end) ? showroom_open_studio(argv[1])
                                                               : showroom_open(argv[1]);
     presentation_cars = cars;
-    SDL_PumpEvents();
+    plat_pump_events();
     race_view *race = race_view_open(argv[1]);
-    SDL_PumpEvents();
+    plat_pump_events();
     presentation_photo = photo_travel_open(argv[1]);
-    SDL_PumpEvents();
+    plat_pump_events();
     if (preview_car)
         return preview_run(cars, preview_car, shot, color_preview);
     if (studio_car) {
@@ -6581,15 +6575,8 @@ int main(int argc, char **argv)
         video_set_aspect(settings.current.aspect);
         {
             /* the game's own window mode and size, as its video settings have them */
-            SDL_Window *window = plat_sdl_window();
-            if (settings.current.video.fullscreen)
-                SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
-            else {
-                SDL_SetWindowFullscreen(window, 0);
-                SDL_SetWindowSize(window, settings.current.video.width,
-                                  settings.current.video.height);
-                SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
-            }
+            plat_video_set_fullscreen(settings.current.video.fullscreen,
+                                      settings.current.video.width, settings.current.video.height);
         }
         plat_video_set_view(640, 480);
     #ifdef __SWITCH__
@@ -6798,16 +6785,9 @@ int main(int argc, char **argv)
                        real motion event, handled by the loop as the player's (launcher prints) */
                     float fx, fy;
                     int ww = 0, wh = 0;
-                    SDL_Window *win = plat_sdl_window();
-                    if (win && sscanf(key + 6, "%f:%f", &fx, &fy) == 2) {
-                        SDL_GetWindowSize(win, &ww, &wh);
-                        SDL_Event motion = {0};
-                        motion.type = SDL_MOUSEMOTION;
-                        motion.motion.windowID = SDL_GetWindowID(win);
-                        motion.motion.x = (int)(fx * ww);
-                        motion.motion.y = (int)(fy * wh);
-                        SDL_PushEvent(&motion);
-                        printf("input %s -> pointer %d,%d\n", key, motion.motion.x, motion.motion.y);
+                    if (sscanf(key + 6, "%f:%f", &fx, &fy) == 2 && plat_window_size(&ww, &wh)) {
+                        plat_inject_pointer((int)(fx * ww), (int)(fy * wh), 0);
+                        printf("input %s -> pointer %d,%d\n", key, (int)(fx * ww), (int)(fy * wh));
                     }
                     continue;
                 }
@@ -7125,11 +7105,10 @@ int main(int argc, char **argv)
         if (!return_race_to_menu(&race_flow))
             goto done;
         if (mn) { /* the pad's L1 and R1 for the menus: Q and E held (P: a PC key choice) */
-            const Uint8 *k = SDL_GetKeyboardState(NULL);
             menu_set_pad_held(mn, plat_sdl_menu_buttons() |
                                       plat_sdl_menu_directions(settings.current.desktop) |
-                                      (k[SDL_SCANCODE_Q] ? MENU_PAD_L1 : 0) |
-                                      (k[SDL_SCANCODE_E] ? MENU_PAD_R1 : 0));
+                                      (plat_key_held(PLAT_KEY_Q) ? MENU_PAD_L1 : 0) |
+                                      (plat_key_held(PLAT_KEY_E) ? MENU_PAD_R1 : 0));
         }
 #ifndef __SWITCH__
         menu_set_controller_tiles(settings.current.controller_tiles);
@@ -7137,7 +7116,7 @@ int main(int argc, char **argv)
         ui_pointer_smoothing(menu_ui(mn),settings.current.smooth_cursor);
         ui_pointer_feedback(menu_ui(mn),settings.current.hover_feedback);
         ui_menu_readability(menu_ui(mn),settings.current.compact_cars);
-        SDL_ShowCursor(settings.current.desktop ? SDL_DISABLE : SDL_ENABLE);
+        plat_show_cursor(!settings.current.desktop);
         if(!settings.current.desktop && mn) ui_pointer(menu_ui(mn),0,0,0);
 #endif
 #ifdef __ANDROID__
@@ -7182,10 +7161,7 @@ int main(int argc, char **argv)
                         break;
                     key = lab_key_named(name);
                     if (key) {
-                        SDL_Event key_event = {0};
-                        key_event.type = SDL_KEYDOWN;
-                        key_event.key.keysym.sym = key;
-                        SDL_PushEvent(&key_event);
+                        plat_inject_key(key);
                         fprintf(stderr, "ai lab: script key %s at %.2fs\n", name, now);
                     }
                     lab_keys_at = end ? end + 1 : colon + 1 + length;
@@ -7226,28 +7202,7 @@ int main(int argc, char **argv)
                     {
                         int wx = 0, wy = 0;
                         if (video_ui_to_window((float)u, (float)v, &wx, &wy)) {
-                            SDL_Window *win = plat_sdl_window();
-                            Uint32 id = win ? SDL_GetWindowID(win) : 0;
-                            SDL_Event me = {0};
-                            me.type = SDL_MOUSEMOTION;
-                            me.motion.windowID = id;
-                            me.motion.x = wx;
-                            me.motion.y = wy;
-                            SDL_PushEvent(&me);
-                            if (act == 1) {
-                                SDL_Event d = {0};
-                                SDL_Event up;
-                                d.type = SDL_MOUSEBUTTONDOWN;
-                                d.button.windowID = id;
-                                d.button.button = SDL_BUTTON_LEFT;
-                                d.button.clicks = 1;
-                                d.button.x = wx;
-                                d.button.y = wy;
-                                up = d;
-                                up.type = SDL_MOUSEBUTTONUP;
-                                SDL_PushEvent(&d);
-                                SDL_PushEvent(&up);
-                            }
+                            plat_inject_pointer(wx, wy, act == 1);
                             fprintf(stderr,
                                     "ai lab: script mouse %.1f,%.1f action=%d at %.2fs "
                                     "(window %d,%d)\n",
@@ -7260,17 +7215,17 @@ int main(int argc, char **argv)
             }
         }
         uint64_t event_start = plat_time_ns();
-        while (plat_sdl_poll(&ev)) {
+        while (plat_poll_key(&ev)) {
             if (mn && ev.key && mlj_jukebox_page_active()) {
-                if ((SDL_GetModState() & KMOD_CTRL) && (ev.key == 'r' || ev.key == 'R')) {
+                if ((plat_key_mods() & PLAT_MOD_CTRL) && (ev.key == 'r' || ev.key == 'R')) {
                     mlj_jukebox_rename_now();
                     continue;
                 }
-                if ((SDL_GetModState() & KMOD_CTRL) && (ev.key == 'h' || ev.key == 'H')) {
+                if ((plat_key_mods() & PLAT_MOD_CTRL) && (ev.key == 'h' || ev.key == 'H')) {
                     mlj_jukebox_remove_category();
                     continue;
                 }
-                if (((SDL_GetModState() & KMOD_CTRL) && (ev.key == 'e' || ev.key == 'E')) ||
+                if (((plat_key_mods() & PLAT_MOD_CTRL) && (ev.key == 'e' || ev.key == 'E')) ||
                     ev.key == 5 || ev.text[0] == 5) {
                     mlj_jukebox_empty_category();
                     continue;
@@ -8634,11 +8589,10 @@ int main(int argc, char **argv)
                 if (plat_input_poll(0, &pad))
                     for (int k = 0; k < 4; k++)
                         axes[k] = pad.axes[k];
-                const Uint8 *k = SDL_GetKeyboardState(NULL);
-                axes[0] += (float)(k[SDL_SCANCODE_RIGHT] - k[SDL_SCANCODE_LEFT]);
-                axes[1] += (float)(k[SDL_SCANCODE_DOWN] - k[SDL_SCANCODE_UP]);
-                axes[2] += (float)(k[SDL_SCANCODE_PAGEUP] - k[SDL_SCANCODE_PAGEDOWN]);
-                axes[3] += (float)(k[SDL_SCANCODE_HOME] - k[SDL_SCANCODE_END]);
+                axes[0] += (float)(plat_key_held(PLAT_KEY_RIGHT) - plat_key_held(PLAT_KEY_LEFT));
+                axes[1] += (float)(plat_key_held(PLAT_KEY_DOWN) - plat_key_held(PLAT_KEY_UP));
+                axes[2] += (float)(plat_key_held(PLAT_KEY_PAGEUP) - plat_key_held(PLAT_KEY_PAGEDOWN));
+                axes[3] += (float)(plat_key_held(PLAT_KEY_HOME) - plat_key_held(PLAT_KEY_END));
                 menu_set_sticks(mn, axes);
             }
             /* Asset/device stalls must not spend six native cursor steps in
@@ -8875,10 +8829,10 @@ int main(int argc, char **argv)
             if (!update_and_draw_race(&race_flow, elapsed, &car_ready))
                 goto done;
         } else if (race_active) {
-            const uint8_t *keys = SDL_GetKeyboardState(NULL);
+
             float dt = (float)fmin(elapsed, .05);
-            race_view_camera(race, (keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT]) * dt,
-                             (keys[SDL_SCANCODE_DOWN] - keys[SDL_SCANCODE_UP]) * dt * 3);
+            race_view_camera(race, (plat_key_held(PLAT_KEY_RIGHT) - plat_key_held(PLAT_KEY_LEFT)) * dt,
+                             (plat_key_held(PLAT_KEY_DOWN) - plat_key_held(PLAT_KEY_UP)) * dt * 3);
             car_ready = race_view_draw(race);
         } else if (notice_active) {
             /* Centered in the 640x448 frame and faded from black, as the
@@ -8941,10 +8895,7 @@ int main(int argc, char **argv)
                 if (!swap_race_start)
                     swap_race_start = plat_time_ns();
                 if ((plat_time_ns() - swap_race_start) / 1e9 >= atof(after)) {
-                    SDL_Event key = {0};
-                    key.type = SDL_KEYDOWN;
-                    key.key.keysym.sym = SDLK_F7;
-                    SDL_PushEvent(&key);
+                    plat_inject_key(PLAT_KEYCODE_F7);
                     swap_injected = 1;
                 }
             }
@@ -8960,10 +8911,7 @@ int main(int argc, char **argv)
                 if (!strike_race_start)
                     strike_race_start = plat_time_ns();
                 if ((plat_time_ns() - strike_race_start) / 1e9 >= atof(after)) {
-                    SDL_Event key = {0};
-                    key.type = SDL_KEYDOWN;
-                    key.key.keysym.sym = SDLK_l;
-                    SDL_PushEvent(&key);
+                    plat_inject_key('l');
                     strike_race_start = plat_time_ns(); /* try again next second */
                     fprintf(stderr, "custom modes: strike test key injected\n");
                 }

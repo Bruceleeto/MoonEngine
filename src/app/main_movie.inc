@@ -62,7 +62,7 @@ static int moon_movies_disabled(void)
                     cached = 1;
                     fclose(file);
                 }
-                SDL_free(pref);
+                free(pref);
             }
         }
         if (cached)

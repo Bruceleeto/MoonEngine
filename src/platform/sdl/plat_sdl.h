@@ -2,30 +2,12 @@
 #ifndef MOON_PLAT_SDL_H
 #define MOON_PLAT_SDL_H
 
-typedef struct {
-#ifdef __ANDROID__
-    int lifecycle; /* 1 background, 2 foreground; cancel contacts and reset frame timing. */
-#endif
-    int touch; /* 1 down, 2 move, 3 up, 4 cancel; normalized display coordinates. */
-    long long touch_id;
-    float touch_x, touch_y;
-    int key;
-    char text[32]; /* SDL keycode */
-    int pad_type; /* P: 2 Xbox glyph labels, 0 original PlayStation labels. */
-    int pad;       /* controller event; race owns its edges */
-    /* a PS2 button the menus' scripts take as its own key (the engine's
-       D_006192E4 keysyms: L1 0xFFC8, L2 0xFFC9, R1 0xFFD2, R2 0xFFD3,
-       Square 0xFF63, Select 0xFFFF), pressed or released; key 0 then */
-    int ps2key, release;
-    int mouse_absolute, mouse_button; /* P: 1/2 releases, 3 left press, 4 left-held motion. */
-    int mouse, mouse_x, mouse_y, wheel; /* PC camera events, never PS2 pad keys */
-} plat_key_event;
+#include "platform/platform.h"
+
 /* Desktop Input: confine only fullscreen mouse, never keyboard/Alt+Tab. */
 void plat_sdl_confine_mouse(int enabled);
 int plat_sdl_mouse_should_confine(int enabled, unsigned window_flags);
 
-/* Handles window events; returns 1 and fills ev for each key press. */
-int plat_sdl_poll(plat_key_event *ev);
 
 /* Deterministic command-line UI tests only; -1 restores interactive dialogs. */
 void plat_sdl_dialog_answer(int answer);
