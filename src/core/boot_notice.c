@@ -64,6 +64,22 @@ void gt4_boot_notices_open(gt4_boot_notices *n, const char *disc, gt4_vol *vol)
     free(data);
 }
 
+void gt4_boot_notices_uploaded(gt4_boot_notices *n)
+{
+#ifdef MOON_DC
+    for (int k = 0; k < 2; k++) {
+        tex1_image *im = k ? n->main : n->legal;
+        for (int i = 0; i < (k ? n->main_count : n->legal_count); i++) {
+            free(im[i].rgba);
+            free(im[i].native_alpha);
+            im[i].rgba = im[i].native_alpha = NULL;
+        }
+    }
+#else
+    (void)n;
+#endif
+}
+
 void gt4_boot_notices_close(gt4_boot_notices *n)
 {
     if (n->legal_count > 0)

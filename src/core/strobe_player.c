@@ -1162,6 +1162,7 @@ static strb_font *font(strb_player *p, unsigned i)
     }
     f->ink = glyph_texture(&f->face.atlases[f->face.natlases > 1 ? 1 : 0]);
     f->outline = glyph_texture(&f->face.atlases[0]);
+    gt4_font_uploaded(&f->face);
     return f;
 }
 

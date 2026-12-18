@@ -324,7 +324,7 @@ static hud_font *font(race_hud *h, const char *spec)
         fprintf(stderr, "hud: no font %s\n", spec);
         return NULL;
     }
-#if defined(__SWITCH__) || defined(MOON_HUD_RESIDENT_TEXTURE_TEST)
+#if defined(__SWITCH__) || defined(MOON_HUD_RESIDENT_TEXTURE_TEST) || defined(MOON_DC)
     /* Font styles alter palette/scale metadata, not the base atlas decoded
        above. Keep one GPU/SDF pair per base face; cache nodes remain stable. */
     for (hud_font *prior = f->next; prior; prior = prior->next) {
@@ -333,6 +333,7 @@ static hud_font *font(race_hud *h, const char *spec)
             f->ink = prior->ink;
             f->outline = prior->outline;
             f->borrowed_textures = 1;
+            gt4_font_uploaded(&f->face);
             SWP_LOAD_END();
             return f;
         }
@@ -340,6 +341,7 @@ static hud_font *font(race_hud *h, const char *spec)
 #endif
     f->ink = glyph_texture(&f->face.atlases[f->face.natlases > 1 ? 1 : 0]);
     f->outline = glyph_texture(&f->face.atlases[0]);
+    gt4_font_uploaded(&f->face);
     SWP_LOAD_END();
     return f;
 }

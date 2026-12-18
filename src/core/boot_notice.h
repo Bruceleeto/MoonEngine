@@ -20,6 +20,8 @@ typedef struct {
 /* disc: the image path (the legal notice lives in its boot executable);
    vol: the opened GT4.VOL. Missing pieces leave that screen empty. */
 void gt4_boot_notices_open(gt4_boot_notices *n, const char *disc, gt4_vol *vol);
+/* The images are in textures now: on the Dreamcast their pixels leave RAM. */
+void gt4_boot_notices_uploaded(gt4_boot_notices *n);
 void gt4_boot_notices_close(gt4_boot_notices *n);
 /* The image for screen i, or NULL when it is unavailable. */
 const tex1_image *gt4_boot_notice_image(const gt4_boot_notices *n, int i);

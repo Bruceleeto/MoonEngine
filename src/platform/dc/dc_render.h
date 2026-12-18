@@ -3,6 +3,8 @@
 #ifndef MOON_DC_RENDER_H
 #define MOON_DC_RENDER_H
 
+#include "course.h"
+
 typedef struct dc_course dc_course;
 
 /* A camera: eye position, right/up/forward axes (world space, y up), focal
@@ -39,6 +41,22 @@ void dc_render_model(const dc_course *model, const dc_course *crs, const float p
 void dc_render_shadow(const dc_course *model, const dc_course *crs, const float pos[3],
                       const float rot[9], float sun, float level);
 void dc_render_end(void);
+/* dc_render_end inside a frame of dc_video.c's: the opaque and cut-out lists
+   drawn and closed, the translucent one left open for the 2D over it. */
+void dc_render_lists(void);
+/* vertices and headers sent since it was last set to 0 */
+extern unsigned dc_render_sent;
+/* The course file's other blocks (runway, Env0, camera banks), or NULL. */
+const gt4_course *dc_course_road(const dc_course *c);
+/* How many of its textures did not fit in VRAM. */
+int dc_course_missing(const dc_course *c);
+/* dc_game_cam with the game's own lens: x and y scales at unit depth. */
+void dc_lens_cam(const float eye[3], const float rows[9], float sx, float sy, dc_cam *cam);
+/* dc_video.c: frees the VRAM of the 2D texture longest not drawn that can be
+   loaded again; 0 when none is left. */
+int dc_video_evict(void) __attribute__((weak));
+/* dc_video.c: the frame's lists for a 3D scene, 0 when 2D was drawn already. */
+int dc_video_take_lists(void);
 /* A car's camera point (its model's, for gt4_race_run_camera); 0 if none. */
 int dc_course_cam_point(const dc_course *c, int view, float point[8]);
 /* The game's race camera: gt4_race_run_camera's eye and rows (right, up,

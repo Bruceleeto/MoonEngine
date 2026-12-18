@@ -142,6 +142,12 @@ void loading_screen_draw(void)
     if (active == 1 && background_alpha >= 1 && logo_period == 0 && logo_alpha == 0)
         logo_period = 1;
     gt4_loading_fade_step(&logo_period, &logo_alpha, dt);
+#ifdef MOON_DC
+    if (active == 1 && background_alpha >= 1 && logo_alpha > 0) { /* covered: 128 KB of VRAM back */
+        plat_texture_destroy(previous);
+        previous = NULL;
+    }
+#endif
     float alpha = background_alpha;
     if (getenv("MOON_LOADING_TRACE"))
         fprintf(stderr, "loading fade: %s %.6f\n", active == 2 ? "out" : "in", alpha);

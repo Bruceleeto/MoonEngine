@@ -64,7 +64,17 @@ static void *game_thread(void *data)
 }
 int main(int argc, char **argv)
 {
-    struct main_args a = {argc, argv, 1};
+    /* tests: options to add, in /pc/shots/args.txt (--race-course tsukuba) */
+    static char word[14][64], *args[17];
+    FILE *f = fopen("/pc/shots/args.txt", "r");
+    int n = 0;
+    args[n++] = argc > 0 ? argv[0] : "MoonEngine";
+    args[n++] = argc > 1 ? argv[1] : "/pc";
+    for (int i = 0; f && i < 14 && fscanf(f, "%63s", word[i]) == 1; i++)
+        args[n++] = word[i];
+    if (f)
+        fclose(f);
+    struct main_args a = {n > 2 ? n : argc, n > 2 ? args : argv, 1};
     pthread_attr_t attr;
     pthread_t thread;
     pthread_attr_init(&attr);

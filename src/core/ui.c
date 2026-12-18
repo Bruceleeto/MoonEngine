@@ -1270,6 +1270,7 @@ static ui_font *font(ui_project *p, const char *name)
             f->tex = glyph_texture(p, a);
             a = &f->face.atlases[0];
             f->outline = glyph_texture(p, a);
+            gt4_font_uploaded(&f->face);
             SWP_LOAD_END();
             return f;
         }

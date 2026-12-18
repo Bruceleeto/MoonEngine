@@ -24,6 +24,24 @@ void gt4_font_free(gt4_font *f)
     memset(f, 0, sizeof *f);
 }
 
+void gt4_font_uploaded(gt4_font *f)
+{
+#ifdef MOON_DC
+    for (int i = 0; i < f->natlases; i++) {
+        tex1_image *a = &f->atlases[i];
+        free(a->rgba);
+        free(a->native_alpha);
+        a->rgba = a->native_alpha = NULL;
+        for (int k = 0; k < 6; k++) {
+            free(a->mip_rgba[k]);
+            a->mip_rgba[k] = NULL;
+        }
+    }
+#else
+    (void)f;
+#endif
+}
+
 const gt4_glyph *gt4_font_glyph(const gt4_font *f, unsigned c)
 {
     return c >= f->first && c - f->first < f->count ? &f->glyphs[c - f->first] : NULL;

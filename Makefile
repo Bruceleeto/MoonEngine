@@ -212,7 +212,7 @@ DC_SRC := $(DC_APP) $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) \
   src/platform/sdl/license_scene.c src/platform/sdl/race_lights.c \
   src/platform/dc/dc_render.c \
   src/platform/dc/dc_video.c src/platform/dc/dc_input.c \
-  src/platform/dc/dc_platform.c src/platform/dc/dc_stubs.c \
+  src/platform/dc/dc_platform.c src/platform/dc/dc_race_view.c src/platform/dc/dc_stubs.c \
   $(GEN)/moon_logo.c $(GEN)/wall_media_embedded.c
 # make dc-race: the drawn race test (main_dc.c, no menus) -> MoonEngine_race.elf
 DC_RACE_SRC := $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) src/platform/common/file_stdio.c \
@@ -220,6 +220,12 @@ DC_RACE_SRC := $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) src/platform/common/
 DC_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
 DC_RACE_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_RACE_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
 DC_ELF := $(BUILD)/MoonEngine.elf
+# make dc MEMTRACE=1: prints who holds the heap at each scripted "heap" line
+ifdef MEMTRACE
+DC_OBJ += $(OBJ)/src/platform/dc/dc_memtrace.o
+DC_ELF := $(BUILD)/MoonEngine_mem.elf
+DC_WRAP := -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free
+endif
 
 # Embedded data.
 GEN_HDR := $(GEN)/launcher_release.h
@@ -258,7 +264,7 @@ MoonEngine.elf: $(DC_ELF)
 
 $(DC_ELF): $(DC_OBJ)
 	$(call say,LINK,$@)
-	$(Q)$(CC) $(OPT) -o $@ $^ $(LDLIBS)
+	$(Q)$(CC) $(OPT) $(DC_WRAP) -o $@ $^ $(LDLIBS)
 
 # sh-elf GCC dies in reload (gen_reg_rtx) on this file at -O2
 $(OBJ)/src/core/physics/ai_decision.o: CFLAGS := -std=gnu11 -O1 -DNDEBUG -fno-lto -MMD -MP

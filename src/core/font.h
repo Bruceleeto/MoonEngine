@@ -29,6 +29,9 @@ int gt4_font_decode(const uint8_t *data, size_t size, const char *name, gt4_font
 const gt4_glyph *gt4_font_glyph(const gt4_font *font, unsigned codepoint);
 float gt4_font_line_width(const gt4_font *font, const char *text, float spacing);
 void gt4_font_free(gt4_font *font);
+/* The atlases' pixels are in textures now: on the Dreamcast they leave RAM
+   (their sizes stay). */
+void gt4_font_uploaded(gt4_font *font);
 
 /* KNJI files (/font/*.kf): subfonts of 4-bit glyphs; +0x12 palettes of 16
    colours from +0x18, the first outlined and the second ink. 00491CB8: a code outside the subfont's

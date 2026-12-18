@@ -97,30 +97,17 @@ void r3d_texture_smoothing(int enabled) {}
 void race_view_add_breadcrumb(race_view *v, const float pos[3]) {}
 const gt4_assist_line * race_view_assist_line(const race_view *v) { return NULL; }
 void race_view_camera(race_view *v, float orbit, float zoom) {}
-float race_view_camera_far(const race_view *) { return 0; }
-int race_view_camera_point(const race_view *v, int i, float out[8]) { return 0; }
-int race_view_camera_point_entry(const race_view *v, int entry, int point, float out[8]) { return 0; }
 const gt4_driver_car * race_view_car_geometry(const race_view *v, int entry) { return NULL; }
-int race_view_car_visible(const race_view *v) { return 0; }
-void race_view_clear(race_view *v) {}
-void race_view_close(race_view *v) {}
-const gt4_course * race_view_course(const race_view *v) { return NULL; }
-void race_view_daylight_time(race_view *v, double seconds) {}
-int race_view_draw(race_view *v) { return 0; }
 void race_view_draw_icon(race_view *v, int i, float x, float y, float w, float h) {}
 void race_view_draw_icon_front(race_view *v, int i, float x, float y, float w, float h) {}
 void race_view_draw_icon_front_alpha(race_view *v, int i, float x, float y, float w, float h, float opacity) {}
-int race_view_draw_license_menu(race_view *v) { return 0; }
 int race_view_draw_mirror(race_view *, int entry, float x, float y, float w, float h) { return 0; }
 int race_view_draw_photo(race_view *v, float x, float y, float w, float h) { return 0; }
 int race_view_draw_photo_map(race_view *v, const gt4_photo_mode *p, float x, float y, float w,
                              float h) { return 0; }
 int race_view_draw_player(race_view *v, int entry, int show, float y, float h) { return 0; }
-int race_view_draw_pregrid(race_view *v) { return 0; }
 unsigned race_view_exhaust_count(const race_view *v, int entry) { return 0; }
 gt4_course_gadgets * race_view_gadgets(race_view *v, int section) { return NULL; }
-int race_view_get_camera(const race_view *v, float eye[3], float rows[9], float projection[3]) { return 0; }
-race_view * race_view_open(const char *disc) { return NULL; }
 int race_view_phantom_draws(void) { return 0; }
 void race_view_photo_begin(race_view *) {}
 void race_view_photo_end(race_view *) {}
@@ -129,8 +116,6 @@ void race_view_photo_jitter(race_view *, const float jitter[2]) {}
 int race_view_photo_pose(const race_view *, float pos[3], float rot[9]) { return 0; }
 void race_view_photo_record(race_view *) {}
 void race_view_photo_sample(race_view *, float time, float eye[3], float rows[9]) {}
-int race_view_poll(race_view *v, int cancel) { return 0; }
-int race_view_request(race_view *v, const char *course, const char *car, int color) { return 0; }
 int race_view_request_film(race_view *v, const char *course, const char *car, int color) { return 0; }
 int race_view_request_photo(race_view *v, const char *course, const char *car, int color) { return 0; }
 void race_view_set_afterfire(race_view *v, unsigned entry, const float flames[4][3], int on) {}
@@ -139,9 +124,6 @@ void race_view_set_assist_source(race_view *v, uint32_t lines, int index) {}
 int race_view_set_best_line(race_view *v, const char *code, int on) { return 0; }
 void race_view_set_brake_heat(race_view *v, unsigned entry, const float heat[4]) {}
 void race_view_set_breadcrumb(race_view *v, int on) {}
-void race_view_set_camera(race_view *v, const float eye[3], const float rows[9], float sx, float sy,
-                          float near_clip) {}
-void race_view_set_camera_far(race_view *, float far_clip) {}
 void race_view_set_crumb_from_pose(race_view *v, int on) {}
 void race_view_set_driver_grasp(race_view *v, unsigned entry, const float grasp[2]) {}
 int race_view_set_driver_snapshot(race_view *v, unsigned entry, const gt4_driver_skeleton *s) { return 0; }
@@ -149,29 +131,16 @@ int race_view_set_film_body(race_view *, unsigned entry, const char *body) { ret
 int race_view_set_film_gadgets(race_view *, const uint8_t *, size_t) { return 0; }
 int race_view_set_film_parts(race_view *v, unsigned entry, const char *wheel, const char *wing) { return 0; }
 int race_view_set_film_tires(race_view *v, unsigned entry, const float tires[4][3]) { return 0; }
-void race_view_set_ghost(race_view *v, int i, float alpha) {}
 void race_view_set_grade(race_view *v, const float grade[6]) {}
 void race_view_set_leaves(race_view *v, const struct race_leaves *l) {}
-void race_view_set_opponent(race_view *v, int i, const float pos[3], const float rot[9],
-                            const float wheels[4][3]) {}
 void race_view_set_opponent_wheel_spin(race_view *v, int i, float degrees) {}
-int race_view_set_opponents(race_view *v, const char *const *cars, const int *colors, int n) { return 0; }
 void race_view_set_parts(race_view *v, const char *wheel, const char *wing) {}
 void race_view_set_pit_crew(race_view *v, unsigned entry, const struct gt4_pit_crew_tag *crew) {}
-void race_view_set_pose(race_view *v, const float pos[3], const float rot[9]) {}
-void race_view_set_shadow(race_view *v, int entry, const float pos[3], const float rot[9],
-                          float sun, float level) {}
 void race_view_set_smoke(race_view *v, const struct race_smoke *s) {}
 void race_view_set_strike(race_view *v, int on, double age, unsigned serial) {}
 void race_view_set_wheel_motion(race_view *v, unsigned entry, const float current[4],
                                 const float previous[4], float interpolation) {}
 void race_view_set_wheel_snapshot(race_view *, unsigned entry, const float wheels[4][8]) {}
-void race_view_set_wheels(race_view *v, const float wheels[4][3]) {}
-void race_view_show_car(race_view *v, int on) {}
-int race_view_step_driver(race_view *v, unsigned entry, const int transmission[4],
-                          const gt4_driver_animation_input *input) { return 0; }
-int race_view_world_to_screen(const race_view *v, const float p[3], float *x, float *y,
-                              float *depth) { return 0; }
 void sdl_movie_audio(sdl_movie *m, int enabled) {}
 void sdl_movie_close(sdl_movie *m) {}
 int sdl_movie_draw(sdl_movie *m, float x, float y, float w, float h, float opacity) { return 0; }

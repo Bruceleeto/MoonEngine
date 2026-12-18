@@ -2532,7 +2532,12 @@ int race_game_poll(race_game *g)
     g->ready = 1;
     /* 00394ED8 / 003CC7B0: COURSE selects the resident pit package.
        One immutable package, six small independent clock workspaces. */
-    if (!g->split && !race_game_license_active(g)) {
+#ifdef MOON_DC
+    const int pit_people = 0; /* not drawn yet: 1 MB of motions saved */
+#else
+    const int pit_people = 1;
+#endif
+    if (pit_people && !g->split && !race_game_license_active(g)) {
         gt4_arcade *catalog = gt4_arcade_open(g->vol);
         g->pit_package = gt4_arcade_course_pit(catalog, g->last_course);
         gt4_arcade_close(catalog);

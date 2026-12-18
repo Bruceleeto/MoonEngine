@@ -6702,6 +6702,7 @@ int main(int argc, char **argv)
             else
                 fprintf(stderr, "boot notice %d unavailable\n", i);
         }
+        gt4_boot_notices_uploaded(&notices);
         notice = 0;
     }
     /* Tracks are requested from the authored RootWindow.bgm, not project IDs.

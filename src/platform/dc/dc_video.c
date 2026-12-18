@@ -2,7 +2,9 @@
  * The platform layer's 2D drawing on the PVR (video_gl.c on the PC).
  * Everything goes to the translucent list with autosort off, so quads blend
  * in the order the menus draw them. Textures are 16-bit, twiddled, in the
- * next power of two; nothing is kept in main RAM.
+ * next power of two (those of up to 16 colours, the fonts, with 4-bit texels
+ * and a palette); nothing is kept in main RAM. A race's 3D goes into the
+ * frame's other lists first (dc_video_take_lists).
  */
 #include <dc/pvr.h>
 #include <dc/video.h>
@@ -14,6 +16,7 @@
 #include "platform/platform.h"
 #include "plat_sdl.h"
 #include "video_gl.h"
+#include "dc_render.h"
 
 #define SCREEN_W 640
 #define SCREEN_H 480
@@ -21,7 +24,9 @@
 struct plat_texture {
     int w, h;   /* the image */
     int tw, th; /* its power-of-two texture */
-    int format; /* PVR_TXRFMT_* */
+    int format; /* PVR_TXRFMT_*, a 4-bit texture's palette with it */
+    int bank;   /* its palette + 1 */
+    uint64_t hash; /* a 4-bit texture's pixels: equal ones share their VRAM */
     pvr_ptr_t vram;
     uint32_t base;  /* where the PVR reads from: before vram with a short VQ codebook */
     size_t bytes;
@@ -33,7 +38,7 @@ struct plat_texture {
 
 enum { BLEND_TEXEL, BLEND_FIXED };
 
-static int ready, in_frame;
+static int ready, in_frame, tr_open;
 static float view_w = 640, view_h = 448, scale = 1, off_x, off_y, side_margin;
 static float panel_y, panel_h; /* a clipped half of a split screen, in screen pixels */
 static float clip[4];          /* x0 y0 x1 y1 in screen pixels */
@@ -41,6 +46,7 @@ static int clip_on;
 static pvr_poly_hdr_t solid_hdr;
 static const pvr_poly_hdr_t *last_hdr;
 static int frames_presented;
+static unsigned vertex_bytes, vertex_most; /* the 3D's: last frame, any frame */
 
 static void compile(pvr_poly_hdr_t *hdr, const plat_texture *t, int fixed)
 {
@@ -88,14 +94,15 @@ int plat_video_init(const plat_video_desc *desc)
     if (ready)
         return 0;
     pvr_init_params_t params = {
-        .opb_sizes = {PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_16},
-        .vertex_buf_size = 512 * 1024,
+        .opb_sizes = {PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_16},
+        .vertex_buf_size = 1024 * 1024, /* a race's grid */
         .autosort_disabled = 1,
         .opb_overflow_count = 3,
     };
     if (pvr_init(&params))
         return -1;
     pvr_set_bg_color(0, 0, 0);
+    pvr_set_pal_format(PVR_PAL_ARGB8888);
     compile(&solid_hdr, NULL, 0);
     ready = 1;
     layout_view();
@@ -116,15 +123,33 @@ void plat_video_begin_frame(void)
         return;
     pvr_wait_ready();
     pvr_scene_begin();
-    pvr_list_begin(PVR_LIST_TR_POLY);
     last_hdr = NULL;
     clip_on = 0;
     in_frame = 1;
+    tr_open = 0;
+}
+
+/* The 2D list, opened by the frame's first quad: a 3D scene comes before. */
+static void open_2d(void)
+{
+    if (!tr_open)
+        pvr_list_begin(PVR_LIST_TR_POLY);
+    tr_open = 1;
+}
+
+int dc_video_take_lists(void)
+{
+    if (!in_frame || tr_open)
+        return 0;
+    tr_open = 1; /* dc_render_lists leaves it so */
+    last_hdr = NULL;
+    return 1;
 }
 
 /* Menu tests: /pc/shots/menu.txt holds lines "<ms> shot" and "<ms> key
    <keycode>", in order, from the first frame; shots go to
-   /pc/shots/menu_<ms>.ppm, "<ms> quit" leaves. No file, no effect. */
+   /pc/shots/menu_<ms>.ppm, "<ms> quit" leaves, "<ms> heap" lists the heap (MEMTRACE=1). No file, no effect. */
+void dc_memtrace_dump(void) __attribute__((weak)); /* dc_memtrace.c, MEMTRACE=1 */
 static void run_script(void)
 {
     static FILE *script;
@@ -154,6 +179,10 @@ static void run_script(void)
         plat_inject_key(key);
     else if (!strcmp(what, "quit"))
         exit(0);
+    else if (!strcmp(what, "heap")) {
+        if (dc_memtrace_dump)
+            dc_memtrace_dump();
+    }
     else {
         char path[64];
         static uint8_t row[SCREEN_W * 3];
@@ -177,7 +206,11 @@ static void run_script(void)
         }
         if (f)
             fclose(f);
-        printf("script: %s frame %d, %u KB VRAM free, %u KB heap used\n", path, frames_presented,
+        pvr_stats_t st;
+        pvr_get_stats(&st);
+        printf("script: %s frame %d, %.1f fps, vertices %u KB (most %u KB), %u KB VRAM free, "
+               "%u KB heap used\n", path, frames_presented, (double)st.frame_rate,
+               vertex_bytes / 1024, vertex_most / 1024,
                (unsigned)(pvr_mem_available() / 1024), (unsigned)(mallinfo().uordblks / 1024));
     }
 }
@@ -186,7 +219,12 @@ void plat_video_end_frame(void)
 {
     if (!in_frame)
         return;
+    open_2d();
     pvr_list_finish();
+    vertex_bytes = dc_render_sent * 32;
+    dc_render_sent = 0;
+    if (vertex_bytes > vertex_most)
+        vertex_most = vertex_bytes;
     pvr_scene_finish();
     in_frame = 0;
     frames_presented++;
@@ -293,7 +331,7 @@ int plat_window_fullscreen(void)
 static int next_pow2(int n)
 {
     int p = 8;
-    while (p < n && p < 1024)
+    while (p + p / 16 < n && p < 1024) /* 130 pixels go in 128 */
         p <<= 1;
     return p;
 }
@@ -339,6 +377,93 @@ static void upload(plat_texture *t, const uint8_t *rgba)
     }
 }
 
+/* ---- 16-colour textures: the PVR's 1024 palette entries as 64 of 16 */
+static struct {
+    uint32_t c[16];
+    int users;
+} banks[64];
+
+/* The image's colours, sorted by first use; 0 when there are more than 16. */
+static int count_colours(const uint8_t *rgba, int n, uint32_t c[16])
+{
+    int used = 0;
+    uint32_t last = 0;
+    for (int i = 0; i < n; i++) {
+        const uint8_t *p = rgba + i * 4;
+        uint32_t v = (uint32_t)p[3] << 24 | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+        if (i && v == last)
+            continue;
+        last = v;
+        int k = 0;
+        while (k < used && c[k] != v)
+            k++;
+        if (k == used) {
+            if (used == 16)
+                return 0;
+            c[used++] = v;
+        }
+    }
+    for (int k = used; k < 16; k++)
+        c[k] = 0;
+    return used;
+}
+
+static int take_bank(const uint32_t c[16])
+{
+    int at = -1;
+    for (int b = 0; b < 64; b++)
+        if (banks[b].users && !memcmp(banks[b].c, c, sizeof banks[b].c))
+            at = b;
+    for (int b = 0; b < 64 && at < 0; b++)
+        if (!banks[b].users) {
+            at = b;
+            memcpy(banks[b].c, c, sizeof banks[b].c);
+            for (int k = 0; k < 16; k++)
+                pvr_set_pal_entry((uint32_t)(b * 16 + k), c[k]);
+        }
+    if (at >= 0)
+        banks[at].users++;
+    return at;
+}
+
+static void drop_bank(plat_texture *t)
+{
+    if (t->bank)
+        banks[t->bank - 1].users--;
+    t->bank = 0;
+}
+
+/* upload() with 4-bit texels, the even one of a pair in the low half. */
+static int upload_pal(plat_texture *t, const uint8_t *rgba)
+{
+    uint8_t *out = calloc(1, t->bytes);
+    if (!out)
+        return 0;
+    const uint32_t *c = banks[t->bank - 1].c;
+    int small = t->tw < t->th ? t->tw : t->th, bits = 0, k = 0;
+    while (1 << bits < small)
+        bits++;
+    int rows = t->h < t->th ? t->h + 1 : t->th, cols = t->w < t->tw ? t->w + 1 : t->tw;
+    for (int y = 0; y < rows; y++) {
+        int sy = t->h <= t->th ? (y < t->h ? y : t->h - 1) : y * t->h / t->th;
+        const uint8_t *row = rgba + (size_t)sy * t->w * 4;
+        unsigned yb = spread((unsigned)y & (small - 1)), far_y = (unsigned)y >> bits;
+        for (int x = 0; x < cols; x++) {
+            const uint8_t *p = row + (t->w <= t->tw ? (x < t->w ? x : t->w - 1) : x * t->w / t->tw) * 4;
+            uint32_t v = (uint32_t)p[3] << 24 | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+            if (c[k] != v)
+                for (k = 0; k < 15 && c[k] != v;)
+                    k++;
+            unsigned at = (((unsigned)x >> bits) + far_y) << (2 * bits) |
+                          spread((unsigned)x & (small - 1)) << 1 | yb;
+            out[at >> 1] |= (uint8_t)(k << ((at & 1) * 4));
+        }
+    }
+    pvr_txr_load(out, t->vram, t->bytes);
+    free(out);
+    return 1;
+}
+
 static int pick_format(const uint8_t *rgba, int n)
 {
     int format = PVR_TXRFMT_RGB565;
@@ -359,7 +484,10 @@ static void report(void)
     static int told;
     unsigned used = 0, image = 0, n = 0;
     for (plat_texture *t = live; t; t = t->next) {
-        used += t->bytes;
+        plat_texture *o = t->next;
+        while (o && o->vram != t->vram)
+            o = o->next;
+        used += o ? 0 : t->bytes;
         image += t->w * t->h * 2;
         n++;
     }
@@ -376,8 +504,30 @@ static void release(plat_texture *t)
             *at = t->next;
             break;
         }
-    pvr_mem_free(t->vram);
+    int shared = 0;
+    for (plat_texture *o = live; o && !shared; o = o->next)
+        shared = o->vram == t->vram;
+    if (!shared)
+        pvr_mem_free(t->vram);
     t->vram = NULL;
+}
+
+/* The menus, the HUD and the pause menu each load the same fonts. */
+static int share(plat_texture *t)
+{
+    for (plat_texture *o = live; o; o = o->next)
+        if (o->bank == t->bank && o->hash == t->hash && o->w == t->w && o->h == t->h) {
+            t->tw = o->tw;
+            t->th = o->th;
+            t->used = frames_presented;
+            t->vram = o->vram;
+            t->base = o->base;
+            t->bytes = o->bytes;
+            t->next = live;
+            live = t;
+            return 1;
+        }
+    return 0;
 }
 
 /* The reloadable texture longest undrawn; the PVR may still read the last
@@ -391,6 +541,11 @@ static int evict(void)
     if (oldest)
         release(oldest);
     return oldest != NULL;
+}
+
+int dc_video_evict(void)
+{
+    return evict();
 }
 
 static pvr_ptr_t find_vram(size_t bytes)
@@ -408,11 +563,24 @@ static int place(plat_texture *t)
     t->th = next_pow2(t->h);
     t->used = frames_presented;
     size_t bytes = (size_t)t->tw * t->th * 2;
+    /* a long texture is a row of squares: those past the image are never read */
+    int side = t->tw < t->th ? t->tw : t->th, size = t->tw > t->th ? t->w : t->h;
+    if (t->w <= t->tw && t->h <= t->th && size / side + 1 < (t->tw > t->th ? t->tw : t->th) / side)
+        bytes = (size_t)side * side * 2 * (size / side + 1);
+    size_t whole = (size_t)t->tw * t->th * 2;
+    if (t->bank)
+        bytes /= 4, whole /= 4;
     t->vram = find_vram(bytes);
-    if (!t->vram && t->tw >= 64 && t->th >= 64) { /* at half its size, then */
+    if (t->vram && bytes < whole && (uint32_t)t->vram + whole > 0xa4800000u) {
+        /* its unread end past the end of VRAM: Flycast draws a solid box */
+        pvr_mem_free(t->vram);
+        bytes = whole;
+        t->vram = find_vram(bytes);
+    }
+    if (!t->vram && !t->bank && t->tw >= 64 && t->th >= 64) { /* at half its size, then */
         t->tw /= 2;
         t->th /= 2;
-        bytes /= 4;
+        bytes = (size_t)t->tw * t->th * 2;
         t->vram = find_vram(bytes);
     }
     if (!t->vram) {
@@ -441,6 +609,26 @@ plat_texture *plat_texture_create(int w, int h, const uint8_t *rgba)
         return NULL;
     t->w = w;
     t->h = h;
+    uint32_t colours[16];
+    if (rgba && w * h >= 64 * 64 && w <= 1024 && h <= 1024 && count_colours(rgba, w * h, colours) &&
+        (t->bank = take_bank(colours) + 1)) {
+        t->format = PVR_TXRFMT_PAL4BPP | PVR_TXRFMT_4BPP_PAL(t->bank - 1);
+        t->hash = 1469598103934665603ull; /* FNV-1a */
+        for (size_t i = 0; i < (size_t)w * h * 4; i++)
+            t->hash = (t->hash ^ rgba[i]) * 1099511628211ull;
+        if (share(t)) {
+            compile_both(t);
+            return t;
+        }
+        if (place(t)) {
+            if (upload_pal(t, rgba)) {
+                compile_both(t);
+                return t;
+            }
+            release(t);
+        }
+        drop_bank(t);
+    }
     /* without pixels yet, plat_texture_update brings them, alpha and all */
     t->format = rgba ? pick_format(rgba, w * h) : PVR_TXRFMT_ARGB4444;
     if (!place(t))
@@ -504,6 +692,14 @@ void plat_texture_update(plat_texture *t, const uint8_t *rgba)
     if (!t || !rgba || !t->vram)
         return;
     int format = pick_format(rgba, t->w * t->h);
+    if (t->bank) { /* pixels that change: 16-bit from now on */
+        last_hdr = NULL;
+        release(t);
+        drop_bank(t);
+        if (!place(t))
+            return;
+        t->format = -1;
+    }
     if (format != t->format) {
         t->format = format;
         compile_both(t);
@@ -518,9 +714,9 @@ void plat_texture_destroy(plat_texture *t)
         return;
     if (last_hdr == &t->hdr[0] || last_hdr == &t->hdr[1])
         last_hdr = NULL;
-    if (t->vram) {
+    if (t->vram)
         release(t);
-    }
+    drop_bank(t);
     free(t);
 }
 
@@ -531,7 +727,8 @@ void video_texture_dimensions(const plat_texture *t, int *width, int *height)
 }
 
 /* The picture on the screen as a texture, for the menus' transitions. Rows
-   run bottom up, as a GL grab's do; 512x512 stands for the whole screen. */
+   run bottom up, as a GL grab's do; 256x256 stands for the whole screen, seen
+   only while it fades (512x512 took 512 KB, kept through a race). */
 plat_texture *video_grab(plat_texture *t, float x, float y, float w, float h)
 {
     int vx, vy, vw, vh;
@@ -540,7 +737,7 @@ plat_texture *video_grab(plat_texture *t, float x, float y, float w, float h)
     video_viewport(x, y, w, h, &vx, &vy, &vw, &vh);
     if (vw <= 0 || vh <= 0)
         return t;
-    int tw = vw > 256 ? 512 : next_pow2(vw), th = vh > 256 ? 512 : next_pow2(vh);
+    int tw = vw > 256 ? 256 : next_pow2(vw), th = vh > 256 ? 256 : next_pow2(vh);
     if (t && (t->w != tw || t->h != th)) {
         plat_texture_destroy(t);
         t = NULL;
@@ -660,6 +857,7 @@ static void quad(const plat_texture *t, int blend, int background, const float x
     if (hi[0] <= box[0] || hi[1] <= box[1] || lo[0] >= box[2] || lo[1] >= box[3])
         return;
     const pvr_poly_hdr_t *hdr = t ? &t->hdr[blend] : &solid_hdr;
+    open_2d();
     if (hdr != last_hdr) {
         pvr_prim(hdr, sizeof *hdr);
         last_hdr = hdr;
@@ -731,6 +929,12 @@ void plat_draw_solid_quad(const float xy[4][2], const uint8_t c[4])
 void plat_draw_glyph(const plat_texture *t, float x, float y, float w, float h, float baseline,
                      float shear, float u0, float v0, float u1, float v1, const uint8_t c[4])
 {
+    if (!t || !t->vram) { /* no atlas: nothing, not a box */
+        static int told;
+        if (!told++)
+            printf("video: text without its font texture (%s)\n", t ? "no VRAM" : "none made");
+        return;
+    }
     const float tu[4] = {u0, u1, u0, u1}, tv[4] = {v0, v0, v1, v1};
     float px[4], py[4];
     uint8_t cc[4][4];

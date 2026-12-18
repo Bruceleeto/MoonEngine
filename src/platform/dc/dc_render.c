@@ -244,9 +244,16 @@ dc_course *dc_course_load(const char *path)
         int vq = (pvr_type >> 30) & 1, mip = (int32_t)pvr_type < 0;
         dc_tex *x = &c->tex[i];
         x->tint = t.tint;
-        /* keep some VRAM back for the frame's vertices to grow into */
-        if (head >= t.size || pvr_mem_available() <= bytes + 256 * 1024 ||
-            !(x->vram = pvr_mem_malloc(bytes)))
+        /* keep some VRAM back: the HUD's fonts load after the course */
+        if (head >= t.size)
+            continue;
+        for (;;) {
+            if (pvr_mem_available() > bytes + 576 * 1024 && (x->vram = pvr_mem_malloc(bytes)))
+                break;
+            if (!dc_video_evict || !dc_video_evict())
+                break;
+        }
+        if (!x->vram)
             continue;
         pvr_txr_load(dt + head, x->vram, bytes);
         /* size and format from the .dt (fDtSetTAParameters); a VQ codebook
@@ -334,8 +341,10 @@ typedef struct {
 static pvr_vertex_t batch[BATCH];
 static int nbatch;
 
+unsigned dc_render_sent;
 static void flush(void)
 {
+    dc_render_sent += (unsigned)nbatch;
     if (nbatch)
         pvr_prim(batch, (size_t)nbatch * sizeof *batch);
     nbatch = 0;
@@ -861,11 +870,22 @@ void dc_render_shadow(const dc_course *mdl, const dc_course *crs, const float po
     enqueue_shadow(mdl, DCM_GLOW, pos, rot, NULL, none, l->glow_alpha);
 }
 
-void dc_render_end(void)
+const gt4_course *dc_course_road(const dc_course *c)
+{
+    return c && c->surface ? &c->road : NULL;
+}
+
+int dc_course_missing(const dc_course *c)
+{
+    int n = 0;
+    for (int i = 0; c && i < c->ntex; i++)
+        n += !c->tex[i].vram;
+    return n;
+}
+
+static void draw_lists(int leave_open)
 {
     static const int lists[PASSES] = {PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY};
-    pvr_wait_ready();
-    pvr_scene_begin();
     for (int pass = 0; pass < PASSES; pass++) {
         pvr_list_begin(lists[pass]);
         last_hdr = NULL;
@@ -879,9 +899,22 @@ void dc_render_end(void)
                      queue[i].is_shadow ? queue[i].shadow : NULL);
         }
         flush();
-        pvr_list_finish();
+        if (pass != PASS_TR || !leave_open)
+            pvr_list_finish();
     }
+}
+
+void dc_render_end(void)
+{
+    pvr_wait_ready();
+    pvr_scene_begin();
+    draw_lists(0);
     pvr_scene_finish();
+}
+
+void dc_render_lists(void)
+{
+    draw_lists(1);
 }
 
 void dc_chase_cam(const float pos[3], const float rot[9], dc_cam *cam)
@@ -901,7 +934,7 @@ int dc_course_cam_point(const dc_course *c, int view, float point[8])
     return 1;
 }
 
-void dc_game_cam(const float eye[3], const float rows[9], dc_cam *cam)
+void dc_lens_cam(const float eye[3], const float rows[9], float sx, float sy, dc_cam *cam)
 {
     for (int k = 0; k < 3; k++) {
         cam->eye[k] = eye[k];
@@ -909,9 +942,13 @@ void dc_game_cam(const float eye[3], const float rows[9], dc_cam *cam)
         cam->u[k] = rows[3 + k];
         cam->f[k] = -rows[6 + k];
     }
-    /* race_game.c's lens behind the car: sx 1.73205, sy sx * 1.30122, on
-       a 4:3 frame 448 lines high (race_view.c), here 640x480 */
-    const float sx = 1.73205f;
+    /* on a 4:3 frame 448 lines high (race_view.c), here 640x480 */
     cam->focal = sx * (448.0f * 4 / 3) / 2;
-    cam->focal_y = sx * 1.30122f * 240.0f;
+    cam->focal_y = sy * 240.0f;
+}
+
+void dc_game_cam(const float eye[3], const float rows[9], dc_cam *cam)
+{
+    /* race_game.c's lens behind the car */
+    dc_lens_cam(eye, rows, 1.73205f, 1.73205f * 1.30122f, cam);
 }

@@ -226,7 +226,11 @@ static int tex_start(const tex1_image *im, int mode, int func, int ref, float ga
                          (float)(sum[2] / n / 255), 1)
                   : 0xff808080u;
     uint64_t hash = 1469598103934665603ull; /* FNV-1a over the options and the texels */
-    const char *opts = w == h ? "vq1 AUTO -c -m" : "vq1 AUTO -c";
+    /* a full codebook is 2 KB, more than a small texture itself */
+    int texels = w * h, book = texels <= 512 ? 32 : texels <= 1024 ? 64 : texels <= 2048 ? 96
+                               : texels <= 4096 ? 128 : 256;
+    char opts[32];
+    snprintf(opts, sizeof opts, "-c %d%s", book, w == h ? " -m" : "");
     for (const char *c = opts; *c; c++)
         hash = (hash ^ (uint8_t)*c) * 1099511628211ull;
     for (size_t i = 0; i < (size_t)w * h * 4; i++)
@@ -245,7 +249,7 @@ static int tex_start(const tex1_image *im, int mode, int func, int ref, float ga
         return 0;
     }
     free(rgba);
-    return start_pvrtex(tga, j->path, w == h ? "-c -m" : "-c");
+    return start_pvrtex(tga, j->path, opts);
 }
 
 /* ---- menu images: gt4_dcmesh <data dir> --ui <out dir> --------------------
@@ -1263,31 +1267,47 @@ static int convert_car(gt4_vol *vol, const char *label, const char *dir, int zon
     return ok;
 }
 
-/* The course file cut down to what race_lights.c reads: its header, an
-   empty world set, Env0 and the runway (road triangles, lamps). */
+/* The course file cut down to what the game reads besides the meshes: its
+   header, an empty world set, Env0, the camera banks (TV +0xB0, pre-race
+   +0xC0, start +0xD0, replay opening +0xD4) and the runway. */
 static uint8_t *lamp_block(const uint8_t *data, size_t size, const gt4_course *c, size_t *n)
 {
-    enum { WORLD = 0x100, ENV = 0x180 };
-    uint32_t env = rd32(data + 0x80), env_end = (uint32_t)size, rw = (uint32_t)c->runway;
+    enum { WORLD = 0x100, FIRST = 0x180, KEPT = 5 };
+    static const uint32_t slot[KEPT] = {0x80, 0xb0, 0xc0, 0xd0, 0xd4};
+    uint32_t from[KEPT], bytes[KEPT], to[KEPT], rw = (uint32_t)c->runway, rw_at = FIRST;
     uint32_t rw_size = rd32(data + rw + 8);
     *n = 0;
-    if (!env || env >= size || rw_size > size - rw)
+    if (!rd32(data + 0x80) || rw_size > size - rw)
         return NULL;
-    for (int i = 0; i < 64; i++) { /* to the next block */
-        uint32_t at = rd32(data + i * 4);
-        if (at > env && at < env_end)
-            env_end = at;
+    for (int k = 0; k < KEPT; k++) { /* each to the next block */
+        uint32_t end = (uint32_t)size;
+        from[k] = rd32(data + slot[k]);
+        bytes[k] = to[k] = 0;
+        if (!from[k] || from[k] >= size)
+            continue;
+        for (int i = 0; i < 64; i++) {
+            uint32_t at = rd32(data + i * 4);
+            if (at > from[k] && at < end)
+                end = at;
+        }
+        to[k] = rw_at;
+        bytes[k] = end - from[k];
+        rw_at = (rw_at + bytes[k] + 31) & ~31u;
+        fprintf(stderr, "dcmesh: block +%02x: %u bytes\n", slot[k], bytes[k]);
     }
-    uint32_t env_size = env_end - env, rw_at = (ENV + env_size + 31) & ~31u;
+    if (!bytes[0])
+        return NULL;
     uint8_t *b = calloc(1, rw_at + ((rw_size + 3) & ~3u));
     if (!b)
         return NULL;
-    uint32_t world = WORLD, env_at = ENV;
+    uint32_t world = WORLD;
     memcpy(b + 0x04, &world, 4);
-    memcpy(b + 0x80, &env_at, 4);
+    for (int k = 0; k < KEPT; k++) {
+        memcpy(b + slot[k], &to[k], 4);
+        memcpy(b + to[k], data + from[k], bytes[k]);
+    }
     memcpy(b + 0xdc, &rw_at, 4);
     memcpy(b + WORLD, "MDLS", 4);
-    memcpy(b + ENV, data + env, env_size);
     memcpy(b + rw_at, data + rw, rw_size);
     *n = rw_at + ((rw_size + 3) & ~3u);
     return b;
