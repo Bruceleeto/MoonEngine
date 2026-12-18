@@ -137,6 +137,17 @@ static float tex_gain(const tex1_image *im)
     return g > 2 ? 2 : g;
 }
 
+/* How much stronger a blended texture's alpha can be stored, the vertex
+   alpha that much weaker: the PVR keeps 4 bits of it, and the roads' grime
+   uses only the bottom quarter. */
+static float alpha_gain(const tex1_image *im, int mode)
+{
+    int top = 0;
+    for (int i = 0; mode == TEX_BLEND && im->rgba && i < im->width * im->height; i++)
+        top = im->rgba[i * 4 + 3] > top ? im->rgba[i * 4 + 3] : top;
+    return !top ? 1 : 255.0f / (float)top > 8 ? 8 : 255.0f / (float)top;
+}
+
 static int alpha_passes(const tex1_image *im, int i, int func, int ref)
 {
     int a = im->native_alpha ? im->native_alpha[i] : (im->rgba[i * 4 + 3] + 1) / 2;
@@ -152,7 +163,8 @@ static int alpha_passes(const tex1_image *im, int i, int func, int ref)
     return 1;
 }
 
-static int tex_start(const tex1_image *im, int mode, int func, int ref, float gain, tex_job *j)
+static int tex_start(const tex1_image *im, int mode, int func, int ref, float gain, float again,
+                     tex_job *j)
 {
     int have = im->rgba && im->width > 0 && im->height > 0;
     int w = have ? pow2_size(im->width) : 8, h = have ? pow2_size(im->height) : 8;
@@ -170,11 +182,26 @@ static int tex_start(const tex1_image *im, int mode, int func, int ref, float ga
             }
             const uint8_t *c =
                 im->rgba + ((size_t)(y * im->height / h) * im->width + x * im->width / w) * 4;
+            /* made smaller: the mean of the texels it covers */
+            int x0 = x * im->width / w, x1 = (x + 1) * im->width / w;
+            int y0 = y * im->height / h, y1 = (y + 1) * im->height / h;
+            float mean[4] = {0, 0, 0, 0}, weight = 0, count = 0;
+            for (int sy = y0; mode != TEX_CUT && sy < y1; sy++)
+                for (int sx = x0; sx < x1; sx++) {
+                    const uint8_t *q = im->rgba + ((size_t)sy * im->width + sx) * 4;
+                    float a = mode == TEX_BLEND ? q[3] : 1;
+                    for (int k = 0; k < 3; k++)
+                        mean[k] += q[k] * a;
+                    weight += a;
+                    mean[3] += q[3];
+                    count++;
+                }
             for (int k = 0; k < 3; k++) {
-                float v = c[k] * gain + 0.5f;
+                float v = (weight > 0 ? mean[k] / weight : c[k]) * gain + 0.5f;
                 o[k] = (uint8_t)(v > 255 ? 255 : v);
             }
-            o[3] = mode == TEX_BLEND ? c[3]
+            float alpha = (count > 0 ? mean[3] / count : c[3]) * again + 0.5f;
+            o[3] = mode == TEX_BLEND ? (uint8_t)(alpha > 255 ? 255 : alpha)
                    : mode == TEX_CUT && !alpha_passes(im, (int)((c - im->rgba) / 4), func, ref)
                        ? 0 : 255;
             if (((x ^ y) & 3) == 0)
@@ -276,7 +303,7 @@ typedef struct {
 typedef struct {
     const tex1_image *im;
     int mode, func, ref;
-    float gain;
+    float gain, again;
 } tex_use;
 static tex_use *uses;
 static int nuses;
@@ -300,7 +327,7 @@ static int use_texture(const tex1_image *im, int mode, int func, int ref)
     if (!q || nuses > 32000)
         return -1;
     uses = q;
-    uses[nuses] = (tex_use){im, mode, func, ref, tex_gain(im)};
+    uses[nuses] = (tex_use){im, mode, func, ref, tex_gain(im), alpha_gain(im, mode)};
     return nuses++;
 }
 
@@ -458,12 +485,12 @@ static void build_set(const gt4_model *m, int what, set_out *o)
             key.flags |= DCM_STRIP_CULL;
         key.blend = ga;
         key.fixed_alpha = tri->state.fixed_alpha;
-        float gain = 1;
+        float gain = 1, again = 1;
         if (textured && !(key.flags & DCM_STRIP_DEST_ALPHA)) {
             key.tex = (int16_t)use_texture(im, blend ? TEX_BLEND : cut ? TEX_CUT : TEX_SOLID,
                                            tri->state.alpha_func, tri->state.alpha_ref);
             if (key.tex >= 0)
-                gain = uses[key.tex].gain;
+                gain = uses[key.tex].gain, again = uses[key.tex].again;
         }
         if (lit && (tri->kind == 1 || env))
             key.mat = (uint8_t)use_material(o, &tri->v[0], 1 / gain);
@@ -478,7 +505,7 @@ static void build_set(const gt4_model *m, int what, set_out *o)
             in[j] = (dcm_vert){v->p[0], v->p[1], v->p[2], im ? image_u(im, v->uv[0]) : v->uv[0],
                                im ? image_v(im, v->uv[1]) : v->uv[1],
                                argb(v->rgb[0] * s, v->rgb[1] * s, v->rgb[2] * s,
-                                    env ? shine[j] : v->alpha > 1 ? 1 : v->alpha)};
+                                    env ? shine[j] : (v->alpha > 1 ? 1 : v->alpha) / again)};
             float len = sqrtf(v->normal[0] * v->normal[0] + v->normal[1] * v->normal[1] +
                               v->normal[2] * v->normal[2]);
             for (int k = 0; lit && len > 1e-6f && k < 3; k++)
@@ -870,7 +897,8 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
              (!vision_size || fwrite(vision, vision_size, 1, f) == 1);
     tex_failed = 0;
     for (int i = 0; ok && i < nuses; i++)
-        ok = tex_start(uses[i].im, uses[i].mode, uses[i].func, uses[i].ref, uses[i].gain, &jobs[i]);
+        ok = tex_start(uses[i].im, uses[i].mode, uses[i].func, uses[i].ref, uses[i].gain,
+                       uses[i].again, &jobs[i]);
     while (tex_running > 0)
         tex_wait_one();
     if (tex_failed)
