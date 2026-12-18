@@ -4,8 +4,7 @@
  * pages (CarFace). Models from make assets: pc/dc/car/<label>.dcm and
  * pc/dc/menu/studio<n>.dcm. How they move and are lit is showroom.c's.
  *
- * Not drawn yet: paints (a car is in its first colour), fitted wheels and
- * wings, the floor's mirror image, the garage crew.
+ * Not drawn yet: fitted wheels and wings, the floor's mirror image, the garage crew.
  */
 #include "showroom.h"
 #include "dc_render.h"
@@ -24,6 +23,7 @@ struct showroom {
     dc_course *car, *room[4];
     gt4_mot1 *light;
     int tried_room, has_camera, asked; /* asked: draws since code changed */
+    int loaded_color; /* as asked; color becomes the paint's own number */
     int color, showing, restart_light;
     float light_time, spin, angle, fade, car_z;
     dc_cam cam; /* camera.mot's, for a 640x448 view */
@@ -166,16 +166,16 @@ static void ask(showroom *s, const char *code)
 
 static int load_car(showroom *s)
 {
-    char path[400];
-    if (!strcmp(s->loaded, s->code))
+    if (!strcmp(s->loaded, s->code) && (s->loaded_color == s->color || !s->car))
         return s->car != NULL;
     dc_course_free(s->car);
     snprintf(s->loaded, sizeof s->loaded, "%s", s->code);
-    snprintf(path, sizeof path, "%s/dc/car/%s.dcm", s->disc, s->code);
-    if (!(s->car = dc_course_load(path)))
-        printf("showroom: no car model %s\n", path);
+    if (!(s->car = dc_car_load(s->disc, s->code, 0, s->color)))
+        printf("showroom: no car model of %s\n", s->code);
     else
-        printf("showroom: %s, %d textures not in VRAM\n", s->code, dc_course_missing(s->car));
+        printf("showroom: %s in colour %d, %d textures not in VRAM\n", s->code, dc_car_colour(s->car),
+               dc_course_missing(s->car));
+    s->loaded_color = s->color = dc_car_colour(s->car);
     return s->car != NULL;
 }
 
@@ -253,7 +253,9 @@ static int loading(showroom *s, const char *code)
 {
     ask(s, code);
     load_room(s);
-    return s->asked++ < 2 ? 0 : load_car(s);
+    if (s->asked++ < 2) /* until then a new paint's car stays in the old one */
+        return s->car && !strcmp(s->loaded, s->code);
+    return load_car(s);
 }
 
 int showroom_draw(showroom *s, const char *code, float dt)
@@ -366,13 +368,17 @@ void showroom_hide(showroom *s)
 }
 void showroom_set_color(showroom *s, int index)
 {
-    if (s && index >= 0)
+    if (s && index >= 0 && s->color != index) {
         s->color = index;
+        s->asked = 0;
+    }
 }
 void showroom_color(showroom *s, int delta)
 {
-    if (s && s->color + delta >= 0)
+    if (s && delta) {
         s->color += delta;
+        s->asked = 0;
+    }
 }
 int showroom_color_index(showroom *s)
 {

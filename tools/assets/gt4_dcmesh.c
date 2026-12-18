@@ -33,6 +33,7 @@
 #include "../../src/platform/dc/dcm.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1218,7 +1219,7 @@ static int join_parts(const car_model *car, gt4_model *m)
 
 /* The race model of a car (GENERIC_CAR label, or "demo": the demo
    replay's car) to <dir>/<label>.dcm. */
-static int convert_car(gt4_vol *vol, const char *label, const char *dir, int zone)
+static int convert_car(gt4_vol *vol, const char *label, const char *dir, int zone, int colour)
 {
     char code[64];
     if (!strcmp(label, "demo")) {
@@ -1246,15 +1247,17 @@ static int convert_car(gt4_vol *vol, const char *label, const char *dir, int zon
     car_model_tables *tables = car_model_tables_open(vol);
     if (zone)
         car_model_tables_time_zone(tables, zone);
-    car_model *car = tables ? car_model_load_race(vol, tables, code, 0, 6, 0) : NULL;
+    car_model *car = tables ? car_model_load_race(vol, tables, code, colour, 6, 0) : NULL;
     if (!car || !car->car) {
         fprintf(stderr, "dcmesh: car %s does not load\n", code);
         return 0;
     }
     char out[512];
-    char tag[8] = ""; /* a night course's cars have their lamps on */
+    char tag[24] = ""; /* a night course's cars have their lamps on */
     if (zone)
         snprintf(tag, sizeof tag, "_z%d", zone);
+    if (colour)
+        snprintf(tag + strlen(tag), sizeof tag - strlen(tag), "_c%d", colour);
     snprintf(out, sizeof out, "%s/%s%s.dcm", dir, code, tag);
     gt4_model parts;
     gt4_model *sets[DCM_SETS] = {&parts, car->shadow, car->cast, car->glow};
@@ -1269,6 +1272,167 @@ static int convert_car(gt4_vol *vol, const char *label, const char *dir, int zon
 /* The course file cut down to what the game reads besides the meshes: its
    header, an empty world set, Env0, the camera banks (TV +0xB0, pre-race
    +0xC0, start +0xD0, replay opening +0xD4) and the runway. */
+/* ---- a car's other paints: <dir>/<label>.pnt (dcm.h) ----------------------- */
+
+typedef struct {
+    int ntex;
+    tex_job *jobs;
+    set_out o;
+} paint_look;
+
+static void free_look(paint_look *p)
+{
+    free(p->jobs);
+    free(p->o.g);
+    free(p->o.s);
+    free(p->o.v);
+    free(p->o.n);
+    free(p->o.m);
+    memset(p, 0, sizeof *p);
+}
+
+/* the car's world set in one colour, its textures as write_dcm numbers them */
+static int make_look(const car_model *car, paint_look *p)
+{
+    gt4_model parts;
+    memset(p, 0, sizeof *p);
+    nuses = 0;
+    int ok = join_parts(car, &parts);
+    if (ok) {
+        build_set(&parts, SET_CAR, &p->o);
+        p->ntex = nuses;
+        ok = (p->jobs = calloc((size_t)nuses + 1, sizeof *p->jobs)) != NULL;
+        for (int i = 0; ok && i < nuses; i++)
+            ok = tex_start(uses[i].im, uses[i].mode, uses[i].func, uses[i].ref, uses[i].gain,
+                           uses[i].again, &p->jobs[i]);
+        while (tex_running > 0)
+            tex_wait_one();
+    }
+    free(parts.triangles);
+    free(parts.textures);
+    return ok;
+}
+
+/* the same shape under another paint: only what dcm_paint holds may differ */
+static int same_shape(const paint_look *a, const paint_look *b)
+{
+    if (a->ntex != b->ntex || a->o.ng != b->o.ng || a->o.ns != b->o.ns || a->o.nv != b->o.nv ||
+        memcmp(a->o.g, b->o.g, a->o.ng * sizeof *a->o.g) ||
+        memcmp(a->o.n, b->o.n, a->o.nv * sizeof *a->o.n))
+        return 0;
+    for (unsigned i = 0; i < a->o.nv; i++)
+        if (memcmp(&a->o.v[i], &b->o.v[i], offsetof(dcm_vert, argb)))
+            return 0;
+    for (unsigned i = 0; i < a->o.ns; i++)
+        if (a->o.s[i].len != b->o.s[i].len)
+            return 0;
+    return 1;
+}
+
+static int convert_paints(gt4_vol *vol, const char *label, const char *dir)
+{
+    struct placed {
+        char path[700];
+        dcm_texture t;
+        uint32_t at;
+    } *pool = NULL;
+    int npool = 0, colours = 1, odd = 0, ok = 1;
+    uint32_t *entry = NULL;
+    FILE *f = NULL;
+    char out[600];
+    snprintf(out, sizeof out, "%s/%s.pnt", dir, label);
+    remove(out);
+    for (int zone = 0; ok && zone < DCM_ZONES; zone++) {
+        car_model_tables *tables = car_model_tables_open(vol);
+        if (zone)
+            car_model_tables_time_zone(tables, zone);
+        paint_look base = {0};
+        for (int c = 0; ok && c < colours; c++) {
+            car_model *car = tables ? car_model_load_race(vol, tables, label, c, 6, 0) : NULL;
+            paint_look look = {0};
+            ok = car && car->car && make_look(car, &look);
+            if (ok && !c) {
+                colours = car->count;
+                base = look;
+                car_model_free(car);
+                if (colours > 1 && !f) {
+                    dcm_paints h = {DCM_PAINT_MAGIC, (uint32_t)colours};
+                    entry = calloc((size_t)colours * DCM_ZONES, sizeof *entry);
+                    f = fopen(out, "wb");
+                    ok = f && entry && fwrite(&h, sizeof h, 1, f) == 1 &&
+                         fwrite(entry, sizeof *entry, (size_t)colours * DCM_ZONES, f) ==
+                             (size_t)colours * DCM_ZONES;
+                }
+                continue;
+            }
+            car_model_free(car);
+            if (ok && !same_shape(&base, &look)) {
+                odd++;
+                free_look(&look);
+                entry[zone * colours + c] = DCM_PAINT_WHOLE;
+                ok = convert_car(vol, label, dir, zone, c);
+                continue;
+            }
+            dcm_paint_tex *tex = calloc((size_t)look.ntex + 1, sizeof *tex);
+            uint32_t ntex = 0;
+            ok = ok && tex;
+            for (int i = 0; ok && i < look.ntex; i++) {
+                tex_job *j = &look.jobs[i];
+                if (!strcmp(j->path, base.jobs[i].path) && !memcmp(&j->t, &base.jobs[i].t, sizeof j->t))
+                    continue;
+                int k = 0;
+                while (k < npool && strcmp(pool[k].path, j->path))
+                    k++;
+                if (k == npool) {
+                    struct placed *grown = realloc(pool, sizeof *pool * (size_t)(npool + 1));
+                    if (!(ok = grown != NULL))
+                        break;
+                    pool = grown;
+                    strcpy(pool[k].path, j->path);
+                    pool[k].at = (uint32_t)ftell(f) + sizeof(dcm_texture);
+                    ok = write_texture(f, j);
+                    pool[k].t = j->t;
+                    npool++;
+                }
+                j->t.size = pool[k].t.size;
+                tex[ntex++] = (dcm_paint_tex){(uint32_t)i, pool[k].at, j->t};
+            }
+            if (ok) {
+                int recoloured = 0;
+                for (unsigned i = 0; i < look.o.nv && !recoloured; i++)
+                    recoloured = look.o.v[i].argb != base.o.v[i].argb;
+                dcm_paint h = {ntex, look.o.ns, look.o.nm, recoloured ? look.o.nv : 0};
+                entry[zone * colours + c] = (uint32_t)ftell(f);
+                ok = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(tex, sizeof *tex, ntex, f) == ntex &&
+                     fwrite(look.o.s, sizeof *look.o.s, h.nstrips, f) == h.nstrips &&
+                     fwrite(look.o.m, sizeof *look.o.m, h.nmats, f) == h.nmats;
+                for (unsigned i = 0; ok && i < h.nargb; i++)
+                    ok = fwrite(&look.o.v[i].argb, 4, 1, f) == 1;
+            }
+            free(tex);
+            free_look(&look);
+        }
+        free_look(&base);
+        car_model_tables_close(tables);
+    }
+    if (f) {
+        ok = ok && !fseek(f, sizeof(dcm_paints), SEEK_SET) &&
+             fwrite(entry, sizeof *entry, (size_t)colours * DCM_ZONES, f) == (size_t)colours * DCM_ZONES;
+        if (fclose(f) || !ok) {
+            ok = 0;
+            remove(out);
+        }
+    }
+    free(entry);
+    free(pool);
+    printf("paints: %s: %d colours, %d textures%s", label, colours, npool, ok ? "" : ", FAILED");
+    if (odd)
+        printf(", %d of another shape in files of their own", odd);
+    printf("\n");
+    fflush(stdout);
+    return ok;
+}
+
 static uint8_t *lamp_block(const uint8_t *data, size_t size, const gt4_course *c, size_t *n)
 {
     enum { WORLD = 0x100, FIRST = 0x180, KEPT = 5 };
@@ -1402,7 +1566,7 @@ int main(int argc, char **argv)
     if (argc < 4 || argc > 6) {
         fprintf(stderr,
                 "usage: %s <data dir or disc> <course> <out.dcm> [max texture size]\n"
-                "       %s <data dir or disc> --car <label|demo> <out dir> [max texture size]\n",
+                "       %s <data dir or disc> --car|--paint <label|all> <out dir> [max texture size]\n",
                 argv[0], argv[0]);
         return 2;
     }
@@ -1427,7 +1591,7 @@ int main(int argc, char **argv)
         gt4_vol_close(vol);
         return ok ? 0 : 1;
     }
-    int car = !strcmp(argv[2], "--car");
+    int paint = !strcmp(argv[2], "--paint"), car = paint || !strcmp(argv[2], "--car");
     if (car && argc == 4) {
         fprintf(stderr, "dcmesh: --car needs a label and an out dir\n");
         return 2;
@@ -1458,7 +1622,7 @@ int main(int argc, char **argv)
         int ok = 1;
         for (int i = 0; i < MOON_DEFAULT_FIELD_CARS; i++)
             for (int zone = 0; zone < 3; zone++)
-                ok &= convert_car(vol, moon_default_field[i], argv[4], zone);
+                ok &= convert_car(vol, moon_default_field[i], argv[4], zone, 0);
         gt4_vol_close(vol);
         return ok ? 0 : 1;
     }
@@ -1477,10 +1641,12 @@ int main(int argc, char **argv)
                 for (size_t i = (size_t)w; vol && i < count; i += WORKERS) {
                     const char *label;
                     uint32_t id;
-                    for (int zone = 0; zone < 3; zone++)
-                        if (gt4_specdb_idi_at(idi, n, i, &label, &id) &&
-                            !convert_car(vol, label, argv[4], zone))
-                            missing++;
+                    if (!gt4_specdb_idi_at(idi, n, i, &label, &id))
+                        continue;
+                    if (paint)
+                        missing += !convert_paints(vol, label, argv[4]);
+                    for (int zone = 0; !paint && zone < 3; zone++)
+                        missing += !convert_car(vol, label, argv[4], zone, 0);
                 }
                 fprintf(stderr, "dcmesh: worker %d done, %d files not made\n", w, missing);
                 exit(vol ? 0 : 1);
@@ -1493,9 +1659,9 @@ int main(int argc, char **argv)
         return ok ? 0 : 1;
     }
     if (car) {
-        int ok = 1;
-        for (int zone = 0; zone < 3; zone++)
-            ok &= convert_car(vol, argv[3], argv[4], zone);
+        int ok = paint ? convert_paints(vol, argv[3], argv[4]) : 1;
+        for (int zone = 0; !paint && zone < 3; zone++)
+            ok &= convert_car(vol, argv[3], argv[4], zone, 0);
         gt4_vol_close(vol);
         return ok ? 0 : 1;
     }

@@ -379,7 +379,7 @@ DCMESH := $(BUILD)/gt4_dcmesh
 $(DCMESH): $(OBJ)/tools/assets/gt4_dcmesh.o $(OBJ)/src/platform/sdl/car_model.o $(BENCH_LIB)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) -o $@ $(filter %.o,$^) $(BENCH_LIB) -lm -pthread
-assets: $(if $(filter all,$(DC_COURSES)),$(PC)/dc/crs/.all,$(DC_COURSES:%=$(PC)/dc/crs/%.dcm)) $(PC)/dc/car/.all $(PC)/dc/menu/studio3.dcm $(PC)/root/CORE.BIN $(PC)/root/CORE.TAB $(PC)/dc/ui/.done
+assets: $(if $(filter all,$(DC_COURSES)),$(PC)/dc/crs/.all,$(DC_COURSES:%=$(PC)/dc/crs/%.dcm)) $(PC)/dc/car/.all $(PC)/dc/car/.paints $(PC)/dc/menu/studio3.dcm $(PC)/root/CORE.BIN $(PC)/root/CORE.TAB $(PC)/dc/ui/.done
 # the menus' images as PVR textures, in copies of their packages
 $(PC)/dc/ui/.done: $(PC)/.extracted | $(DCMESH)
 	@mkdir -p $(@D)
@@ -396,6 +396,10 @@ $(PC)/root/CORE.TAB: $(PC)/.extracted | $(DCMESH)
 $(PC)/dc/car/.all: $(PC)/.extracted | $(DCMESH)
 	@mkdir -p $(@D)
 	$(DCMESH) $(PC) --car all $(@D) $(DC_TEX_CAR)
+	@touch $@
+# their other paints: pc/dc/car/<label>.pnt
+$(PC)/dc/car/.paints: $(PC)/dc/car/.all | $(DCMESH)
+	$(DCMESH) $(PC) --paint all $(@D) $(DC_TEX_CAR)
 	@touch $@
 # the menus' car showroom: pc/dc/menu/studio<n>.dcm
 $(PC)/dc/menu/studio3.dcm: $(PC)/.extracted | $(DCMESH)

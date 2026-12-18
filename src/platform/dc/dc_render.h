@@ -25,6 +25,10 @@ int dc_render_init(void);
    (pc/dc/car/<label>.dcm); textures go to VRAM while there is room, so
    load what matters most first. NULL on failure. */
 dc_course *dc_course_load(const char *path);
+/* pc/dc/car/<label>.dcm of a time zone in one of its paints (<label>.pnt),
+   the number wrapped to how many there are; dc_car_colour: which it has */
+dc_course *dc_car_load(const char *disc, const char *label, int zone, int colour);
+int dc_car_colour(const dc_course *car);
 /* a course file's time of day: 0 day, else its cars are <label>_z<n>.dcm */
 int dc_course_time_zone(const char *path);
 void dc_course_free(dc_course *c);

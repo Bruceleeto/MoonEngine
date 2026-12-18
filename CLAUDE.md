@@ -83,15 +83,21 @@ renderer, and an offline asset converter.
   with `dc_render.c`. One PVR frame: the 3D's opaque and cut-out lists, then
   the translucent list, left open for the 2D (`dc_video_take_lists`: nothing
   2D may be drawn before the scene). Not drawn: driver, smoke, leaves, pit
-  crew, assist lines, ghost cars; cars are in their first colour.
+  crew, assist lines, ghost cars.
 - Dreamcast menu cars: `dc_showroom.c` (the PC's `showroom.c` rewritten): room
   and reflection maps from `pc/dc/menu/studio<n>.dcm` (`gt4_dcmesh --studio`),
   cars from `pc/dc/car`. They are drawn into the 2D's open translucent list
   (`dc_video_scene`), so each header is retagged for that list (a header naming
   another list blanks the whole frame) and floor shadows sit at one depth
-  (`flat_z`). Not done: paints (a car is always in its first colour), fitted
-  wheels and wings, the floor's mirror image. In the simulator `DCSIM_DRAW=<frame>`
+  (`flat_z`). Not done: fitted wheels
+  and wings, the floor's mirror image. In the simulator `DCSIM_DRAW=<frame>`
   prints what a frame sends, and far-off vertices are reported.
+- Dreamcast paints: `pc/dc/car/<label>.pnt` (`gt4_dcmesh --paint`, `dcm.h`)
+  holds what each colour changes: textures, materials, vertex colours; the few
+  paints with another shape are whole files, `<label>[_z<n>]_c<colour>.dcm`.
+  `dc_car_load` applies one while the car loads. `make assets` makes them once
+  (slow; delete `pc/dc/car/.paints` to redo them). Don't run Flycast meanwhile:
+  it slows down and scripted presses go astray.
 - `make dcsim` (after `make dc`): the Dreamcast's own code as a 32-bit Linux
   program on a simulated heap and VRAM, after iortcw's DCSIM
   (`src/platform/dcsim/`); draws nothing, its clock is its own, so title to race

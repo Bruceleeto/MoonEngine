@@ -108,4 +108,23 @@ typedef struct {
     uint32_t argb;
 } dcm_vert;
 
+/* A car's other paints, <label>.pnt beside its .dcm files: dcm_paints, then
+   colours offsets of dcm_paint for each of the DCM_ZONES (0: as the .dcm).
+   What differs from colour 0 in the world set: textures, all the strips (they
+   name the materials), the materials, and the vertices' colours if any do.
+   After a dcm_paint: its dcm_paint_tex, strips, mats, argb. */
+#define DCM_PAINT_MAGIC 0x31544e50u /* "PNT1" */
+#define DCM_ZONES 3
+#define DCM_PAINT_WHOLE 1u /* an offset: another shape, in <label>[_z<n>]_c<colour>.dcm */
+typedef struct {
+    uint32_t magic, colours;
+} dcm_paints;
+typedef struct {
+    uint32_t ntex, nstrips, nmats, nargb;
+} dcm_paint;
+typedef struct {
+    uint32_t index, at; /* which texture; where in the file its .dt is */
+    dcm_texture t;
+} dcm_paint_tex;
+
 #endif

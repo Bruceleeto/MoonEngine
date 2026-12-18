@@ -47,7 +47,7 @@ typedef struct {
 } dc_set;
 
 struct dc_course {
-    int ntex, ncam;
+    int ntex, ncam, colour;
     float cam_point[DCM_CAM_POINTS][8], hub[4][3];
     dcm_light light;
     uint8_t *lamps; /* the lamp block: road and lights on the cars */
@@ -198,8 +198,103 @@ int dc_course_time_zone(const char *path)
     return ok ? (int)h.light.time_zone : 0;
 }
 
+/* A car's paint, open while its .dcm loads: the textures from t are read
+   from here instead. */
+typedef struct {
+    FILE *f;
+    dcm_paint n;
+    dcm_paint_tex *t;
+    int colour, whole; /* whole: in a .dcm of its own */
+} paint_file;
+
+static void paint_open(paint_file *p, const char *path, int zone, int colour)
+{
+    dcm_paints h;
+    uint32_t at = 0;
+    memset(p, 0, sizeof *p);
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return; /* one colour */
+    if (!read_all(f, &h, sizeof h) || h.magic != DCM_PAINT_MAGIC || !h.colours || h.colours > 128 ||
+        zone < 0 || zone >= DCM_ZONES) {
+        fclose(f);
+        return;
+    }
+    int n = (int)h.colours;
+    p->colour = (colour % n + n) % n;
+    if (fseek(f, (long)sizeof h + (zone * n + p->colour) * 4, SEEK_SET) || !read_all(f, &at, 4) || !at ||
+        (p->whole = at == DCM_PAINT_WHOLE) ||
+        fseek(f, (long)at, SEEK_SET) || !read_all(f, &p->n, sizeof p->n) || p->n.ntex > 4096 ||
+        !(p->t = malloc(sizeof *p->t * p->n.ntex + 1)) ||
+        !read_all(f, p->t, sizeof *p->t * p->n.ntex)) {
+        free(p->t);
+        p->t = NULL;
+        fclose(f);
+        return;
+    }
+    p->f = f;
+}
+
+/* the paint's strips, materials and vertex colours over the car's own */
+static int paint_set(const paint_file *p, dc_set *d, long at)
+{
+    if (p->n.nstrips != d->n.nstrips || (p->n.nargb && p->n.nargb != d->n.nverts) || !p->n.nmats ||
+        p->n.nmats > 255 || fseek(p->f, at, SEEK_SET))
+        return 0;
+    dcm_mat *mat = malloc(sizeof *mat * p->n.nmats);
+    if (!mat || !read_all(p->f, d->s, sizeof *d->s * d->n.nstrips) ||
+        !read_all(p->f, mat, sizeof *mat * p->n.nmats)) {
+        free(mat);
+        return 0;
+    }
+    free(d->mat);
+    d->mat = mat;
+    d->n.nmats = p->n.nmats;
+    uint32_t some[128];
+    for (unsigned i = 0; i < p->n.nargb; i++) {
+        unsigned left = p->n.nargb - i, k = i % 128;
+        if (!k && !read_all(p->f, some, 4 * (left < 128 ? left : 128)))
+            return 0;
+        d->v[i].argb = some[k];
+    }
+    return 1;
+}
+
+static dc_course *load(const char *path, const paint_file *paint);
 dc_course *dc_course_load(const char *path)
 {
+    return load(path, NULL);
+}
+
+dc_course *dc_car_load(const char *disc, const char *label, int zone, int colour)
+{
+    char path[400], tag[32] = "";
+    paint_file p;
+    snprintf(path, sizeof path, "%s/dc/car/%s.pnt", disc, label);
+    paint_open(&p, path, zone, colour);
+    if (zone)
+        snprintf(tag, sizeof tag, "_z%d", zone);
+    if (p.whole)
+        snprintf(tag + strlen(tag), sizeof tag - strlen(tag), "_c%d", p.colour);
+    snprintf(path, sizeof path, "%s/dc/car/%s%s.dcm", disc, label, tag);
+    dc_course *c = load(path, p.f ? &p : NULL);
+    if (c)
+        c->colour = p.colour;
+    if (p.f)
+        fclose(p.f);
+    free(p.t);
+    return c;
+}
+
+int dc_car_colour(const dc_course *car)
+{
+    return car ? car->colour : 0;
+}
+
+static dc_course *load(const char *path, const paint_file *paint)
+{
+    long paint_at = paint ? ftell(paint->f) : 0; /* past its texture list */
+    unsigned next = 0;
     FILE *f = fopen(path, "rb");
     dc_course *c = f ? calloc(1, sizeof *c) : NULL;
     dcm_header h;
@@ -223,7 +318,16 @@ dc_course *dc_course_load(const char *path)
         goto fail;
     for (int i = 0; i < c->ntex; i++) {
         dcm_texture t;
-        if (!read_all(f, &t, sizeof t) || t.size < 64 || t.size > 512 * 1024)
+        FILE *from = f;
+        if (!read_all(f, &t, sizeof t))
+            goto fail_dt;
+        if (paint && next < paint->n.ntex && paint->t[next].index == (uint32_t)i) {
+            from = paint->f;
+            if (fseek(f, (long)t.size, SEEK_CUR) || fseek(from, (long)paint->t[next].at, SEEK_SET))
+                goto fail_dt;
+            t = paint->t[next++].t;
+        }
+        if (t.size < 64 || t.size > 512 * 1024)
             goto fail_dt;
         if (t.size > dt_cap) {
             uint8_t *grown = realloc(dt, t.size);
@@ -232,7 +336,7 @@ dc_course *dc_course_load(const char *path)
             dt = grown;
             dt_cap = t.size;
         }
-        if (!read_all(f, dt, t.size) || memcmp(dt, "DcTx", 4))
+        if (!read_all(from, dt, t.size) || memcmp(dt, "DcTx", 4))
             goto fail_dt;
         /* pvrtex's .dt header (file_dctex.h): +8 header size in 32-byte
            units - 1, +10 codebook entries - 1, +16 the PVR's texture word */
@@ -297,6 +401,8 @@ dc_course *dc_course_load(const char *path)
                 !read_all(f, d->mat, sizeof *d->mat * d->n.nmats))
                 goto fail;
         }
+        if (paint && s == DCM_WORLD && !paint_set(paint, d, paint_at))
+            goto fail;
         for (unsigned gi = 0; gi < d->n.ngroups; gi++)
             for (unsigned si = 0; si < d->g[gi].nstrips; si++)
                 d->pass[gi] |= (uint8_t)(1u << strip_pass(&d->s[d->g[gi].first_strip + si]) & 7u);
@@ -736,7 +842,9 @@ void dc_render_room(const dc_course *room, float bright, float opacity)
 {
     int before = nqueue;
     if (room && opacity > 0)
-        enqueue(room, &room->set[DCM_WORLD], cam_m, 0.256f); /* behind flat_z */
+        /* behind flat_z; each a little before the last, whose strips may run
+           another way and so round to other depths */
+        enqueue(room, &room->set[DCM_WORLD], cam_m, 0.256f * (1.0f + 0.004f * (float)before));
     if (nqueue > before) {
         queue[before].bright = bright;
         queue[before].opacity = opacity;

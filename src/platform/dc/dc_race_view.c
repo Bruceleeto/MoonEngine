@@ -23,6 +23,7 @@ enum { ENTRIES = 12 }; /* the official six, and room for custom fields */
 typedef struct {
     char label[48];
     dc_course *model;
+    int colour;
     int shared; /* the model belongs to an earlier entry */
     int on, wheels_on, shadow_on, brake;
     float pos[3], rot[9], wheels[4][3], ghost;
@@ -35,6 +36,7 @@ struct race_view {
     entry car[ENTRIES]; /* 0 the player's */
     int cars, next_cars;
     char next_label[ENTRIES][48];
+    int next_colour[ENTRIES];
     int step; /* the next thing race_view_poll loads, -1 nothing */
     int zone;
     int cam_on, hide_car;
@@ -84,26 +86,27 @@ static void course_path(const race_view *v, char *path, size_t n)
 
 int race_view_set_opponents(race_view *v, const char *const *cars, const int *colors, int n)
 {
-    (void)colors;
     if (!v || v->step >= 0 || n < 0)
         return 0;
     if (n > ENTRIES - 1)
         n = ENTRIES - 1;
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
         snprintf(v->next_label[i + 1], sizeof v->next_label[0], "%s", cars[i] ? cars[i] : "");
+        v->next_colour[i + 1] = colors ? colors[i] : 0;
+    }
     v->next_cars = n + 1;
     return 1;
 }
 
 int race_view_request(race_view *v, const char *course, const char *car, int color)
 {
-    (void)color;
     if (!v || v->step >= 0 || !course || !*course || strlen(course) >= sizeof v->course_name ||
         strchr(course, '/') || strchr(course, '\\'))
         return 0;
     race_view_clear(v);
     strcpy(v->course_name, course);
     snprintf(v->next_label[0], sizeof v->next_label[0], "%s", car ? car : "");
+    v->next_colour[0] = color;
     char path[400];
     course_path(v, path, sizeof path);
     FILE *f = fopen(path, "rb");
@@ -120,21 +123,20 @@ int race_view_request(race_view *v, const char *course, const char *car, int col
 static void load_car(race_view *v, int i)
 {
     entry *e = &v->car[i];
-    char path[400], tag[8] = "";
+    e->colour = v->next_colour[i];
     snprintf(e->label, sizeof e->label, "%s", v->next_label[i]);
     if (!*e->label)
         return;
     for (int k = 0; k < i; k++)
-        if (!strcmp(v->car[k].label, e->label) && v->car[k].model) {
+        if (!strcmp(v->car[k].label, e->label) && v->car[k].colour == e->colour && v->car[k].model) {
             e->model = v->car[k].model;
             e->shared = 1;
             return;
         }
-    if (v->zone)
-        snprintf(tag, sizeof tag, "_z%d", v->zone);
-    snprintf(path, sizeof path, "%s/dc/car/%s%s.dcm", v->disc, e->label, tag);
-    if (!(e->model = dc_course_load(path)))
-        printf("race view: no car model %s: it is not drawn\n", path);
+    if (!(e->model = dc_car_load(v->disc, e->label, v->zone, e->colour)))
+        printf("race view: no car model of %s: it is not drawn\n", e->label);
+    else
+        printf("race view: %s in colour %d\n", e->label, dc_car_colour(e->model));
 }
 
 int race_view_poll(race_view *v, int cancel)
