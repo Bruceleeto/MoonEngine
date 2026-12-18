@@ -10,7 +10,12 @@ renderer, and an offline asset converter.
 
 ## Where things stand
 
-- Build: `make -j8` -> `build/linux/MoonEngine` (Linux, SDL2 + OpenGL). CMake,
+- Build: `make -j8` -> `build/linux/MoonEngine` (Linux, SDL2 + OpenGL), a
+  32-bit (-m32, SSE2 maths) build by default like the Dreamcast; `M32=0`
+  gives a 64-bit one in `build/linux-64`. Physics is bit-identical between
+  them. 32-bit needs i386 SDL2/GL dev packages; without i386 libcurl it
+  builds with `MOON_NO_CURL` (no update checks). `_FILE_OFFSET_BITS=64` is
+  required for the 4 GB disc image. CMake,
   Android, the Vulkan renderer and the Switch build glue are gone.
 - `make run` starts it on the disc image in `disc/` (git-ignored; never commit
   it, never read or copy game data into the repo).
@@ -105,7 +110,7 @@ renderer, and an offline asset converter.
 
 ## PVR preview (PC)
 
-- `make PVR=1` -> `build/linux-pvr/MoonEngine`; run with `MOON_PVR=1` for a
+- `make PVR=1` -> `build/linux-pvr/MoonEngine` (32-bit); run with `MOON_PVR=1` for a
   second 640x480 window drawn by libpvr (software PVR, `tools/gpu_pvr`, from
   iortcw) through the KOS `pvr_*` API, the calls the Dreamcast build makes.
 - `src/platform/sdl/pvr_preview.c`: each r3d_mesh keeps positions + colour;
@@ -116,6 +121,9 @@ renderer, and an offline asset converter.
 - Limits: ~98k vertices/frame (the shim's VRAM layout); no textures, lists,
   blending, skinned drivers, mirrors. Cars come out dark (lit meshes).
 - `make pvrtest`: the shim's smoke test.
+- `pvr_host.c` uses SDL's software renderer and `pvr_preview.c` restores the
+  game's GL context after the window opens and after each frame; otherwise
+  the 32-bit NVIDIA driver crashes on the game's next GL call.
 
 ## Rules
 

@@ -47,9 +47,11 @@ int pvr_host_open( const char *title, int scale ) {
 		fprintf( stderr, "pvr_host: cannot create window: %s\n", SDL_GetError() );
 		return -1;
 	}
-	renderer = SDL_CreateRenderer( window, -1, 0 );
+	/* software first: a GL renderer would make its own context current and
+	 * pull the rug from under a GL program sharing the thread (MoonEngine) */
+	renderer = SDL_CreateRenderer( window, -1, SDL_RENDERER_SOFTWARE );
 	if ( !renderer ) {
-		renderer = SDL_CreateRenderer( window, -1, SDL_RENDERER_SOFTWARE );
+		renderer = SDL_CreateRenderer( window, -1, 0 );
 	}
 	if ( !renderer ) {
 		fprintf( stderr, "pvr_host: cannot create renderer: %s\n", SDL_GetError() );

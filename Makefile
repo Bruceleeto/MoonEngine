@@ -15,6 +15,11 @@
 #                      F4 overlay (default DEV=1)
 #   MOVIES=1           play the game's movies: links libav from
 #                      build/libav/linux (run tools/build_libav.sh linux first)
+#   M32=0              64-bit build (default M32=1: 32-bit, -m32, like the
+#                      Dreamcast and the software PVR; SSE2 maths so the
+#                      physics matches the 64-bit build). Needs i386 SDL2
+#                      and GL dev packages; i386 libcurl is optional
+#                      (without it, no update checks)
 #   PVR=1              PC preview of the Dreamcast renderer: a second window
 #                      drawn by libpvr (software PVR, tools/gpu_pvr) through
 #                      the KOS pvr API; run with MOON_PVR=1
@@ -32,6 +37,7 @@ DEBUG    ?= 0
 DEV      ?= 1
 MOVIES   ?= 0
 PVR      ?= 0
+M32      ?= 1
 VERSION  := 0.5.2
 
 ifeq ($(PLATFORM),dc)
@@ -45,7 +51,7 @@ CC      ?= cc
 PYTHON  ?= python3
 PKG     ?= pkg-config
 
-BUILD ?= build/$(PLATFORM)$(if $(filter 1,$(PVR)),-pvr)
+BUILD ?= build/$(PLATFORM)$(if $(filter 0,$(M32)),-64)$(if $(filter 1,$(PVR)),-pvr)
 GEN   := $(BUILD)/gen
 OBJ   := $(BUILD)/obj
 EXE   := $(BUILD)/MoonEngine
@@ -66,16 +72,24 @@ else
   OPT := -O3 -DNDEBUG
 endif
 
+ifeq ($(M32),1)
+  CC  := $(CC) -m32 -msse2 -mfpmath=sse
+  CXX := $(CXX) -m32 -msse2 -mfpmath=sse
+  PKG := PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig $(PKG)
+endif
 SDL_CFLAGS := $(shell $(PKG) --cflags sdl2)
 SDL_LIBS   := $(shell $(PKG) --libs sdl2)
-CURL_LIBS  := $(shell $(PKG) --libs libcurl)
+CURL_LIBS  := $(shell $(PKG) --libs libcurl 2>/dev/null)
 
-CPPFLAGS := -DMOON_DEV_BUILD=$(DEV) -DMINIZ_STATIC_DEFINE -D_GNU_SOURCE \
+CPPFLAGS := -DMOON_DEV_BUILD=$(DEV) -DMINIZ_STATIC_DEFINE -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
   -I$(GEN) -Iinclude -Isrc/core -Isrc/core/physics -Isrc/platform/sdl -Isrc/app \
   -Ithird_party/ps2float -Ithird_party/miniz -Ithird_party/sh4zam/include $(SDL_CFLAGS) \
   -include src/platform/common/msvc_compat.h
 CFLAGS  := -std=gnu11 $(OPT) -MMD -MP
 LDLIBS  := $(SDL_LIBS) $(CURL_LIBS) -lGL -lm -ldl -pthread
+ifeq ($(CURL_LIBS),)
+  CPPFLAGS += -DMOON_NO_CURL
+endif
 
 # ---- sources -----------------------------------------------------------------
 

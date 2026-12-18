@@ -65,6 +65,17 @@ unsigned char *moon_http_get(const char *url, size_t limit, size_t *got)
     *got = n;
     return data;
 }
+#elif defined(MOON_NO_CURL)
+/* Built without libcurl (e.g. a 32-bit build with no i386 libcurl): no
+   downloads, so no update checks. */
+int moon_http_progress(void) { return -1; }
+void moon_http_reset_progress(void) {}
+unsigned char *moon_http_get(const char *url, size_t limit, size_t *got)
+{
+    (void)url; (void)limit;
+    if (got) *got = 0;
+    return NULL;
+}
 #else
 #include <curl/curl.h>
 static volatile int up_progress = -1;

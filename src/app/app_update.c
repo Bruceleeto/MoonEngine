@@ -371,7 +371,7 @@ int app_update_swap_paths(const char *target, const char *fresh, const char *old
 #include "app_update_android.inc"
 #elif defined(__SWITCH__)
 #include "app_update_switch.inc"
-#elif !defined(_WIN32)
+#elif !defined(_WIN32) && !defined(MOON_NO_CURL) /* no libcurl: the stubs below */
 #include "app_update_linux.inc"
 void app_update_start(int enabled)
 {

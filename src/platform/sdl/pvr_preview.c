@@ -2,6 +2,7 @@
 #include "pvr_preview.h"
 #include "render3d.h"
 
+#include <SDL.h>
 #include <dc/pvr.h>
 #include <math.h>
 #include <stdio.h>
@@ -29,6 +30,21 @@ static pvr_vertex_t *verts;
 static unsigned nverts, dropped, draws;
 static pvr_poly_hdr_t header;
 
+/* The preview window must not leave its own context current: the game's GL
+   calls that follow would go to it (a crash in the 32-bit driver). */
+static SDL_Window *gl_window;
+static SDL_GLContext gl_context;
+static void save_gl(void)
+{
+    gl_window = SDL_GL_GetCurrentWindow();
+    gl_context = SDL_GL_GetCurrentContext();
+}
+static void restore_gl(void)
+{
+    if (gl_window && gl_context && SDL_GL_GetCurrentContext() != gl_context)
+        SDL_GL_MakeCurrent(gl_window, gl_context);
+}
+
 int pvr_preview_on(void)
 {
     if (state)
@@ -38,7 +54,10 @@ int pvr_preview_on(void)
     if (!env || !*env || *env == '0')
         return 0;
     verts = malloc(MAX_VERTS * sizeof *verts);
-    if (!verts || pvr_host_open("Moon Engine - PVR preview", 1))
+    save_gl();
+    int opened = verts && !pvr_host_open("Moon Engine - PVR preview", 1);
+    restore_gl();
+    if (!opened)
         return 0;
     kos_pvr_set_vertex_bytes(VERTEX_BYTES);
     if (pvr_init_defaults()) {
@@ -270,6 +289,7 @@ void pvr_preview_frame(void)
     static unsigned frames;
     if (state <= 0)
         return;
+    save_gl();
     pvr_wait_ready();
     pvr_scene_begin();
     pvr_list_begin(PVR_LIST_OP_POLY);
@@ -278,6 +298,7 @@ void pvr_preview_frame(void)
         pvr_prim(verts, nverts * sizeof *verts);
     pvr_list_finish();
     pvr_scene_finish();
+    restore_gl();
     /* MOON_PVR_SHOT=<n>:<prefix> writes every nth frame to <prefix>NNNNN.ppm */
     const char *shot = getenv("MOON_PVR_SHOT");
     int every = shot ? atoi(shot) : 0;
