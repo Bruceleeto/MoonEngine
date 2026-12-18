@@ -2,7 +2,7 @@
  * make assets: a course converted for the Dreamcast renderer.
  *
  *   gt4_dcmesh <data dir or disc> <course> <out.dcm> [max texture size]
- *   gt4_dcmesh <data dir or disc> --car <label|demo|field> <out dir> [max texture size]
+ *   gt4_dcmesh <data dir or disc> --car <label|demo|field|all> <out dir> [max texture size]
  *
  * The car mode writes <out dir>/<label>.dcm with the race model (body and
  * wheels) as its world set; "demo" is the car of the demo replay, which
@@ -42,10 +42,10 @@
 /* Textures go through KOS's pvrtex (PVRTEX, default its place in KOS):
    -f AUTO picks the format, -c makes it VQ, -m adds mipmaps to square ones.
    Results are kept in <pc>/dc/tex/<hash>.dt, so make assets only converts
-   what changed; up to TEX_JOBS run at once. */
+   what changed; up to tex_jobs run at once. */
 static int tex_max = 256;
 static char tex_dir[600];
-enum { TEX_JOBS = 8 };
+static int tex_jobs = 8;
 static int tex_running, tex_failed;
 
 static int pow2_size(int n)
@@ -473,7 +473,7 @@ static int convert_ui(gt4_vol *vol, const char *out)
 
 static int start_pvrtex(const char *tga, const char *dt, const char *opts)
 {
-    while (tex_running >= TEX_JOBS)
+    while (tex_running >= tex_jobs)
         tex_wait_one();
     const char *tool = getenv("PVRTEX");
     if (!tool || !*tool)
@@ -1425,6 +1425,36 @@ int main(int argc, char **argv)
             for (int zone = 0; zone < 3; zone++)
                 ok &= convert_car(vol, moon_default_field[i], argv[4], zone);
         gt4_vol_close(vol);
+        return ok ? 0 : 1;
+    }
+    if (car && !strcmp(argv[3], "all")) { /* every car of the game, by four processes */
+        enum { WORKERS = 4 };
+        size_t n = 0;
+        uint8_t *idi = gt4_vol_read(vol, "/specdb/GT4_US2560/GENERIC_CAR.idi", &n);
+        size_t count = gt4_specdb_idi_count(idi, n);
+        gt4_vol_close(vol); /* each worker opens its own */
+        fflush(NULL);
+        for (int w = 0; w < WORKERS; w++)
+            if (fork() == 0) {
+                int missing = 0;
+                tex_jobs = 2;
+                vol = gt4_vol_open(argv[1], &err);
+                for (size_t i = (size_t)w; vol && i < count; i += WORKERS) {
+                    const char *label;
+                    uint32_t id;
+                    for (int zone = 0; zone < 3; zone++)
+                        if (gt4_specdb_idi_at(idi, n, i, &label, &id) &&
+                            !convert_car(vol, label, argv[4], zone))
+                            missing++;
+                }
+                fprintf(stderr, "dcmesh: worker %d done, %d files not made\n", w, missing);
+                exit(vol ? 0 : 1);
+            }
+        int ok = count > 0, status;
+        while (wait(&status) > 0)
+            ok &= WIFEXITED(status) && !WEXITSTATUS(status);
+        printf("dcmesh: %lu cars\n", (unsigned long)count);
+        free(idi);
         return ok ? 0 : 1;
     }
     if (car) {

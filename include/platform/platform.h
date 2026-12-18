@@ -89,6 +89,8 @@ void plat_texture_destroy(plat_texture *t);
    the ones not drawn lately. Lost: destroy it and load it again. */
 void plat_texture_reloadable(plat_texture *t);
 int plat_texture_lost(const plat_texture *t);
+/* The page on screen ("race" while driving), for the test script's waits. */
+void dc_video_page(const char *name);
 /* A menu image converted by make assets (gt4_dcmesh.c, --ui); NULL if it is
    not one. The image's size goes to w and h. */
 plat_texture *plat_texture_create_packed(const uint8_t *data, size_t size, int *w, int *h);

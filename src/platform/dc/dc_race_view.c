@@ -392,6 +392,7 @@ static int draw_scene(race_view *v, int cars)
 
 int race_view_draw(race_view *v)
 {
+    dc_video_page("race");
     return draw_scene(v, 1);
 }
 int race_view_draw_pregrid(race_view *v)

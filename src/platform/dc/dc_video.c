@@ -148,13 +148,21 @@ int dc_video_take_lists(void)
 
 /* Menu tests: /pc/shots/menu.txt holds lines "<ms> shot" and "<ms> key
    <keycode>", in order, from the first frame; shots go to
-   /pc/shots/menu_<ms>.ppm, "<ms> quit" leaves, "<ms> heap" lists the heap (MEMTRACE=1). No file, no effect. */
+   /pc/shots/menu_<count>.ppm, "<ms> wait <page>" waits for a page and counts
+   the times after it from there (ms only names it), "<ms> quit" leaves, "<ms> heap" lists the heap (MEMTRACE=1). No file, no effect. */
+static char page[32];
+void dc_video_page(const char *name)
+{
+    snprintf(page, sizeof page, "%s", name);
+}
+
 void dc_memtrace_dump(void) __attribute__((weak)); /* dc_memtrace.c, MEMTRACE=1 */
 static void run_script(void)
 {
     static FILE *script;
     static int state, at, key;
-    static char what[8];
+    static char what[8], wanted[32];
+    static int shots;
     static uint64_t start;
     if (!state) {
         state = (script = fopen("/pc/shots/menu.txt", "r")) ? 1 : -1;
@@ -165,12 +173,20 @@ static void run_script(void)
     if (state == 1) {
         key = 0;
         if (fscanf(script, "%d %7s", &at, what) != 2 ||
-            (!strcmp(what, "key") && fscanf(script, "%d", &key) != 1)) {
+            (!strcmp(what, "key") && fscanf(script, "%d", &key) != 1) ||
+            (!strcmp(what, "wait") && fscanf(script, "%31s", wanted) != 1)) {
             fclose(script);
             state = -1;
             return;
         }
         state = 2;
+    }
+    if (!strcmp(what, "wait")) {
+        if (strcmp(page, wanted))
+            return;
+        start = plat_time_ns();
+        state = 1;
+        return;
     }
     if (plat_time_ns() - start < (uint64_t)at * 1000000)
         return;
@@ -191,7 +207,7 @@ static void run_script(void)
         vid_waitvbl();
         const volatile uint16_t *screen =
             (const volatile uint16_t *)(0xa5000000u | (*(volatile uint32_t *)0xa05f8050 & 0x7fffffu));
-        snprintf(path, sizeof path, "/pc/shots/menu_%05d.ppm", at);
+        snprintf(path, sizeof path, "/pc/shots/menu_%05d.ppm", ++shots);
         FILE *f = fopen(path, "wb");
         if (f)
             fprintf(f, "P6\n%d %d\n255\n", SCREEN_W, SCREEN_H);

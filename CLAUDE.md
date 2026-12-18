@@ -64,18 +64,31 @@ renderer, and an offline asset converter.
   order), `dc_input.c` is the pad and clock, `dc_platform.c` runs main on a
   1 MB-stack thread, data `/pc`, player's files `/pc/user/` (dcload has no
   mkdir: the Makefile makes the folders). Still do-nothing stubs in
-  `dc_stubs.c`: sound, movies, the showroom (3D cars in menus) and race_view
-  (the race itself). sh-elf GCC ICE: `MOON_DC_NO_OPT` on the functions that
+  `dc_stubs.c`: sound, movies, the showroom (3D cars in menus) and parts of
+  race_view (split screen, mirrors, Photo Travel, car icons). sh-elf GCC ICE: `MOON_DC_NO_OPT` on the functions that
   hit it. `make dc-race` still builds the drawn race (`main_dc.c`).
 - Dreamcast menu memory: `make assets` writes `pc/dc/ui` (menu images as VQ in
   copies of their packages, `gt4_dcmesh --ui`), `pc/root/CORE.BIN` (read a
   page at a time by `guest_ram.c`) and `pc/root/CORE.TAB` (the core's tables,
   `GT4_CORE_TABLES`). Only package indexes stay in RAM (`gpb_open_index`);
   menu textures not drawn lately lose their VRAM and load again. Car select
-  uses ~21 MB of heap, and VRAM is nearly full (fonts, screen grabs and flash
-  animations are still 16-bit).
+  uses ~12 MB of heap, a race ~21 MB. Images of up to 16 colours (the fonts)
+  are 4-bit textures, equal ones shared; decoded font pixels are freed once
+  uploaded (`gt4_font_uploaded`). `make dc MEMTRACE=1` builds
+  `build/dc-64/MoonEngine_mem.elf` (copy it to the repo root to run it): a
+  scripted `<ms> heap` line lists who holds the heap.
+- Dreamcast race: `race_game.c` unchanged over `dc_race_view.c`, which loads
+  `pc/dc/crs/<course>.dcm` and `pc/dc/car/<label>[_z1|_z2].dcm` (made for every
+  course and car by `make assets`; `DC_COURSES="tsukuba"` for some) and draws
+  with `dc_render.c`. One PVR frame: the 3D's opaque and cut-out lists, then
+  the translucent list, left open for the 2D (`dc_video_take_lists`: nothing
+  2D may be drawn before the scene). Not drawn: driver, smoke, leaves, pit
+  crew, assist lines, ghost cars; cars are in their first colour.
 - Menu tests without a hand on the pad: `pc/shots/menu.txt` with lines
-  `<ms> shot`, `<ms> key <keycode>`, `<ms> quit` (`run_script`, dc_video.c).
+  `<ms> shot`, `<ms> key <keycode>`, `<ms> quit`, `0 wait <page>` (a page as the log
+  names it, or `race`; later times count from there) (`run_script`, dc_video.c).
+  `pc/shots/args.txt` adds the PC's options: `--skip-intro --drive
+  --race-course tsukuba --race-car ka_01` goes straight into a race.
   Shots need `-config config:rend.EmulateFramebuffer=yes`.
 
 ## Build layout (Makefile)
@@ -133,6 +146,10 @@ renderer, and an offline asset converter.
 
 ## To do
 
+- Dreamcast vertices: ~2.8 MB a frame at Tsukuba's grid (90k), but the PVR
+  buffer is 1 MB. Flycast draws it all; a real Dreamcast would drop polygons.
+  Needs distance culling and simpler far models; it is also why the grid runs
+  at ~5 fps.
 - Guest RAM lookup tax (+32% physics instructions): every `GT4_F32(addr)`
   is shift + table load + test + branch + add before the real load. On the
   in-order SH-4 the extra load stalls, the table competes for the 16 KB

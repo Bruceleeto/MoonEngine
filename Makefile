@@ -343,14 +343,15 @@ $(PC)/.extracted: | $(EXTRACT) # not again for every change to the code
 
 # Courses converted for the Dreamcast renderer: pc/dc/crs/<course>.dcm
 # (strips, groups, twiddled textures; src/platform/dc/dcm.h).
-DC_COURSES ?= tsukuba route5
+# All of the disc's unless named: make assets DC_COURSES="tsukuba route5"
+DC_COURSES ?= all
 DC_TEX_MAX ?= 256
 DC_TEX_CAR ?= 256
 DCMESH := $(BUILD)/gt4_dcmesh
 $(DCMESH): $(OBJ)/tools/assets/gt4_dcmesh.o $(OBJ)/src/platform/sdl/car_model.o $(BENCH_LIB)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) -o $@ $(filter %.o,$^) $(BENCH_LIB) -lm -pthread
-assets: $(DC_COURSES:%=$(PC)/dc/crs/%.dcm) $(PC)/dc/car/.field $(PC)/root/CORE.BIN $(PC)/root/CORE.TAB $(PC)/dc/ui/.done
+assets: $(if $(filter all,$(DC_COURSES)),$(PC)/dc/crs/.all,$(DC_COURSES:%=$(PC)/dc/crs/%.dcm)) $(PC)/dc/car/.all $(PC)/root/CORE.BIN $(PC)/root/CORE.TAB $(PC)/dc/ui/.done
 # the menus' images as PVR textures, in copies of their packages
 $(PC)/dc/ui/.done: $(PC)/.extracted | $(DCMESH)
 	@mkdir -p $(@D)
@@ -362,11 +363,17 @@ $(PC)/root/CORE.BIN: $(PC)/.extracted | $(DCMESH)
 # its tables, for the loaders that unpack it all to copy a few (vol.h)
 $(PC)/root/CORE.TAB: $(PC)/.extracted | $(DCMESH)
 	$(DCMESH) $(PC) --tables $@
-# the default field's cars (src/core/race_default_field.h, the PC game's
-# --race-course field and the Dreamcast race): pc/dc/car/<label>.dcm
-$(PC)/dc/car/.field: $(DCMESH) $(PC)/.extracted src/core/race_default_field.h
+# every car, by day, dusk and night: pc/dc/car/<label>[_z1|_z2].dcm (~4 minutes;
+# not again when the converter is rebuilt: remove .all for that)
+$(PC)/dc/car/.all: $(PC)/.extracted | $(DCMESH)
 	@mkdir -p $(@D)
-	$(DCMESH) $(PC) --car field $(@D) $(DC_TEX_CAR)
+	$(DCMESH) $(PC) --car all $(@D) $(DC_TEX_CAR)
+	@touch $@
+# every race course, four at a time
+$(PC)/dc/crs/.all: $(PC)/.extracted | $(DCMESH)
+	@mkdir -p $(@D)
+	cd $(PC)/vol/crs && ls -p | grep -v '/$$' | grep -v '\.ad$$' | \
+	  (cd $(CURDIR) && xargs -P 4 -I{} sh -c '$(DCMESH) $(PC) {} $(@D)/{}.dcm $(DC_TEX_MAX) 2>/dev/null || echo "dcmesh: course {} not converted"')
 	@touch $@
 $(PC)/dc/crs/%.dcm: $(DCMESH) $(PC)/.extracted
 	@mkdir -p $(@D)

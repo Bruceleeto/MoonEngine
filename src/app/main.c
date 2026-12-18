@@ -9407,6 +9407,9 @@ int main(int argc, char **argv)
                      projects[proj], p ? ui_root_name(p, root) : "?", root + 1,
                      p ? ui_root_count(p) : 0, drawn, skipped);
             printf("%s\n", title);
+#ifdef MOON_DC
+            dc_video_page(p ? ui_root_name(p, root) : "?");
+#endif
             app_startup_log("menu: %s / %s", projects[proj],
                             p ? ui_root_name(p, root) : "?");
             last_root = root;
