@@ -675,16 +675,27 @@ static void disk_icon(uint8_t rgba[30 * 30 * 4])
 
 static ui_image *image(ui_project *p, int root, const char *path)
 {
-    for (int i = 0; i < p->nimgs; i++)
+    ui_image *im = NULL;
+    for (int i = 0; i < p->nimgs && !im; i++)
         if (!strcmp(p->imgs[i].path, path))
-            return &p->imgs[i];
-    ui_image *grown = realloc(p->imgs, (size_t)(p->nimgs + 1) * sizeof *grown);
-    if (!grown)
-        return NULL;
-    p->imgs = grown;
-    ui_image *im = &p->imgs[p->nimgs++];
-    memset(im, 0, sizeof *im);
-    im->path = strdup(path);
+            im = &p->imgs[i];
+#ifdef MOON_DC
+    if (im && plat_texture_lost(im->tex)) {
+        plat_texture_destroy(im->tex);
+        im->tex = NULL;
+    } else
+#endif
+        if (im)
+        return im;
+    if (!im) {
+        ui_image *grown = realloc(p->imgs, (size_t)(p->nimgs + 1) * sizeof *grown);
+        if (!grown)
+            return NULL;
+        p->imgs = grown;
+        im = &p->imgs[p->nimgs++];
+        memset(im, 0, sizeof *im);
+        im->path = strdup(path);
+    }
     if (!strcmp(path, "image/labo/memory_header.png")) { /* the PC's disk, not the card */
         uint8_t px[30 * 30 * 4];
         disk_icon(px);
@@ -736,6 +747,9 @@ static ui_image *image(ui_project *p, int root, const char *path)
         im->tex = hd_texture(&ti[0]);
         if (!im->tex)
             im->tex = plat_texture_create(ti[0].width, ti[0].height, ti[0].rgba);
+#ifdef MOON_DC
+        plat_texture_reloadable(im->tex);
+#endif
         im->w = ti[0].width;
         im->h = ti[0].height;
     }

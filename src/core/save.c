@@ -70,6 +70,9 @@ static int replace(const char *src, const char *dst)
 #if !defined(__SWITCH__) && !defined(MOON_SWITCH_SAVE_TEST)
 static int replace(const char *src, const char *dst)
 {
+#ifdef MOON_DC
+    remove(dst); /* dcload renames by hard link, never over a file */
+#endif
     return rename(src, dst) == 0;
 }
 #endif

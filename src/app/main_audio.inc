@@ -64,6 +64,10 @@ static void publish_music_prefix(void *user, unsigned frames)
 static int prepare_music(void *arg)
 {
     music_job *j = arg;
+#ifdef MOON_DC /* no sound yet, and a song takes megabytes */
+    plat_atomic_set(&j->ready, 1);
+    return 0;
+#endif
     const char *err = NULL;
     gt4_vol *v = gt4_vol_open(j->disc, &err);
     if (v) {

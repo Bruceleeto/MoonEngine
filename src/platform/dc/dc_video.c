@@ -22,6 +22,9 @@ struct plat_texture {
     int tw, th; /* its power-of-two texture */
     int format; /* PVR_TXRFMT_* */
     pvr_ptr_t vram;
+    plat_texture *next;
+    int used;       /* the frame it was last drawn, or failed to load */
+    int reloadable; /* plat_texture_reloadable */
     pvr_poly_hdr_t hdr[2]; /* blended by the texel's alpha; by the vertex's alone */
 };
 
@@ -346,16 +349,77 @@ static int pick_format(const uint8_t *rgba, int n)
     return format;
 }
 
+/* every texture in VRAM, for the report when it runs out */
+static plat_texture *live;
+static void report(void)
+{
+    static int told;
+    unsigned used = 0, image = 0, n = 0;
+    for (plat_texture *t = live; t; t = t->next) {
+        used += t->tw * t->th * 2;
+        image += t->w * t->h * 2;
+        n++;
+    }
+    printf("video: %u textures, %u KB in VRAM, %u KB without padding\n", n, used / 1024, image / 1024);
+    for (plat_texture *t = live; t && !told; t = t->next)
+        printf("texture %dx%d in %dx%d format %x\n", t->w, t->h, t->tw, t->th, t->format >> 27);
+    told = 1;
+}
+
+static void release(plat_texture *t)
+{
+    for (plat_texture **at = &live; *at; at = &(*at)->next)
+        if (*at == t) {
+            *at = t->next;
+            break;
+        }
+    pvr_mem_free(t->vram);
+    t->vram = NULL;
+}
+
+/* The reloadable texture longest undrawn; the PVR may still read the last
+   two frames' textures. */
+static int evict(void)
+{
+    plat_texture *oldest = NULL;
+    for (plat_texture *t = live; t; t = t->next)
+        if (t->reloadable && t->used < frames_presented - 3 && (!oldest || t->used < oldest->used))
+            oldest = t;
+    if (oldest)
+        release(oldest);
+    return oldest != NULL;
+}
+
+static pvr_ptr_t find_vram(size_t bytes)
+{
+    for (;;) {
+        pvr_ptr_t at = pvr_mem_available() >= bytes ? pvr_mem_malloc(bytes) : NULL;
+        if (at || !evict())
+            return at;
+    }
+}
+
 static int place(plat_texture *t)
 {
     t->tw = next_pow2(t->w);
     t->th = next_pow2(t->h);
+    t->used = frames_presented;
     size_t bytes = (size_t)t->tw * t->th * 2;
-    if (!(t->vram = pvr_mem_malloc(bytes))) {
+    t->vram = find_vram(bytes);
+    if (!t->vram && t->tw >= 64 && t->th >= 64) { /* at half its size, then */
+        t->tw /= 2;
+        t->th /= 2;
+        bytes /= 4;
+        t->vram = find_vram(bytes);
+    }
+    if (!t->vram) {
         printf("video: no VRAM for a %dx%d texture (%u KB, %u KB free)\n", t->w, t->h,
                (unsigned)(bytes / 1024), (unsigned)(pvr_mem_available() / 1024));
+        report();
         return 0;
     }
+    t->next = live;
+    live = t;
     return 1;
 }
 
@@ -374,14 +438,23 @@ plat_texture *plat_texture_create(int w, int h, const uint8_t *rgba)
     t->h = h;
     /* without pixels yet, plat_texture_update brings them, alpha and all */
     t->format = rgba ? pick_format(rgba, w * h) : PVR_TXRFMT_ARGB4444;
-    if (!place(t)) {
-        free(t);
-        return NULL;
-    }
+    if (!place(t))
+        return t; /* lost: not drawn, and loaded again if it can be */
     if (rgba)
         upload(t, rgba);
     compile_both(t);
     return t;
+}
+
+void plat_texture_reloadable(plat_texture *t)
+{
+    if (t)
+        t->reloadable = 1;
+}
+int plat_texture_lost(const plat_texture *t)
+{
+    /* one there was no room for waits half a second before the next try */
+    return t && t->reloadable && !t->vram && frames_presented - t->used > 30;
 }
 
 void plat_texture_update(plat_texture *t, const uint8_t *rgba)
@@ -403,8 +476,9 @@ void plat_texture_destroy(plat_texture *t)
         return;
     if (last_hdr == &t->hdr[0] || last_hdr == &t->hdr[1])
         last_hdr = NULL;
-    if (t->vram)
-        pvr_mem_free(t->vram);
+    if (t->vram) {
+        release(t);
+    }
     free(t);
 }
 
@@ -515,8 +589,10 @@ static void quad(const plat_texture *t, int blend, int background, const float x
                  const float y[4], const float u[4], const float v[4], const uint8_t c[4][4])
 {
     corner q[4];
-    if (!in_frame || !(c[0][3] | c[1][3] | c[2][3] | c[3][3]))
+    if (!in_frame || !(c[0][3] | c[1][3] | c[2][3] | c[3][3]) || (t && !t->vram))
         return;
+    if (t)
+        ((plat_texture *)t)->used = frames_presented;
     float ku = t && t->w <= t->tw ? (float)t->w / t->tw : 1,
           kv = t && t->h <= t->th ? (float)t->h / t->th : 1, sx = scale_x();
     int wide = background && fabsf(x[0]) < .01f && fabsf(x[2]) < .01f &&

@@ -84,6 +84,12 @@ void plat_video_set_view(float width, float height);
 plat_texture *plat_texture_create(int width, int height, const uint8_t *rgba);
 void plat_texture_update(plat_texture *t, const uint8_t *rgba);
 void plat_texture_destroy(plat_texture *t);
+#ifdef MOON_DC
+/* For a texture its owner can load again: VRAM that runs short is taken from
+   the ones not drawn lately. Lost: destroy it and load it again. */
+void plat_texture_reloadable(plat_texture *t);
+int plat_texture_lost(const plat_texture *t);
+#endif
 /* Textured quad (t may be NULL for a solid colour). uv in 0..1 of the texture.
    color multiplies the texture, RGBA 0..255. Alpha-blended. */
 void plat_draw_quad(const plat_texture *t, float x, float y, float w, float h, float u0, float v0,
