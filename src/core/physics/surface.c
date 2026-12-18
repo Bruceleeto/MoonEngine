@@ -17,7 +17,7 @@
 
 static float ps2_sqrt(float x)
 {
-    return x == 0 ? x : sqrtf(fabsf(x));
+    return x == 0 ? x : shz_sqrtf(shz_fabsf(x));
 }
 
 /* surface kind -> class: 0 plain, 1 and 2 two rough classes */
@@ -78,13 +78,13 @@ void gt4_car_surface_feel(uint32_t car)
         slip = GT4_F32(w + WHEEL_SLIP);
         if (slip < 0)
             slip = -slip;
-        sa = gt4_sinf(GT4_F32(w + WHEEL_STEER));
-        ca = gt4_cosf(GT4_F32(w + WHEEL_STEER));
+        sa = gt4_cosf(GT4_F32(w + WHEEL_STEER));
+        ca = gt4_sinf(GT4_F32(w + WHEEL_STEER));
         along = sa * GT4_F32(w + WHEEL_VEL_Y) + ca * GT4_F32(w + WHEEL_VEL_X);
         if (along < 0)
             along = -along;
         {
-            float s2 = gt4_sinf(GT4_F32(w + WHEEL_STEER)), c2 = gt4_cosf(GT4_F32(w + WHEEL_STEER));
+            float s2 = gt4_cosf(GT4_F32(w + WHEEL_STEER)), c2 = gt4_sinf(GT4_F32(w + WHEEL_STEER));
             int neg;
             across = s2 * GT4_F32(w + WHEEL_VEL_X) - c2 * GT4_F32(w + WHEEL_VEL_Y);
             neg = across < 0;

@@ -227,7 +227,7 @@ static void transform(const float *m, float *v)
 /* func_00391C28: a turn about y (0057D1F0, 0057D2B8) */
 static void turn(float *v, float a)
 {
-    float x = v[0], z = v[2], c = gt4_sinf(a), s = gt4_cosf(a);
+    float x = v[0], z = v[2], c = gt4_cosf(a), s = gt4_sinf(a);
     v[0] = x * c - z * s;
     v[2] = x * s + z * c;
 }
@@ -481,8 +481,8 @@ static float position(const float *pos, gt4_car_sound_state *s, int which, float
         a = 0;
     if (K(0x3fc90fda) <= a)
         a = K(0x3fc90fda);
-    *left = gt4_sinf(a);  /* 0057D1F0 */
-    *right = gt4_cosf(a); /* 0057D2B8 */
+    *left = gt4_cosf(a);  /* 0057D1F0 */
+    *right = gt4_sinf(a); /* 0057D2B8 */
     float nx = x / d, nz = pos[2] / d;
     s->direction[which][1] = pos[1];
     s->direction[which][0] = nx;
@@ -715,8 +715,8 @@ static void speaker(gt4_ambient_state *s, int index, uint32_t sp, uint32_t race,
         float a = (one - r) * K(0x3fc90fda);
         r = r + zero;
         sum_p = sum_p + (dop - one) * amp;
-        sum_l = sum_l + gt4_cosf(a) * amp; /* 0057D2B8 */
-        sum_r = sum_r + gt4_cosf(r * K(0x3fc90fda)) * amp;
+        sum_l = sum_l + gt4_sinf(a) * amp; /* 0057D2B8 */
+        sum_r = sum_r + gt4_sinf(r * K(0x3fc90fda)) * amp;
     }
     if (n)
         sum_p = sum_p / (float)n;

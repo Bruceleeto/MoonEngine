@@ -19,7 +19,7 @@ void gt4_car_longitudinal(uint32_t car)
 
     for (i = 0; i < n; i++) {
         uint32_t w = gt4_car_wheel(car, i);
-        drive = drive + gt4_sinf(GT4_F32(w + WHEEL_STEER)) * GT4_F32(w + WHEEL_70);
+        drive = drive + gt4_cosf(GT4_F32(w + WHEEL_STEER)) * GT4_F32(w + WHEEL_70);
     }
     GT4_F32(car + CAR_668) = (GT4_F32(car + CAR_668) + drive) + GT4_F32(car + CAR_ROLLING);
     for (i = 0; i < n; i++) {
@@ -39,13 +39,13 @@ void gt4_car_longitudinal(uint32_t car)
     lat = 0;
     for (i = 0; i < GT4_U8(layout + LAYOUT_WHEELS); i++) {
         uint32_t w = gt4_car_wheel(car, i);
-        lat = lat + gt4_sinf(GT4_F32(w + WHEEL_STEER)) * GT4_F32(w + WHEEL_74);
+        lat = lat + gt4_cosf(GT4_F32(w + WHEEL_STEER)) * GT4_F32(w + WHEEL_74);
         if (GT4_U8(w + WHEEL_DD) == 1) {
-            lat = lat - gt4_cosf(GT4_F32(w + WHEEL_STEER)) * GT4_F32(w + WHEEL_FORCE_LAT);
+            lat = lat - gt4_sinf(GT4_F32(w + WHEEL_STEER)) * GT4_F32(w + WHEEL_FORCE_LAT);
         } else {
             float a = GT4_F32(w + WHEEL_VEL_ANGLE);
-            lat = lat - gt4_cosf(a) * GT4_F32(w + WHEEL_FORCE_LAT);
-            lat = lat - gt4_sinf(a) * GT4_F32(w + WHEEL_FORCE_6C);
+            lat = lat - gt4_sinf(a) * GT4_F32(w + WHEEL_FORCE_LAT);
+            lat = lat - gt4_cosf(a) * GT4_F32(w + WHEEL_FORCE_6C);
         }
     }
     dv = lat * inv_mass;

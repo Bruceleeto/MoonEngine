@@ -20,7 +20,7 @@
 /* PS2 sqrt: of the magnitude, keeping a zero's sign. */
 static float ps2_sqrt(float x)
 {
-    return x == 0 ? x : sqrtf(fabsf(x));
+    return x == 0 ? x : shz_sqrtf(shz_fabsf(x));
 }
 
 static uint32_t axle_block(uint32_t params, int axle)
@@ -319,7 +319,7 @@ static float contact_y(uint32_t params, int i, float angle, float travel)
     arm = GT4_F32(params + PARAMS_ARM + pos * 4);
     t = GT4_F32(params + PARAMS_HALF_TRACK + pos * 4);
     if (arm != 0)
-        t = t - (ONE - gt4_sinf(gt4_atan2f(travel, arm))) * arm;
+        t = t - (ONE - gt4_cosf(gt4_atan2f(travel, arm))) * arm;
     if (side == 0)
         t = -t;
     return t;
@@ -410,7 +410,7 @@ void gt4_car_suspension(uint32_t car)
             GT4_F32(w + WHEEL_CAMBER) = camber(params, i, GT4_F32(car + CAR_56C), travel);
         } else {
             float s = GT4_F32(params + PARAMS_CASTER) *
-                      gt4_sinf(GT4_F32(car + CAR_ANGLES + 4) - GT4_F32(car + CAR_67C));
+                      gt4_cosf(GT4_F32(car + CAR_ANGLES + 4) - GT4_F32(car + CAR_67C));
             GT4_F32(w + WHEEL_CAMBER) = GT4_F32(car + CAR_56C) * s;
         }
     }

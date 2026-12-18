@@ -195,7 +195,7 @@ void gt4_car_engine_update(uint32_t car)
 
 float gt4_wheel_direction(float *weight, float x, float y)
 {
-    float speed = sqrtf(y * y + x * x), w;
+    float speed = shz_sqrtf(y * y + x * x), w;
 
     if (K(0x4031c71bu) <= speed)
         w = K(0x3f800000u); /* 10 km/h */

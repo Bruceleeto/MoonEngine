@@ -9,7 +9,6 @@
 #include "fields_conductor.h"
 #include "car.h"
 #include "license_session.h"
-#include "../../../third_party/ps2float/ps2float.h"
 
 #include <string.h>
 
@@ -2002,13 +2001,9 @@ void gt4_surface_bumps(uint32_t cond)
         GT4_F32(B + 0x4c + s * 4) =
             (float)(int32_t)(int16_t)GT4_U16(Q + 0x30 + i * 2) * K(0x3c23d70au);
         GT4_F32(B + 0xac + s * 4) = (float)(int32_t)GT4_U8(Q + 0x18 + i) * K(0x3a83126eu);
-        /* Original: func_0035F808 +0x1B8. The EE divider's final bit
-           differs from host division toward zero. Surface phase feeds the
-           tyres throughout the run; a one-bit error desynchronizes tapes. */
+        /* Original: func_0035F808 +0x1B8: 2 pi / wavelength. */
         float wavelength = (float)(int32_t)GT4_U8(Q + 0x60 + i) * K(0x3dccccccu);
-        uint32_t wavelength_bits;
-        memcpy(&wavelength_bits, &wavelength, sizeof wavelength_bits);
-        GT4_U32(B + 0x10c + s * 4) = ps2f_raw(ps2f_div(0x40c90fdau, wavelength_bits));
+        GT4_F32(B + 0x10c + s * 4) = K(0x40c90fdau) / wavelength;
         GT4_U8(B + 0x16c + s) = GT4_U8(Q + 0x78 + i);
         GT4_U8(B + 0x184 + s) = GT4_U8(Q + 0x90 + i);
     }

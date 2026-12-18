@@ -15,7 +15,7 @@ enum {
 
 static float ps2_sqrt(float x)
 {
-    return x == 0 ? x : sqrtf(fabsf(x));
+    return x == 0 ? x : shz_sqrtf(shz_fabsf(x));
 }
 
 void gt4_car_tyre_wear(uint32_t car)

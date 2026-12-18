@@ -7,17 +7,17 @@
  * layout, allowing direct field-by-field and bit-for-bit comparisons with
  * the original step in the test harness.
  *
- * Arithmetic: every game mode uses the integer EE scalar arithmetic model
- * (replay_float.h), preserving operation order and exact bit-pattern constants.
- * The build lowers our native C operators; no original executable is linked.
- * Toward-zero host mode remains necessary for numeric conversions. Only native
- * GT4R v1 playback keeps the previous arithmetic for file compatibility.
+ * Arithmetic: plain host floats, with sh4zam for sqrt and trig (fast on the
+ * SH4, portable C everywhere else). Replays recorded on the PS2 no longer
+ * reproduce bit for bit.
  */
 #ifndef MOON_PHYS_H
 #define MOON_PHYS_H
 
 #include <stdint.h>
 #include <string.h>
+#include <sh4zam/shz_scalar.h>
+#include <sh4zam/shz_trig.h>
 
 /* Base of the memory that holds the physics state (the guest RAM image). */
 extern uint8_t *gt4_phys_mem;
@@ -33,18 +33,20 @@ static inline float gt4_f32(uint32_t bits)
     return f;
 }
 
-/* c ? a : b, chosen on the bits. MSVC turns float selects such as
-   `x <= 0 ? 0 : x` into maxss/minss even with /fp:strict and then returns
-   the wrong zero on a tie (-0 against 0); the PS2 code keeps the sign, so
-   clamps against zero go through this. */
+/* The PS2 FPU has no infinities: results past the largest float stay at it.
+   The game relies on that where -FLT_MAX means "nothing there" (no ground
+   under a wheel) and such values get added. IEEE floats would overflow to
+   inf and then make NaN; gt4_sat puts them back at +-FLT_MAX. Used only
+   where the original depends on it. */
+static inline float gt4_sat(float x)
+{
+    const float max = 3.40282347e+38f;
+    return x > max ? max : (x < -max ? -max : x);
+}
+
 static inline float gt4_select(int c, float a, float b)
 {
-    uint32_t x, y, m = 0u - (uint32_t)(c != 0);
-    memcpy(&x, &a, 4);
-    memcpy(&y, &b, 4);
-    x = (x & m) | (y & ~m);
-    memcpy(&a, &x, 4);
-    return a;
+    return c ? a : b;
 }
 
 /* Typed access to the state by address. */
@@ -137,8 +139,8 @@ void gt4_curve_eval2(const gt4_curve *a, const gt4_curve *b, float x, float *ya,
 /* The game's own float math (polynomials, not the C library's). */
 float gt4_atanf(float x);                      /* func_0057D008 */
 float gt4_atan2f(float y, float x);            /* func_0057D118 */
-float gt4_sinf(float x);                       /* func_0057D1F0 */
-float gt4_cosf(float x);                       /* func_0057D2B8 */
+float gt4_cosf(float x);                       /* func_0057D1F0 */
+float gt4_sinf(float x);                       /* func_0057D2B8 */
 float gt4_tanf(float x);                       /* func_0057D380 */
 float gt4_angle_wrap(float x);                 /* func_0036CB90: to [-pi, pi) */
 float gt4_angle_diff(float a, float b);        /* func_0036CC40 */

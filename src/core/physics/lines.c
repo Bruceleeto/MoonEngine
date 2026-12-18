@@ -16,7 +16,7 @@
 
 static float ps2_sqrt(float x)
 {
-    return x == 0 ? x : sqrtf(fabsf(x));
+    return x == 0 ? x : shz_sqrtf(shz_fabsf(x));
 }
 /* The PS2 FPU reads an Inf or NaN pattern as +/-FLT_MAX (some line files
    hold one, e.g. a heading in Sarthe's). */
@@ -107,7 +107,7 @@ static float course_distance_at(uint32_t rw, const float *p, uint32_t *id)
         if (!quad_coords(q, p, fa, fb, fa + 3, fb + 3) &&
             !quad_coords(q, p, fa + 3, fb + 3, fa + 6, fb + 6))
             continue;
-        q[2] = fabsf(q[2]);
+        q[2] = shz_fabsf(q[2]);
         if (!(q[2] < best))
             continue;
         best = q[2];
@@ -209,8 +209,8 @@ static int ground_at(uint32_t course, float x, float z, float h, float heading, 
     *y = y0;
     *flag = hit.kind & 1;
     *surface = surface_of(&hit);
-    c = gt4_cosf(heading) * 0.5f;
-    s = gt4_sinf(heading) * 0.5f;
+    c = gt4_sinf(heading) * 0.5f;
+    s = gt4_cosf(heading) * 0.5f;
     ya = ground_y(course, x - c, z + s, h, &m[0], NULL);
     yb = ground_y(course, x + c, z - s, h, &m[1], NULL);
     yc = ground_y(course, x - s, z - c, h, &m[2], NULL);

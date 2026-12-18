@@ -219,8 +219,8 @@ void gt4_car_tyre_forces(uint32_t car)
         if (GT4_U8(tyre + TYRE_BY_VELOCITY)) {
             /* lateral velocity in the wheel's frame instead of the angle */
             float a = GT4_F32(w + WHEEL_STEER);
-            slip = gt4_sinf(a) * GT4_F32(w + WHEEL_VEL_Y);
-            slip = slip + gt4_cosf(a) * GT4_F32(w + WHEEL_VEL_X);
+            slip = gt4_cosf(a) * GT4_F32(w + WHEEL_VEL_Y);
+            slip = slip + gt4_sinf(a) * GT4_F32(w + WHEEL_VEL_X);
             slip = slip * GT4_F32(params + PARAMS_SLIP_SCALE);
             side = one;
             if (slip < 0) {
@@ -274,7 +274,7 @@ void gt4_car_tyre_forces(uint32_t car)
             float lon = gt4_curve_eval_linear(gt4_ptr(tyre + TYRE_6C_CURVE), slip), mag, limit;
             if (!GT4_U8(tyre + TYRE_BY_VELOCITY))
                 lon = lon * GT4_F32(w + WHEEL_VEL_WEIGHT);
-            mag = sqrtf(lat * lat + lon * lon);
+            mag = shz_sqrtf(lat * lat + lon * lon);
             limit = GT4_F32(w + WHEEL_COEF_B);
             if (limit < mag) {
                 float k = limit / mag;

@@ -18,8 +18,10 @@
 #   DISC=<iso>         disc image for `make run` (default: the .iso in disc/)
 #   V=1                show full command lines
 #
-# Needs: a C compiler, Python 3 with pycparser 3.0 (apt: python3-pycparser),
-# SDL2, libcurl and OpenGL development files.
+#   make bench         headless physics timing (6-car race on Tsukuba)
+#
+# Needs: a C compiler, Python 3, SDL2, libcurl and OpenGL development files,
+# and the sh4zam submodule (git submodule update --init).
 #
 
 PLATFORM ?= linux
@@ -66,14 +68,10 @@ CURL_LIBS  := $(shell $(PKG) --libs libcurl)
 
 CPPFLAGS := -DMOON_DEV_BUILD=$(DEV) -DMINIZ_STATIC_DEFINE -D_GNU_SOURCE \
   -I$(GEN) -Iinclude -Isrc/core -Isrc/core/physics -Isrc/platform/sdl -Isrc/app \
-  -Ithird_party/ps2float -Ithird_party/miniz $(SDL_CFLAGS) \
+  -Ithird_party/ps2float -Ithird_party/miniz -Ithird_party/sh4zam/include $(SDL_CFLAGS) \
   -include src/platform/common/msvc_compat.h
 CFLAGS  := -std=gnu11 $(OPT) -MMD -MP
 LDLIBS  := $(SDL_LIBS) $(CURL_LIBS) -lGL -lm -ldl -pthread
-
-# PS2 float semantics: the rounding mode is set at run time, so the compiler
-# must not fuse or fold across it. Applied to the files listed in STRICT.
-STRICT_FLAGS := -ffp-contract=off -frounding-math
 
 # ---- sources -----------------------------------------------------------------
 
@@ -115,7 +113,7 @@ CORE := \
   src/core/pad_config.c src/core/arcade.c src/core/adhoc/adhoc_code.c \
   src/core/adhoc/adhoc_vm.c third_party/ps2float/ps2float.c
 
-CORE_STRICT := \
+CORE += \
   src/core/driver_pose.c src/core/course_gadget.c src/core/photo_mode.c \
   src/core/album_slide.c src/core/license_image.c src/core/license_presentation.c \
   src/core/license_concourse.c src/core/license_motion.c src/core/race_pit_crew.c \
@@ -138,7 +136,7 @@ PLATFORM_SRC := \
   src/platform/sdl/plat_process.c src/platform/sdl/dev_overlay.c \
   src/platform/sdl/plat_pick_disc.c src/platform/sdl/vk_stubs.c
 
-PLATFORM_STRICT := src/platform/sdl/license_scene.c src/core/physics/fpu_env.c
+PLATFORM_SRC += src/platform/sdl/license_scene.c
 
 ifeq ($(MOVIES),1)
   LIBAV := build/libav/linux
@@ -155,19 +153,18 @@ endif
 MINIZ := third_party/miniz/miniz.c third_party/miniz/miniz_tdef.c \
   third_party/miniz/miniz_tinfl.c third_party/miniz/miniz_zip.c
 
-# Physics: rewritten by tools/ps2_replay_float.py so every float operation
-# follows the PS2's arithmetic (replays and demos depend on it). Two variants
-# are linked: ps2 (the default) and legacy; logger.c gets the same treatment.
-PHYSICS := curve mathf setup record garage runway lines init session laps \
+# Car and race physics: plain C floats, sqrt and trig through sh4zam.
+PHYSICS := fpu_env curve mathf setup record garage runway lines init session laps \
   course_objects license_session engine car aero tyre drivetrain wheels clutch \
   gearbox body suspension chassis view surface ground collision walls driver ai \
   slip wear race misc step steer aids race_run ai_decision ai_race_craft ai_pace
-PHYSICS_SRC := $(PHYSICS:%=src/core/physics/%.c)
-PHYSICS_HDR := $(wildcard src/core/physics/*.h)
-PHYS_PS2    := $(PHYSICS:%=$(GEN)/physics_math/ps2/%.c)
-PHYS_LEGACY := $(PHYSICS:%=$(GEN)/physics_math/legacy/%.c)
-PHYS_LOGGER := $(GEN)/physics_math/logger/logger.c
-REPLAY_FLOAT := $(PYTHON) tools/ps2_replay_float.py --compiler $(CC) --root .
+PHYSICS_SRC := $(PHYSICS:%=src/core/physics/%.c) src/core/logger.c
+
+# sh4zam: the SH4 back-end on the Dreamcast, the portable C one here.
+SH4ZAM := third_party/sh4zam/source/shz_version.c \
+  third_party/sh4zam/source/sw/shz_complex_sw.c \
+  third_party/sh4zam/source/sw/shz_matrix_sw.c \
+  third_party/sh4zam/source/sw/shz_xmtrx_sw.c
 
 # Embedded data.
 GEN_HDR := $(GEN)/launcher_release.h
@@ -175,19 +172,12 @@ GEN_SRC := $(GEN)/moon_logo.c $(GEN)/fsr_source.c $(GEN)/wall_media_embedded.c
 
 # ---- objects -----------------------------------------------------------------
 
-PLAIN_SRC  := $(APP) $(CORE) $(PLATFORM_SRC) $(MINIZ) $(GEN_SRC)
-STRICT_SRC := $(CORE_STRICT) $(PLATFORM_STRICT) $(PHYS_PS2) $(PHYS_LEGACY) $(PHYS_LOGGER)
-
-obj = $(patsubst %.c,$(OBJ)/%.o,$(1))
-PLAIN_OBJ  := $(call obj,$(PLAIN_SRC))
-STRICT_OBJ := $(call obj,$(STRICT_SRC))
-ALL_OBJ    := $(PLAIN_OBJ) $(STRICT_OBJ)
-
-$(STRICT_OBJ): CFLAGS += $(STRICT_FLAGS)
+ALL_SRC := $(APP) $(CORE) $(PLATFORM_SRC) $(PHYSICS_SRC) $(MINIZ) $(SH4ZAM) $(GEN_SRC)
+ALL_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(ALL_SRC))
 
 # ---- rules -------------------------------------------------------------------
 
-.PHONY: all run clean
+.PHONY: all run bench clean
 all: $(EXE)
 
 $(EXE): $(ALL_OBJ)
@@ -221,25 +211,24 @@ $(GEN)/wall_media_embedded.c: tools/embed_bin.py $(wildcard assets/wall.bpack)
 	$(Q)$(PYTHON) tools/embed_bin.py $@ --size "unsigned long" --len --rows 24 --missing-ok \
 	  moon_wall_media_pack=assets/wall.bpack
 
-# One generator run writes a whole variant; a stamp stands for its outputs.
-$(GEN)/physics_math/%.stamp: $(PHYSICS_SRC) $(PHYSICS_HDR) tools/ps2_replay_float.py
-	$(call say,PS2FP,$*)
-	$(Q)$(REPLAY_FLOAT) $(if $(filter legacy,$*),--legacy) --out $(GEN)/physics_math/$* \
-	  --generated-dir $(GEN) $(PHYSICS_SRC)
-	@touch $@
-
-$(GEN)/physics_math/logger.stamp: src/core/logger.c src/core/logger.h $(PHYSICS_HDR) tools/ps2_replay_float.py
-	$(call say,PS2FP,logger)
-	$(Q)$(REPLAY_FLOAT) --out $(GEN)/physics_math/logger --generated-dir $(GEN) src/core/logger.c
-	@touch $@
-
-$(PHYS_PS2): $(GEN)/physics_math/ps2.stamp ;
-$(PHYS_LEGACY): $(GEN)/physics_math/legacy.stamp ;
-$(PHYS_LOGGER): $(GEN)/physics_math/logger.stamp ;
+# Headless physics timing: a B-spec race on the disc, no window or sound.
+BENCH := $(BUILD)/physics_step_cost
+BENCH_LIB := $(BUILD)/libcore.a
+BENCH_LIB_SRC := $(CORE) $(PHYSICS_SRC) $(MINIZ) $(SH4ZAM) \
+  $(filter src/platform/common/%,$(PLATFORM_SRC))
+$(BENCH_LIB): $(patsubst %.c,$(OBJ)/%.o,$(BENCH_LIB_SRC))
+	$(call say,AR,$@)
+	$(Q)rm -f $@ && $(AR) rcs $@ $^
+$(BENCH): $(OBJ)/tools/physics_step_cost.o $(BENCH_LIB)
+	$(call say,LINK,$@)
+	$(Q)$(CC) $(OPT) -o $@ $< $(BENCH_LIB) -lm -pthread
 
 DISC ?= $(shell ls disc/*.iso 2>/dev/null | head -n 1)
 run: $(EXE)
 	$(EXE) "$(DISC)"
+
+bench: $(BENCH)
+	$(BENCH) "$(DISC)" tsukuba 6 3000 5
 
 clean:
 	rm -rf $(BUILD)

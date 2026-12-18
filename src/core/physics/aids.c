@@ -27,7 +27,7 @@ enum {
 
 static float ps2_sqrt(float x)
 {
-    return x == 0 ? x : sqrtf(fabsf(x));
+    return x == 0 ? x : shz_sqrtf(shz_fabsf(x));
 }
 static float clamp01(float x)
 {
@@ -101,8 +101,8 @@ static void balance(uint32_t car)
                 yaw = -yaw;
                 yacc = -yacc;
             }
-            want = (speed * gt4_cosf(steer)) / GT4_F32(params + 0x18);
-            if (0 < want && K(0x3e4ccccc) < fabsf(F(CAR_LAT_ACCEL)) / grip) {
+            want = (speed * gt4_sinf(steer)) / GT4_F32(params + 0x18);
+            if (0 < want && K(0x3e4ccccc) < shz_fabsf(F(CAR_LAT_ACCEL)) / grip) {
                 if (0 < yacc * yaw)
                     yaw = yaw + yacc * 0.5f;
                 if (yaw < want)

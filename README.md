@@ -475,10 +475,11 @@ Mods go in `%APPDATA%\MoonEngine\MoonEngine\mods\` (Linux: `~/.local/share/MoonE
 
 One Makefile, no CMake, nothing downloaded. Linux only for now.
 
-Needs GCC or Clang, GNU make, SDL2, libcurl and OpenGL development files, and Python 3 with pycparser 3.0:
+Needs GCC or Clang, GNU make, Python 3, SDL2, libcurl and OpenGL development files, and the sh4zam submodule:
 
 ```bash
-sudo apt install build-essential libsdl2-dev libcurl4-openssl-dev libgl1-mesa-dev python3-pycparser
+sudo apt install build-essential python3 libsdl2-dev libcurl4-openssl-dev libgl1-mesa-dev
+git submodule update --init
 make -j$(nproc)          # -> build/linux/MoonEngine
 make run                 # runs it on the .iso in disc/
 ```

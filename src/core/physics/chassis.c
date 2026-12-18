@@ -10,8 +10,8 @@
 /* func_0036C9F8: body rotation rows from the three angles. */
 void gt4_rotation_from_angles(float *a, float *b, float *c, float x, float y, float z)
 {
-    float cx = gt4_cosf(x), sx = gt4_sinf(x), cy = gt4_cosf(y), sy = gt4_sinf(y), cz = gt4_cosf(z),
-          sz = gt4_sinf(z);
+    float cx = gt4_sinf(x), sx = gt4_cosf(x), cy = gt4_sinf(y), sy = gt4_cosf(y), cz = gt4_sinf(z),
+          sz = gt4_cosf(z);
     float szcx = sz * cx, czcx = cz * cx;
     b[2] = -sx * cy;
     b[0] = sz * sy - czcx * cy;
@@ -63,7 +63,7 @@ static void drive_reaction(uint32_t car, float *moment, float *lift)
         int axle = i < n ? GT4_U8(layout + LAYOUT_AXLE + i) : 0;
         int pos = GT4_U8(layout + LAYOUT_POSITION + i);
         float f =
-            gt4_sinf(GT4_F32(w + WHEEL_STEER)) * (GT4_F32(w + WHEEL_70) + GT4_F32(w + WHEEL_74));
+            gt4_cosf(GT4_F32(w + WHEEL_STEER)) * (GT4_F32(w + WHEEL_70) + GT4_F32(w + WHEEL_74));
         float h = f * GT4_F32(params + PARAMS_2C4 + axle * 4);
         m = m + h * GT4_F32(params + PARAMS_12C + pos * 4);
         n = GT4_U8(layout + LAYOUT_WHEELS);
@@ -644,12 +644,12 @@ void gt4_car_ground_frame(uint32_t car)
         return;
     }
 
-    front = (h[0] + h[1]) - (h[2] + h[3]);
+    front = gt4_sat(gt4_sat(h[0] + h[1]) - gt4_sat(h[2] + h[3])); /* -FLT_MAX: no ground */
     a = h[0] + (h[2] - h[0]) * GT4_F32(params + 0x20);
     b = h[1] + (h[3] - h[1]) * GT4_F32(params + 0x20);
-    s = GT4_F32(params + 0x18) * gt4_sinf(GT4_F32(car + CAR_ANGLES));
+    s = GT4_F32(params + 0x18) * gt4_cosf(GT4_F32(car + CAR_ANGLES));
     pitch = gt4_atan2f(front * half, s);
-    s = GT4_F32(params + 0x1c) * gt4_sinf(GT4_F32(car + CAR_ANGLES + 4));
+    s = GT4_F32(params + 0x1c) * gt4_cosf(GT4_F32(car + CAR_ANGLES + 4));
     GT4_F32(car + CAR_GROUND_PITCH) = pitch;
     roll = gt4_atan2f(a - b, s);
     GT4_F32(car + CAR_GROUND_ROLL) = roll;
@@ -671,7 +671,7 @@ void gt4_car_wheel_setup(uint32_t car)
         uint32_t w = gt4_car_wheel(car, i);
         float v = GT4_F32(w + WHEEL_VEL_X) * GT4_F32(w + WHEEL_VEL_X) +
                   GT4_F32(w + WHEEL_VEL_Y) * GT4_F32(w + WHEEL_VEL_Y);
-        v = (v == 0 ? v : sqrtf(fabsf(v))) * gt4_f32(0x3ca3d70bu);
+        v = (v == 0 ? v : shz_sqrtf(shz_fabsf(v))) * gt4_f32(0x3ca3d70bu);
         GT4_F32(w + WHEEL_40) = 1.0f < v ? 1.0f : v;
     }
     gt4_car_ground_points(car);

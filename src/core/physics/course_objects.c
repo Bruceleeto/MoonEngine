@@ -45,7 +45,7 @@ static void point_world(const gt4_course_gadget *g, unsigned point, float p[3])
 }
 static void limit_spin(gt4_course_gadget *g)
 { /* 003E3218: any component above 20 scales all three by 0.2. */
-    if (fabsf(g->angular[0]) > 20 || fabsf(g->angular[1]) > 20 || fabsf(g->angular[2]) > 20)
+    if (shz_fabsf(g->angular[0]) > 20 || shz_fabsf(g->angular[1]) > 20 || shz_fabsf(g->angular[2]) > 20)
         for (int i = 0; i < 3; i++)
             g->angular[i] *= K(0x3e4ccccc);
 }
@@ -127,10 +127,10 @@ int gt4_course_object_ground(gt4_course_gadget *g, unsigned point, const float n
     for (int i = 0; i < 3; i++)
         tangent[i] = v[i] - speed * n[i];
     float len2 = dot(tangent, tangent);
-    friction = len2 > 0 ? friction / sqrtf(len2) : 1;
+    friction = len2 > 0 ? friction / shz_sqrtf(len2) : 1;
     if (friction > 1)
         friction = 1;
-    float clipped = fminf(1, friction);
+    float clipped = shz_fminf(1, friction);
     for (int i = 0; i < 3; i++) {
         g->velocity[i] += n[i] * acceleration - clipped * tangent[i];
     }
@@ -190,7 +190,7 @@ int gt4_course_object_wall(gt4_course_gadget *g, uint32_t wall, const float prev
     if (t > 0 && t < 1) {
         float ez = t * dz - pz, ex = t * dx - px;
         if (ex * ex + ez * ez < reach * reach) {
-            float r = reach / sqrtf(len2);
+            float r = reach / shz_sqrtf(len2);
             g->pos[0] += ex + dz * r;
             g->pos[2] += ez - dx * r;
             separated = 1;
@@ -214,7 +214,7 @@ int gt4_course_object_wall(gt4_course_gadget *g, uint32_t wall, const float prev
         g->pos[1] -= f * sy;
         g->pos[2] -= f * sz;
     }
-    float len = sqrtf(len2), normal[3] = {dz / len, 0, -dx / len};
+    float len = shz_sqrtf(len2), normal[3] = {dz / len, 0, -dx / len};
     /* D_006A396C is 0x7fffffff, read as maximum finite by EE FPU. */
     unsigned choice = 0, count = g->descriptor[3];
     float best = K(0x7f7fffff);
@@ -240,8 +240,8 @@ static void walls(gt4_course_gadget *g, uint32_t mesh, const float previous[3],
     /* 00395A38/003E6A58: the ground triangle's wall list, centre sweep
        rectangle (003E2B28 +5D8..620), signed closing-vertex links. */
     int32_t id = g->ground_id;
-    float x0 = fminf(previous[0], g->pos[0]), x1 = fmaxf(previous[0], g->pos[0]);
-    float z0 = fminf(previous[2], g->pos[2]), z1 = fmaxf(previous[2], g->pos[2]);
+    float x0 = shz_fminf(previous[0], g->pos[0]), x1 = shz_fmaxf(previous[0], g->pos[0]);
+    float z0 = shz_fminf(previous[2], g->pos[2]), z1 = shz_fmaxf(previous[2], g->pos[2]);
     if (id < 0) {
         gt4_ray_hit hit;
         float at[3] = {(x0 + x1) * .5f, 10000, (z0 + z1) * .5f};
@@ -279,8 +279,8 @@ void gt4_course_object_integrate(gt4_course_gadget *g, float dt)
     for (int i = 0; i < 3; i++)
         inertia[i] = readf(g->descriptor + 4 + i * 4);
     for (int stage = 0; stage < 4; stage++) {
-        float sx = sinf(g->angles[0]), cx = cosf(g->angles[0]), sz = sinf(g->angles[2]),
-              cz = cosf(g->angles[2]);
+        float sx = shz_sinf(g->angles[0]), cx = shz_cosf(g->angles[0]), sz = shz_sinf(g->angles[2]),
+              cz = shz_cosf(g->angles[2]);
         float x = g->angular[0], y = g->angular[1], z = g->angular[2], step = dt * moves[stage];
         float a = (x * sz - y * cz) / cx;
         g->angles[1] += a * step;
@@ -309,8 +309,8 @@ static void car_planes(uint32_t h, float out[5][4], float position[3], float vel
     /* 003E5108: yaw-only car transform and five planes of D_006A3978,
        through (half-length,0,-half-width), (-length,0,-width),
        (-length,0,front), (length,0,front), and (0,1.5,0). */
-    float yaw = GT4_F32(h + 0x474), c = cosf(yaw), s = sinf(yaw);
-    if (fabsf(yaw) > K(0x42c90fda)) {
+    float yaw = GT4_F32(h + 0x474), c = shz_cosf(yaw), s = shz_sinf(yaw);
+    if (shz_fabsf(yaw) > K(0x42c90fda)) {
         GT4_F32(h + 0x474) = 0;
         c = 1;
         s = 0;
@@ -410,8 +410,8 @@ void gt4_course_objects_step(gt4_course_gadgets *g, uint32_t cond, float dt)
                         (int32_t)((uint16_t)hit.tri | (uint32_t)(uint16_t)hit.leaf << 16);
                     memcpy(p->normal, hit.normal, 12);
                     p->plane = hit.plane;
-                    p->sun = (float)(int)fminf(255, fmaxf(0, hit.u * 255)) / 255.f;
-                    p->shade = (float)(int)fminf(255, fmaxf(0, hit.v * 255)) / 255.f;
+                    p->sun = (float)(int)shz_fminf(255, shz_fmaxf(0, hit.u * 255)) / 255.f;
+                    p->shade = (float)(int)shz_fminf(255, shz_fmaxf(0, hit.v * 255)) / 255.f;
                     ground(p, points, count);
                 } else
                     continue;

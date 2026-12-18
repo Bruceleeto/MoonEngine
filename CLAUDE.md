@@ -18,22 +18,30 @@ renderer, and an offline asset converter.
   `video_settings_resolve_native`), the Dreamcast's output size.
 - Movies are off unless `make MOVIES=1` (libav from `tools/build_libav.sh linux`).
 - `src/platform/sdl/vk_stubs.c` stands in for the removed Vulkan code.
+- Physics state still lives in an emulated 32 MB PS2 RAM image
+  (`gt4_phys_mem`, `race_run.c` RAM_SIZE, ~9000 `GT4_F32(addr)` accesses);
+  must become real structs for the Dreamcast.
+- `fesetround(FE_TOWARDZERO)` toggles remain in ~25 non-physics files.
 - Next: the user is working on the renderer.
 
 ## Build layout (Makefile)
 
-- Source lists live in the Makefile: `APP`, `CORE`, `CORE_STRICT`,
-  `PLATFORM_SRC`, `PLATFORM_STRICT`, `MINIZ`.
-- `*_STRICT` files and all physics get `-ffp-contract=off -frounding-math`
-  (PS2 float semantics; replays and demos depend on them).
-- `tools/ps2_replay_float.py` (pycparser) rewrites `src/core/physics/*.c` and
-  `src/core/logger.c` into `build/linux/gen/physics_math/{ps2,legacy,logger}`.
-  Physics is always compiled from those generated files, never the originals.
+- Source lists live in the Makefile: `APP`, `CORE`, `PLATFORM_SRC`,
+  `PHYSICS_SRC`, `MINIZ`, `SH4ZAM`.
+- Physics runs on plain floats; sqrt and trig go through sh4zam
+  (`third_party/sh4zam`, a git submodule; SW back-end on PC, SH4 asm on DC).
+  The PS2 integer float model is gone except `disc_replay.c`'s demo cipher,
+  which needs exact PS2 math (`third_party/ps2float`).
+- `gt4_sinf`/`gt4_cosf` were swapped upstream (the old "sinf" returned the
+  cosine); every caller was renamed, so they now mean what they say.
+- `gt4_sat()` (phys.h) clamps inf back to +-FLT_MAX where the code relies on
+  the PS2 FPU saturating (the -FLT_MAX "no ground" sentinel).
+- `make bench`: headless 6-car physics timing. 2026-12-18: 1015 us/step with
+  the PS2 float model -> ~47 us/step native + sh4zam (x86, -O3).
 - `tools/embed_bin.py` embeds the logos, FSR shaders and the optional
   `assets/wall.bpack`; `tools/configure_update.py` writes `launcher_release.h`.
 - miniz is in `third_party/miniz`.
-- Build logs and the old CMake `compile_commands.json` are in `build-logs/`
-  (git-ignored).
+- Build logs are in `build-logs/` (git-ignored).
 
 ## Dreamcast constraints to design for
 
@@ -44,8 +52,6 @@ renderer, and an offline asset converter.
   simpler meshes, ADPCM audio) made offline on the PC, as iortcw does.
 - No OpenGL 3.3 / shaders: the renderer must target the PVR (KOS pvr API or
   GLdc).
-- The exact PS2 float emulation costs CPU; it may have to give way to plain
-  floats on the SH-4.
 
 ## Rules
 

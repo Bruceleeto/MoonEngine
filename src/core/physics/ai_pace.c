@@ -62,15 +62,15 @@ static float pace_curvature(const gt4_ai_line_point *p, int n, int i, int span)
     float abx = p[b].x - p[a].x, abz = p[b].z - p[a].z;
     float bcx = p[c].x - p[b].x, bcz = p[c].z - p[b].z;
     float cax = p[a].x - p[c].x, caz = p[a].z - p[c].z;
-    float ab = sqrtf(abx * abx + abz * abz);
-    float bc = sqrtf(bcx * bcx + bcz * bcz);
-    float ca = sqrtf(cax * cax + caz * caz);
+    float ab = shz_sqrtf(abx * abx + abz * abz);
+    float bc = shz_sqrtf(bcx * bcx + bcz * bcz);
+    float ca = shz_sqrtf(cax * cax + caz * caz);
     float cross, denom;
     if (ab < 1e-6f || bc < 1e-6f || ca < 1e-6f)
         return 0.f;
     cross = abx * bcz - abz * bcx;
     denom = ab * bc * ca;
-    if (fabsf(denom) < 1e-12f)
+    if (shz_fabsf(denom) < 1e-12f)
         return 0.f;
     return 2.f * cross / denom;
 }
@@ -141,7 +141,7 @@ static int pace_build(uint32_t obj, pace_plan *plan)
         goto fail;
 
     for (int i = 0; i < n; i++) {
-        k[i] = fabsf(pace_curvature(pts, n, i, PACE_SPAN));
+        k[i] = shz_fabsf(pace_curvature(pts, n, i, PACE_SPAN));
         dist[i] = pts[i].distance;
     }
     for (int pass = 0; pass < 3; pass++) {
@@ -153,7 +153,7 @@ static int pace_build(uint32_t obj, pace_plan *plan)
     for (int i = 0; i < n; i++) {
         float lim = top;
         if (k[i] > 1e-9f) {
-            lim = sqrtf(PACE_MU * PACE_G / k[i]);
+            lim = shz_sqrtf(PACE_MU * PACE_G / k[i]);
             if (lim > top)
                 lim = top;
         }
@@ -165,7 +165,7 @@ static int pace_build(uint32_t obj, pace_plan *plan)
         for (int i = n - 1; i >= 0; i--) {
             int nx = (i + 1) % n;
             float ds = pace_ds(pts, n, i, length);
-            float lim = sqrtf(v[nx] * v[nx] + 2.f * PACE_MU * PACE_G * ds);
+            float lim = shz_sqrtf(v[nx] * v[nx] + 2.f * PACE_MU * PACE_G * ds);
             if (lim < v[i])
                 v[i] = lim;
         }
@@ -174,7 +174,7 @@ static int pace_build(uint32_t obj, pace_plan *plan)
         for (int i = 0; i < n; i++) {
             int nx = (i + 1) % n;
             float ds = pace_ds(pts, n, i, length);
-            float lim = sqrtf(v[nx] * v[nx] + 2.f * PACE_ACCEL * PACE_MU * PACE_G * ds);
+            float lim = shz_sqrtf(v[nx] * v[nx] + 2.f * PACE_ACCEL * PACE_MU * PACE_G * ds);
             if (lim < v[i])
                 v[i] = lim;
         }
@@ -186,7 +186,7 @@ static int pace_build(uint32_t obj, pace_plan *plan)
         if (!gt4_ai_pace_section(obj, s, &d, NULL, NULL, NULL, NULL))
             goto fail;
         for (int i = 0; i < n; i++) {
-            float delta = fabsf(d - pts[i].distance);
+            float delta = shz_fabsf(d - pts[i].distance);
             if (delta > length * .5f)
                 delta = length - delta;
             if (delta < best) {
@@ -218,7 +218,7 @@ static int pace_build(uint32_t obj, pace_plan *plan)
             if (sv > straight_v)
                 straight_v = sv;
         }
-        if (straight_len < 40 || fabsf(straight_v - top) > .1f) {
+        if (straight_len < 40 || shz_fabsf(straight_v - top) > .1f) {
             fprintf(stderr,
                     "ai pace check: FAIL mu=%.2f straight len=%dm max=%.2f top=%.2f\n",
                     (double)PACE_MU, straight_len, (double)straight_v, (double)top);
@@ -233,11 +233,11 @@ static int pace_build(uint32_t obj, pace_plan *plan)
             hairpin = i;
         }
     if (hairpin >= 0 && hairpin_k > 1e-9f) {
-        hairpin_lim = sqrtf(PACE_MU * PACE_G / hairpin_k);
+        hairpin_lim = shz_sqrtf(PACE_MU * PACE_G / hairpin_k);
         if (hairpin_lim > top)
             hairpin_lim = top;
         hairpin_v = v[hairpin];
-        if (fabsf(hairpin_v - hairpin_lim) > .5f) {
+        if (shz_fabsf(hairpin_v - hairpin_lim) > .5f) {
             fprintf(stderr,
                     "ai pace check: FAIL mu=%.2f hairpin R=%.1f v=%.2f want=%.2f\n",
                     (double)PACE_MU, (double)(1.f / hairpin_k), (double)hairpin_v,

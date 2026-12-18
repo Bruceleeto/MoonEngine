@@ -212,7 +212,7 @@ static int pass_before_braking(const gt4_ai_car *c, float course, float *out_gap
     for (int k = 0; k <= 8; k++) {
         if (!gt4_ai_pace_section(obj, sec + k, &d, &x, &y, &rad, &kind))
             break;
-        if (kind != 0 && fabsf(rad) > 2.f && fabsf(rad) < 250.f) {
+        if (kind != 0 && shz_fabsf(rad) > 2.f && shz_fabsf(rad) < 250.f) {
             to_corner = d - c->dist;
             if (to_corner < 0.f && course > 1.f)
                 to_corner += course;
@@ -386,14 +386,14 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
             lateral_apply(s, car);
         pos = (int)GT4_U8(car + CAR_FIELD_POSITION);
         sec = (int)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1d);
-        side = fmaxf(c->clear_l, c->clear_r);
+        side = shz_fmaxf(c->clear_l, c->clear_r);
         /* A5: in the tow - close behind, same line, straight-ish. The draft
            is closing speed the car does not pay for, so a pass can start
            from further back than the clean-air window allows. */
         int draft = 0;
         if (gt4_race_run_ai_awareness_ext() && c->ahead_id >= 0 && c->ahead_id < n) {
             const gt4_ai_car *av = &a.car[c->ahead_id];
-            float dl = fabsf(c->lateral - av->lateral);
+            float dl = shz_fabsf(c->lateral - av->lateral);
             float sd = 0.f, sx = 0.f, sy = 0.f, srad = 0.f;
             int skind = 1;
             /* A tow needs a car the same speed on the same line; a gentle
@@ -401,8 +401,8 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
                never fire: 88 events in 38 min). */
             if (gt4_ai_pace_section(car + CAR_FIELD_DRIVER_MODEL, sec, &sd, &sx, &sy, &srad,
                                     &skind))
-                draft = !rule_off("MOON_AI_DRAFT_OFF") && (skind == 0 || fabsf(srad) > 120.f) &&
-                        c->gap > 5.f && c->gap < 28.f && fabsf(c->closing) < 1.5f && dl < 1.5f;
+                draft = !rule_off("MOON_AI_DRAFT_OFF") && (skind == 0 || shz_fabsf(srad) > 120.f) &&
+                        c->gap > 5.f && c->gap < 28.f && shz_fabsf(c->closing) < 1.5f && dl < 1.5f;
         }
         if (draft != s->draft_last) {
             s->draft_last = draft;
@@ -553,7 +553,7 @@ void gt4_race_run_ai_craft(gt4_race_run *r)
                 if (clean_ext()) {
                     int cur = (int)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1c);
                     int dir = c->clear_l > c->clear_r ? -1 : 1;
-                    float cs = fmaxf(c->clear_l, c->clear_r);
+                    float cs = shz_fmaxf(c->clear_l, c->clear_r);
                     if (!side_line(cur, dir))
                         dir = -dir;
                     if (!side_line(cur, dir))

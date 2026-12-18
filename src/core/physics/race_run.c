@@ -8,7 +8,6 @@
  * race's parts around the step.
  */
 #include "race_run.h"
-#include "replay_run.h"
 #include "fields_conductor.h"
 #include "course_objects.h"
 #include "license_session.h"
@@ -328,7 +327,7 @@ static float sight_lateral(uint32_t lines, int line, float dist, float car_x, fl
         return 1e9f;
     tx = q1[0] - q0[0];
     tz = q1[2] - q0[2];
-    n = sqrtf(tx * tx + tz * tz);
+    n = shz_sqrtf(tx * tx + tz * tz);
     if (n < 1e-4f)
         return 1e9f;
     return (car_x - q0[0]) * (-tz / n) + (car_z - q0[2]) * (tx / n);
@@ -395,7 +394,7 @@ void gt4_phantom_sight(uint32_t c)
             lp = sight_lateral(c + CONDUCTOR_FIELD_LINES_U, oline >= 0 ? oline : pline, pd, px, pz);
             if (lo > 1e8f || lp > 1e8f)
                 continue; /* no line geometry: never guess a cap */
-            lat = fabsf(lp - lo);
+            lat = shz_fabsf(lp - lo);
             if (lat > SIGHT_LANE)
                 continue; /* another line: not in this official's path */
             sg = (max_gap - gap) / (max_gap - SIGHT_CAR_LEN);
@@ -669,8 +668,8 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
                 gap += len;
             if (gap < min_gap)
                 min_gap = gap;
-            if (fabsf(lateral) > max_lat)
-                max_lat = fabsf(lateral);
+            if (shz_fabsf(lateral) > max_lat)
+                max_lat = shz_fabsf(lateral);
             prev = dist_i;
         }
         fprintf(stderr,
@@ -805,7 +804,7 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
                 }
             }
             fprintf(stderr, "line6 nearest slot5: t=%.1f x=%.3f y=%.3f z=%.3f d=%.2f\n", bt, bq[0],
-                    bq[1], bq[2], sqrtf(best));
+                    bq[1], bq[2], shz_sqrtf(best));
         }
         if (!list || n < 2 || n > 64 || want < 2 || want > 128 || want * 16 > 0x800) {
             fprintf(stderr,
@@ -852,7 +851,7 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
             float pitch = 8.f;
             if (base >= 0.f && prev >= 0.f) {
                 float dx = base_q[0] - prev_q[0], dy = base_q[1] - prev_q[1];
-                pitch = sqrtf(dx * dx + dy * dy);
+                pitch = shz_sqrtf(dx * dx + dy * dy);
                 if (!(pitch >= 5.f && pitch <= 12.f))
                     pitch = 8.f;
             }
@@ -879,7 +878,7 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
                 GT4_F32(e) = q0[0];
                 GT4_F32(e + 4) = q0[2];
                 GT4_F32(e + 8) = -q0[1];
-                GT4_F32(e + 0xc) = atan2f(q0[0] - q1[0], q1[1] - q0[1]) - 3.14159265f;
+                GT4_F32(e + 0xc) = shz_atan2f(q0[0] - q1[0], q1[1] - q0[1]) - 3.14159265f;
                 fprintf(stderr,
                         "phantom grid slot: %d x=%.2f h=%.2f z=%.2f hdg=%.3f\n", n + i, q0[0],
                         q0[2], -q0[1], GT4_F32(e + 0xc));
@@ -1091,12 +1090,6 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
 {
     gt4_race_set_no_finish(0); /* a normal run never inherits the lab's gate */
     gt4_ai_reset_lab_commit();
-#ifndef MOON_LEGACY_RECORDING
-    /* Native GT4R v1 predates the EE arithmetic correction. Keep its old
-       commands reproducible; live races and original files share the solver. */
-    if (d && d->legacy_recording)
-        return legacy_gt4_race_run_open(disc, d, msg, len);
-#endif
     gt4_race_run *r;
     const char *err = NULL;
     fenv_t env;
@@ -1516,7 +1509,7 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
         uint32_t car = COND + CONDUCTOR_FIELD_CARS_U + (uint32_t)i * CAR_SIZE;
         float ground = 0;
         for (int k = 0; k < 4; k++) {
-            ground += GT4_F32(gt4_car_wheel(car, k) + WHEEL_8C);
+            ground = gt4_sat(ground + GT4_F32(gt4_car_wheel(car, k) + WHEEL_8C));
             r->travel0[i][k] = GT4_F32(gt4_car_wheel(car, k) + WHEEL_TRAVEL);
         }
         r->height[i] = GT4_F32(car + CAR_POSITION + 8) - ground * .25f;
@@ -1777,7 +1770,7 @@ static void ai_diff_car(gt4_race_run *r, int id, uint32_t car, int mode)
     for (int k = 0; k < AI_DIFF_FIELDS; k++) {
         float want = r->ai_diff_base[id][k] * m[k];
         float now = GT4_F32(prof + ai_diff_offset[k]);
-        if (!(fabsf(now - want) <= 1e-6f * (1.0f + fabsf(want)))) {
+        if (!(shz_fabsf(now - want) <= 1e-6f * (1.0f + shz_fabsf(want)))) {
             GT4_F32(prof + ai_diff_offset[k]) = want;
             changed = 1;
         }
@@ -3008,14 +3001,14 @@ static void contact_body_speed(uint32_t car, float vx, float vy)
     float rx = GT4_F32(car + CAR_MATRIX + 0xc), ry = GT4_F32(car + CAR_MATRIX + 0x10);
     GT4_F32(car + CAR_SPEED) = vx * fx + vy * fy;
     GT4_F32(car + CAR_LAT_SPEED) = vx * rx + vy * ry;
-    GT4_F32(car + CAR_ABS_SPEED) = sqrtf(vx * vx + vy * vy);
+    GT4_F32(car + CAR_ABS_SPEED) = shz_sqrtf(vx * vx + vy * vy);
 }
 
 static float contact_hull_radius(uint32_t car)
 {
     uint32_t p = GT4_U32(car + CAR_PARAMS);
     float w = GT4_F32(p), hl = GT4_F32(p + 8) * .5f;
-    return sqrtf(w * w + hl * hl);
+    return shz_sqrtf(w * w + hl * hl);
 }
 
 /* One cross-conductor pair. The guest solver only sees the six cars inside
@@ -3030,10 +3023,10 @@ static int phantom_contact_pair(gt4_race_run *r, uint32_t ca, uint32_t cb, int i
     float dx = GT4_F32(cb + CAR_POSITION) - GT4_F32(ca + CAR_POSITION);
     float dy = GT4_F32(cb + CAR_POSITION + 4) - GT4_F32(ca + CAR_POSITION + 4);
     float dz = GT4_F32(cb + CAR_POSITION + 8) - GT4_F32(ca + CAR_POSITION + 8);
-    if (fabsf(dz) > 2.f)
+    if (shz_fabsf(dz) > 2.f)
         return 0;
     float ra = contact_hull_radius(ca), rb = contact_hull_radius(cb);
-    float d = sqrtf(dx * dx + dy * dy);
+    float d = shz_sqrtf(dx * dx + dy * dy);
     if (d >= ra + rb || d < .05f)
         return 0;
     uint32_t params_a = GT4_U32(ca + CAR_PARAMS), params_b = GT4_U32(cb + CAR_PARAMS);
@@ -3047,14 +3040,14 @@ static int phantom_contact_pair(gt4_race_run *r, uint32_t ca, uint32_t cb, int i
     float best = 1e30f, nx = 0, ny = 0;
     for (int k = 0; k < 4; k++) {
         float ax = axes[k][0], ay = axes[k][1];
-        float al = sqrtf(ax * ax + ay * ay);
+        float al = shz_sqrtf(ax * ax + ay * ay);
         if (al < .001f)
             continue;
         ax /= al;
         ay /= al;
-        float proj = fabsf(dx * ax + dy * ay);
-        float ea = hw_a * fabsf(afx * ax + afz * ay) + hl_a * fabsf(asx * ax + asz * ay);
-        float eb = hw_b * fabsf(bfx * ax + bfz * ay) + hl_b * fabsf(bsx * ax + bsz * ay);
+        float proj = shz_fabsf(dx * ax + dy * ay);
+        float ea = hw_a * shz_fabsf(afx * ax + afz * ay) + hl_a * shz_fabsf(asx * ax + asz * ay);
+        float eb = hw_b * shz_fabsf(bfx * ax + bfz * ay) + hl_b * shz_fabsf(bsx * ax + bsz * ay);
         float overlap = ea + eb - proj;
         if (overlap <= 0)
             return 0;
@@ -3219,13 +3212,13 @@ static float native_phantom_corner_cap(const gt4_race_run *r, int line, float di
         !gt4_line_course_point(lines, line, dist + 7.5f, b) ||
         !gt4_line_course_point(lines, line, dist + 15.f, c))
         return 1e9f;
-    float h0 = atan2f(b[0] - a[0], b[1] - a[1]);
-    float h1 = atan2f(c[0] - b[0], c[1] - b[1]);
-    float dh = fabsf(remainderf(h1 - h0, 6.2831853f));
+    float h0 = shz_atan2f(b[0] - a[0], b[1] - a[1]);
+    float h1 = shz_atan2f(c[0] - b[0], c[1] - b[1]);
+    float dh = shz_fabsf(remainderf(h1 - h0, 6.2831853f));
     if (dh < 1e-4f)
         return 1e9f;
     float radius = 7.5f / dh;
-    return sqrtf(14.f * radius);
+    return shz_sqrtf(14.f * radius);
 }
 
 static void native_phantom_pace_report(gt4_race_run *r)
@@ -3288,7 +3281,7 @@ static void native_phantoms_step(gt4_race_run *r)
             target = 4.f;
         if (go) {
             float speed = r->native[i].speed;
-            float accel = 7.5f * (1.f - fminf(1.f, speed / fmaxf(target, 1.f)));
+            float accel = 7.5f * (1.f - shz_fminf(1.f, speed / shz_fmaxf(target, 1.f)));
             if (accel < 1.f)
                 accel = 1.f;
             speed += accel * dt;
@@ -3353,7 +3346,7 @@ static void native_phantoms_step(gt4_race_run *r)
         p1[0] = p1p[0];
         p1[1] = p1p[2];
         p1[2] = -p1p[1];
-        float dx = p1[0] - p0[0], dz = p1[2] - p0[2], n = sqrtf(dx * dx + dz * dz);
+        float dx = p1[0] - p0[0], dz = p1[2] - p0[2], n = shz_sqrtf(dx * dx + dz * dz);
         if (n > 1e-4f) {
             dx /= n;
             dz /= n;
@@ -3361,14 +3354,14 @@ static void native_phantoms_step(gt4_race_run *r)
             dx = 0;
             dz = -1;
         }
-        r->native[i].heading = atan2f(dx, -dz);
+        r->native[i].heading = shz_atan2f(dx, -dz);
         r->native[i].pos[0] = p0[0] - dz * r->native[i].lateral;
         r->native[i].pos[1] = p0[1];
         r->native[i].pos[2] = p0[2] + dx * r->native[i].lateral;
         uint32_t ground_car = gt4_race_run_car(r, 0);
         if (ground_car) {
             float ground_y = GT4_F32(ground_car + CAR_POSITION + 4);
-            float dy = fabsf(r->native[i].pos[1] - ground_y);
+            float dy = shz_fabsf(r->native[i].pos[1] - ground_y);
             if (dy > r->phantom_ground_max)
                 r->phantom_ground_max = dy;
             r->native[i].pos[1] = ground_y;
@@ -3378,7 +3371,7 @@ static void native_phantoms_step(gt4_race_run *r)
         if (player_car && gt4_race_run_xy(r, 0, &px, &pz)) {
             float dxp = r->native[i].pos[0] - px;
             float dzp = r->native[i].pos[2] - pz;
-            float d = sqrtf(dxp * dxp + dzp * dzp);
+            float d = shz_sqrtf(dxp * dxp + dzp * dzp);
             if (d < 2.5f) {
                 r->native[i].dist -= 1.f;
                 r->native[i].speed *= .35f;
@@ -3618,7 +3611,7 @@ static void phantom_side_trace(gt4_race_run *r)
         int player = (int)GT4_U8(car + CAR_PLAYER);
         float ratio = GT4_F32(0x01eeffa0u + (uint32_t)player * 4u);
         int st = (int)GT4_U8(obj + 0x1e);
-        int changed = st != prev_state[k] || fabsf(ratio - prev_ratio[k]) > 1e-4f;
+        int changed = st != prev_state[k] || shz_fabsf(ratio - prev_ratio[k]) > 1e-4f;
         if (!(r->frames % 30 == 0) && !changed)
             continue;
         prev_state[k] = st;
@@ -3892,10 +3885,6 @@ void gt4_race_run_engine_apply(gt4_race_run *r)
 int gt4_race_run_frame(gt4_race_run *r)
 {
     static int engine_traced;
-#ifndef MOON_LEGACY_RECORDING
-    if (r && r->legacy_recording)
-        return legacy_gt4_race_run_frame(r);
-#endif
     fenv_t env;
     if (!r)
         return 0;
@@ -4162,7 +4151,7 @@ int gt4_race_run_frame(gt4_race_run *r)
                    from the distance field: that field is in the phantom
                    conductor's scale and is not written every frame. */
                 {
-                    float sp = fabsf(GT4_F32(car + CAR_SPEED));
+                    float sp = shz_fabsf(GT4_F32(car + CAR_SPEED));
                     if (sp < 200.f)
                         r->phantom_travelled[i] += sp / 60.f;
                 }
@@ -4190,7 +4179,7 @@ int gt4_race_run_frame(gt4_race_run *r)
                 uint16_t olap = GT4_U16(r->cond + CONDUCTOR_FIELD_CARS_U + CAR_POSITION +
                                         CAR_BLOCK_LAP_COUNT);
                 if (plap > olap &&
-                    fabsf(GT4_F32(r->phantom_car[0] + CAR_FIELD_COURSE_DISTANCE)) < 1.f)
+                    shz_fabsf(GT4_F32(r->phantom_car[0] + CAR_FIELD_COURSE_DISTANCE)) < 1.f)
                     r->phantom_lap_base = (int)plap - (int)olap;
             }
             /* Hold the phantoms until the official field actually starts
@@ -4474,7 +4463,7 @@ int gt4_race_run_phantom_pose(const gt4_race_run *r, int i, float pos[3], float 
         return 0;
     if (r->native_phantoms) {
         memcpy(pos, r->native[i].pos, sizeof r->native[i].pos);
-        float c = cosf(r->native[i].heading), s = sinf(r->native[i].heading);
+        float c = shz_cosf(r->native[i].heading), s = shz_sinf(r->native[i].heading);
         float m[9] = {c, 0, -s, 0, 1, 0, s, 0, c};
         memcpy(rot, m, sizeof m);
         memset(wheels, 0, 4 * 3 * sizeof(float));
@@ -4652,7 +4641,7 @@ static float drawn(uint32_t car, uint32_t now, uint32_t old)
    Rz(z) * Rx(x) * Ry(y), radians */
 static void turns(float z, float x, float y, float R[9])
 {
-    float sa = sinf(y), ca = cosf(y), sb = sinf(x), cb = cosf(x), sc = sinf(z), cc = cosf(z), A[9];
+    float sa = shz_sinf(y), ca = shz_cosf(y), sb = shz_sinf(x), cb = shz_cosf(x), sc = shz_sinf(z), cc = shz_cosf(z), A[9];
     A[0] = ca;
     A[1] = 0;
     A[2] = sa;

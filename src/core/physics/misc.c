@@ -10,7 +10,7 @@
 
 static float ps2_sqrt(float x)
 {
-    return x == 0 ? x : sqrtf(fabsf(x));
+    return x == 0 ? x : shz_sqrtf(shz_fabsf(x));
 }
 
 /* func_00343ED0: what the view and replay read of the last step. */

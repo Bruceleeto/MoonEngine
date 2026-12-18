@@ -52,7 +52,7 @@ enum {
 
 static float ps2_sqrt(float x)
 {
-    return x == 0 ? x : sqrtf(fabsf(x));
+    return x == 0 ? x : shz_sqrtf(shz_fabsf(x));
 }
 
 /* func_00348588: moves *p toward target by at most rate. */
@@ -1145,7 +1145,7 @@ void gt4_car_force_feedback(uint32_t car)
     }
     speed = GT4_F32(b + CAR_BLOCK_VELOCITY) * GT4_F32(b + CAR_BLOCK_VELOCITY) +
             GT4_F32(b + CAR_BLOCK_UNK_548) * GT4_F32(b + CAR_BLOCK_UNK_548);
-    speed = speed == 0 ? speed : sqrtf(fabsf(speed));
+    speed = speed == 0 ? speed : shz_sqrtf(shz_fabsf(speed));
     still = speed < K(0x3f0e38e3u);
     if (GT4_U32(0x00845bf0u)) { /* func_003F7C80 */
         uint8_t centre = GT4_U8(0x00622173u);
@@ -1192,8 +1192,8 @@ void gt4_car_force_feedback(uint32_t car)
         float sn, cs, t[3], u[3], d = 0;
         if (!(0 < (int8_t)GT4_U8(lay + LAYOUT_HANDBRAKE + i)))
             continue;
-        sn = gt4_sinf(GT4_F32(w));
-        cs = gt4_cosf(GT4_F32(w));
+        sn = gt4_cosf(GT4_F32(w));
+        cs = gt4_sinf(GT4_F32(w));
         for (int k = 0; k < 3; k++)
             t[k] = sn * GT4_F32(b + CAR_BLOCK_ORIENTATION_BASIS_1 + 4 * k) -
                    cs * GT4_F32(b + CAR_BLOCK_ORIENTATION_BASIS_0 + 4 * k);
@@ -1387,7 +1387,7 @@ void gt4_car_driver(uint32_t car, uint32_t buf)
 /* div.s as the EE does it: x/0 the largest float, signed as x^0 */
 static float ds_sqrt(float x)
 {
-    return x == 0 ? x : sqrtf(fabsf(x));
+    return x == 0 ? x : shz_sqrtf(shz_fabsf(x));
 }
 
 static float ds_div(float a, float b)

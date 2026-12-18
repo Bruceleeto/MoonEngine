@@ -197,7 +197,7 @@ int gt4_license_stop(uint32_t car, float *fraction)
     if (last < n)
         return 0;
     float x = GT4_F32(car + CAR_VELOCITY), y = GT4_F32(car + 0x64c), z = GT4_F32(car + 0x650);
-    float v = sqrtf(fabsf((x * x + y * y) + z * z)), limit = K(0x3e8e38e3u);
+    float v = shz_sqrtf(shz_fabsf((x * x + y * y) + z * z)), limit = K(0x3e8e38e3u);
     if (limit < v)
         return 0;
     *fraction = v / limit;

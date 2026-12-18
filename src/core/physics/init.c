@@ -715,8 +715,8 @@ uint32_t gt4_car_init(uint32_t car, uint32_t rec, uint32_t ground, uint32_t a3, 
         memcpy(&h, &sp[4], 4);
         memcpy(&x, &sp[1], 4);
         memcpy(&y, &sp[2], 4);
-        x = x + back * gt4_cosf(h);
-        y = y - back * gt4_sinf(h);
+        x = x + back * gt4_sinf(h);
+        y = y - back * gt4_cosf(h);
         memcpy(&sp[1], &x, 4);
         memcpy(&sp[2], &y, 4);
     }
@@ -865,7 +865,7 @@ uint32_t gt4_car_init(uint32_t car, uint32_t rec, uint32_t ground, uint32_t a3, 
         int32_t side = (int32_t)GT4_U32(entry + 0x3444) % 6;
         float dx = GT4_F32(g0) - GT4_F32(g1), dz = GT4_F32(g0 + 8) - GT4_F32(g1 + 8),
               h = GT4_F32(g0 + 0xc) + K(0x40490fdau);
-        float c = -gt4_cosf(h), s = gt4_sinf(h), v;
+        float c = -gt4_sinf(h), s = gt4_cosf(h), v;
         dz = -dz;
         v = dx * s - c * dz;
         s0 = GT4_U32(SIDES + (uint32_t)side * 4);

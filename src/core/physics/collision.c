@@ -128,7 +128,7 @@ static int leaf_hit(uint32_t mesh, gt4_ray_hit *out, const float s[3], const flo
         const uint8_t *b0 = (const uint8_t *)v0, *b1 = (const uint8_t *)v1,
                       *b2 = (const uint8_t *)v2;
         float sum = (w1 + w2) + w0;
-        float r = 1.0f / sqrtf(fabsf((n[0] * n[0] + n[1] * n[1]) + n[2] * n[2]));
+        float r = 1.0f / shz_sqrtf(shz_fabsf((n[0] * n[0] + n[1] * n[1]) + n[2] * n[2]));
         float f0 = (float)b0[0xe] / 255.0f, f1 = (float)b1[0xe] / 255.0f,
               f2 = (float)b2[0xe] / 255.0f, g;
         g = f0 + ((f1 - f0) * w0 + (f2 - f0) * w1) / sum;

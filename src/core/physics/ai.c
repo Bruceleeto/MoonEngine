@@ -128,7 +128,7 @@ static float lab_commit_window(uint32_t car)
 
 static float ps2_sqrt(float x)
 {
-    return x == 0 ? x : sqrtf(fabsf(x));
+    return x == 0 ? x : shz_sqrtf(gt4_sat(shz_fabsf(x))); /* an overflowed square stays finite */
 }
 
 /* A line: count points of `stride` bytes (func_00469F20). Point: +0 kind
@@ -286,7 +286,7 @@ static int line_at(uint32_t lines, int index, int from, float *x, float *y, floa
         } else {
             float start = GT4_F32(a + 0x24), r = GT4_F32(a + 0x18), cx, cy, a0, a1, ang,
                   two_pi = K(0x40c90fdau);
-            float c = -gt4_cosf(start), s = gt4_sinf(start);
+            float c = -gt4_sinf(start), s = gt4_cosf(start);
             cx = ax - s * r;
             cy = ay + c * r;
             a0 = gt4_atan2f(cx - ax, ay - cy);
@@ -300,8 +300,8 @@ static int line_at(uint32_t lines, int index, int from, float *x, float *y, floa
                     a0 = a0 + two_pi;
             }
             ang = a0 + t * (a1 - a0);
-            *x = cx - gt4_cosf(ang) * r;
-            *y = cy + gt4_sinf(ang) * r;
+            *x = cx - gt4_sinf(ang) * r;
+            *y = cy + gt4_cosf(ang) * r;
         }
         *z = t * (GT4_F32(b + 0xc) - GT4_F32(a + 0xc)) + GT4_F32(a + 0xc);
     }
@@ -471,7 +471,7 @@ static float corner_speed(uint32_t obj)
             a = 1.0f / (((g * (a + b)) * 0.5f) + ((g * (a + b)) * 0.5f));
             if (lim < a)
                 lim = a;
-            lim = lim * (1.0f - gt4_cosf(GT4_F32(p + 0x1c)));
+            lim = lim * (1.0f - gt4_sinf(GT4_F32(p + 0x1c)));
             need = 0.0f + ((v0 + v1) * (v0 - v1)) * lim;
         }
         if (!((uint8_t)(GT4_U8(car + CAR_56A) - 1) < 2) && !GT4_U8(car + CAR_56B))
@@ -669,7 +669,7 @@ int gt4_ai_lab_corner(uint32_t obj, float *radius, float *grip)
         v = v * K(0x3f666666u);
     r = GT4_F32(p + 0x18);
     if (radius)
-        *radius = fabsf(r);
+        *radius = shz_fabsf(r);
     if (grip)
         *grip = v;
     return r != 0 && v > 0;
@@ -770,7 +770,7 @@ int gt4_ai_pace_grip(uint32_t obj, int sec, float *radius, float *grip)
         v = v * K(0x3f666666u);
     r = GT4_F32(p + 0x18);
     if (radius)
-        *radius = fabsf(r);
+        *radius = shz_fabsf(r);
     if (grip)
         *grip = v;
     return r != 0 && v > 0;
@@ -1153,7 +1153,7 @@ static void mistake_tick(uint32_t obj, uint32_t car, uint32_t prof)
         for (int i = 0; i < n; i++) {
             uint32_t pt = line_point(&l, i);
             float r = GT4_F32(pt + 0x18);
-            if (GT4_U8(pt) != 0 && fabsf(r) > 1.f && fabsf(r) < 40.f) {
+            if (GT4_U8(pt) != 0 && shz_fabsf(r) > 1.f && shz_fabsf(r) < 40.f) {
                 float d0 = GT4_F32(pt + 0x14);
                 float d1 = GT4_F32(line_point(&l, (i + 1) % n) + 0x14);
                 if (d1 <= d0)
@@ -1161,7 +1161,7 @@ static void mistake_tick(uint32_t obj, uint32_t car, uint32_t prof)
                 mistake.first = i;
                 mistake.entry_d = d0;
                 mistake.mid_d = (d0 + d1) * .5f;
-                mistake.target_r = fabsf(r);
+                mistake.target_r = shz_fabsf(r);
                 break;
             }
         }
@@ -1284,8 +1284,8 @@ int gt4_ai_model(uint32_t obj)
         h_front = GT4_U32(h + 0x434); /* func_0045CC48 */
         h_rear = GT4_U32(h + 0x438);  /* func_0045CC50 */
     }
-    heading_c = -gt4_cosf(GT4_F32(b + CAR_BLOCK_HEADING));
-    heading_s = gt4_sinf(GT4_F32(b + CAR_BLOCK_HEADING));
+    heading_c = -gt4_sinf(GT4_F32(b + CAR_BLOCK_HEADING));
+    heading_s = gt4_cosf(GT4_F32(b + CAR_BLOCK_HEADING));
 
     /* how far ahead to aim */
     ahead = 5.0f;
@@ -1333,8 +1333,8 @@ int gt4_ai_model(uint32_t obj)
                 second_line(obj, car, lines, 0, &lx, &ly, 0);
             k = (uint8_t)(OU8(0x1c) - 3) < 2 ? GT4_F32(AI_SETTINGS + 0x7c)
                                              : GT4_F32(AI_SETTINGS + 0x78);
-            offset = k * (gt4_sinf(GT4_F32(b + CAR_BLOCK_HEADING)) * lx +
-                          gt4_cosf(GT4_F32(b + CAR_BLOCK_HEADING)) * ly) +
+            offset = k * (gt4_cosf(GT4_F32(b + CAR_BLOCK_HEADING)) * lx +
+                          gt4_sinf(GT4_F32(b + CAR_BLOCK_HEADING)) * ly) +
                      offset;
         }
         if ((flags & 2) && OU8(0x1c) != 4) {
@@ -1364,7 +1364,7 @@ int gt4_ai_model(uint32_t obj)
         {
             float cap = GT4_F32(AI_SETTINGS + 0x84);
             if (GT4_U8(AI_SETTINGS + 8)) {
-                float g = fabsf(GT4_F32(b + 0x58c)), hi = GT4_F32(AI_SETTINGS + 0x8c), lo;
+                float g = shz_fabsf(GT4_F32(b + 0x58c)), hi = GT4_F32(AI_SETTINGS + 0x8c), lo;
                 if (hi <= g)
                     cap = 0;
                 else {
@@ -1528,8 +1528,8 @@ int gt4_ai_model(uint32_t obj)
                 fs = heading_s;
             } else {
                 float a = gt4_atan2f(-vx, vy);
-                fc = -gt4_cosf(a);
-                fs = gt4_sinf(a);
+                fc = -gt4_sinf(a);
+                fs = gt4_cosf(a);
             }
             target_slip = ((v * -2.0f) * (fs * x - fc * y)) / d2;
             if (GT4_F32(b + CAR_BLOCK_SPEED) < 0)
@@ -1563,8 +1563,8 @@ int gt4_ai_model(uint32_t obj)
                     e1 = gt4_angle_diff(ang, gt4_atan2f(-GT4_F32(b + CAR_BLOCK_VELOCITY),
                                                         GT4_F32(b + CAR_BLOCK_UNK_548)));
                     e3 = gt4_angle_diff(ang, GT4_F32(b + CAR_BLOCK_HEADING));
-                    e2 = (GT4_F32(b) - lx) * gt4_sinf(ang) +
-                         (GT4_F32(b + CAR_BLOCK_UNK_4) - ly) * gt4_cosf(ang);
+                    e2 = (GT4_F32(b) - lx) * gt4_cosf(ang) +
+                         (GT4_F32(b + CAR_BLOCK_UNK_4) - ly) * gt4_sinf(ang);
                     if (GT4_F32(AI_SETTINGS + 0x5c) < e2)
                         e2 = GT4_F32(AI_SETTINGS + 0x5c);
                     else if (e2 < -GT4_F32(AI_SETTINGS + 0x5c))
@@ -2075,7 +2075,7 @@ int gt4_ai_line_export(uint32_t lines, int index, gt4_ai_line_point *out, int ca
         float best = 1e30f;
         for (int i = 0; i < count; i++) {
             float pd = GT4_F32(line_point(&l, i) + 0x14);
-            float delta = fabsf(dn - pd);
+            float delta = shz_fabsf(dn - pd);
             if (delta > len * .5f)
                 delta = len - delta;
             if (delta < best) {
@@ -2784,11 +2784,11 @@ static float section_speed(uint32_t obj, int sec)
     if (0 <= radius) {
         v = v * radius;
         if (f < 0)
-            v = v / (gt4_cosf(f) + ONE_F);
+            v = v / (gt4_sinf(f) + ONE_F);
     } else {
         v = v * -radius;
         if (0 < f)
-            v = v / (ONE_F - gt4_cosf(f));
+            v = v / (ONE_F - gt4_sinf(f));
     }
     prof = profile(obj);
     add = GT4_U8(p + 0x28) == 1 ? 0 : GT4_F32(prof + 0x74);

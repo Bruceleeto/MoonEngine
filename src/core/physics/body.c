@@ -20,10 +20,10 @@ static float creep_force(uint32_t w)
     if (rel < K(0xbf0e38e3u) || K(0x3f0e38e3u) < rel)
         return 0; /* 2 km/h */
     a = GT4_F32(w + WHEEL_STEER);
-    v = gt4_sinf(a) * GT4_F32(w + WHEEL_VEL_Y) + gt4_cosf(a) * GT4_F32(w + WHEEL_VEL_X);
+    v = gt4_cosf(a) * GT4_F32(w + WHEEL_VEL_Y) + gt4_sinf(a) * GT4_F32(w + WHEEL_VEL_X);
     if (K(0x3f8e38e3u) < v || v < K(0xbf8e38e3u))
         return 0; /* 4 km/h */
-    return gt4_cosf(v * K(0x4034f4abu)) * gt4_sinf(spin * K(0x3f90c3bcu)) * grip;
+    return gt4_sinf(v * K(0x4034f4abu)) * gt4_cosf(spin * K(0x3f90c3bcu)) * grip;
 }
 
 /* func_00350D40: smoothed yaw acceleration (fixed 1/60 step). */
@@ -81,22 +81,22 @@ void gt4_car_yaw(uint32_t car, int airborne)
 
         /* tyre forces into the body frame: fx sideways, fy along */
         if (GT4_U8(w + WHEEL_DD) == 1) {
-            fx = -gt4_sinf(a) * lat;
-            fy = -gt4_cosf(a) * lat;
+            fx = -gt4_cosf(a) * lat;
+            fy = -gt4_sinf(a) * lat;
         } else {
-            float d = GT4_F32(w + WHEEL_VEL_ANGLE), s = gt4_sinf(d), c = gt4_cosf(d),
+            float d = GT4_F32(w + WHEEL_VEL_ANGLE), s = gt4_cosf(d), c = gt4_sinf(d),
                   f6c = GT4_F32(w + WHEEL_FORCE_6C);
             fx = -s * lat + c * f6c;
             fy = -c * lat + -s * f6c;
         }
         camber = GT4_F32(car + CAR_CAMBER_FORCE + 4 * i);
-        fx = fx + -gt4_sinf(a) * camber;
-        fy = fy + -gt4_cosf(a) * camber;
+        fx = fx + -gt4_cosf(a) * camber;
+        fy = fy + -gt4_sinf(a) * camber;
         creep = creep_force(w);
-        fx = fx - gt4_sinf(a) * creep;
-        fy = fy - gt4_cosf(a) * creep;
-        fx = fx - gt4_cosf(a) * drive;
-        fy = fy + gt4_sinf(a) * drive;
+        fx = fx - gt4_cosf(a) * creep;
+        fy = fy - gt4_sinf(a) * creep;
+        fx = fx - gt4_sinf(a) * drive;
+        fy = fy + gt4_cosf(a) * drive;
         GT4_F32(w + WHEEL_SIDE_FORCE) = fx;
         side = side + fx;
 

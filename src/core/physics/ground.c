@@ -120,7 +120,7 @@ static void free_wheels(uint32_t car)
             continue;
         a = GT4_F32(w + WHEEL_STEER);
         GT4_F32(w + WHEEL_SPIN) =
-            gt4_sinf(a) * GT4_F32(w + WHEEL_VEL_X) - gt4_cosf(a) * GT4_F32(w + WHEEL_VEL_Y);
+            gt4_cosf(a) * GT4_F32(w + WHEEL_VEL_X) - gt4_sinf(a) * GT4_F32(w + WHEEL_VEL_Y);
         free_diff[GT4_U8(layout + LAYOUT_POSITION + i)] = 1;
     }
     for (int k = 0; k < GT4_U8(layout + LAYOUT_DIFFS); k++) {
@@ -256,7 +256,7 @@ static int off_road(uint32_t g)
    signed square in mode 1. */
 static float bumps(int mode, float x, float z, float k)
 {
-    float v = gt4_cosf(k * x) + gt4_sinf(k * z);
+    float v = gt4_sinf(k * x) + gt4_cosf(k * z);
     if (mode == 1) {
         float s = v * v;
         return v < 0 ? -s : s;

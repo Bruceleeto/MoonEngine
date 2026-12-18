@@ -379,7 +379,7 @@ static void slide(uint32_t h)
             ex = GT4_F32(b) - GT4_F32(a);
             ey = GT4_F32(a + 8) - GT4_F32(b + 8);
             len = ex * ex + ey * ey;
-            len = len == 0 ? len : sqrtf(fabsf(len));
+            len = len == 0 ? len : shz_sqrtf(shz_fabsf(len));
             if (len == 0) {
                 ex = 1.0f;
                 ey = 0;
@@ -470,7 +470,7 @@ static void segment_check(uint32_t w, uint32_t h)
             GT4_F32(p + P_HIT_T) = t;
             GT4_U32(p + P_HIT) = 1;
             GT4_U32(p + P_WALL) = w;
-            len = len == 0 ? len : sqrtf(fabsf(len));
+            len = len == 0 ? len : shz_sqrtf(shz_fabsf(len));
             if (len == 0) {
                 GT4_F32(p + P_WALL_DIR) = 1.0f;
                 GT4_U32(p + P_WALL_DIR + 4) = 0;
@@ -575,7 +575,7 @@ static void segment_push(uint32_t w, uint32_t h)
             continue;
         }
         {
-            float r = len2 == 0 ? 1.0f : 1.0f / sqrtf(fabsf(len2)), f;
+            float r = len2 == 0 ? 1.0f : 1.0f / shz_sqrtf(shz_fabsf(len2)), f;
             if (len2 != 0)
                 proj = proj / len2;
             ox = proj * ex - rx;
@@ -756,7 +756,7 @@ static void friction(uint32_t h, const float imp[2], const float cv[2], float ou
         return;
     }
     {
-        float n = n2 == 0 ? n2 : sqrtf(fabsf(n2)), r = 1.0f / sqrtf(fabsf(m));
+        float n = n2 == 0 ? n2 : shz_sqrtf(shz_fabsf(n2)), r = 1.0f / shz_sqrtf(shz_fabsf(m));
         float s = (GT4_F32(FRICTION) * n) * r;
         if (HF(H_FRICTION_MAX) < s)
             s = HF(H_FRICTION_MAX);
@@ -806,7 +806,7 @@ static void unstick(uint32_t h)
 /* func_0045E028: response to a point hitting a wall. */
 static void point_hit(uint32_t h)
 {
-    float s = gt4_sinf(HF(H_YAW)), c = gt4_cosf(HF(H_YAW));
+    float s = gt4_cosf(HF(H_YAW)), c = gt4_sinf(HF(H_YAW));
     float m[4] = {s, -c, c, s}, cv[2], imp[2], fr[3], ang[2], inv_mass;
     uint32_t e = edge(h, (int)HU(H_POINT)), p;
     float a = -GT4_F32(e), b = GT4_F32(e + 4), w = HF(H_YAW_RATE);
@@ -857,7 +857,7 @@ static void corner_impulse(uint32_t h, float out[2], const float cv[2], const fl
 /* func_0045E570: response to an edge hitting a wall's corner. */
 static void corner_hit(uint32_t h)
 {
-    float s = gt4_sinf(HF(H_YAW)), c = gt4_cosf(HF(H_YAW));
+    float s = gt4_cosf(HF(H_YAW)), c = gt4_sinf(HF(H_YAW));
     float m[4] = {s, -c, c, s}, arm[2], nw[2], cv[2], imp[2], fr[3], inv_mass, torque;
     uint32_t e = h + H_EDGE_HITS + HU(H_CORNER) * EDGE_SIZE, w = GT4_U32(e + E_WALL);
     float n0 = GT4_F32(e + E_NORMAL), n1 = GT4_F32(e + E_NORMAL + 4);
@@ -903,7 +903,7 @@ static void wall_turn(uint32_t h, float t)
         touching = (GT4_U32(p + P_FLAGS) & 1) || GT4_U32(p + P_HIT) || GT4_U32(e + 0x1c) ||
                    GT4_U32(e + E_HIT);
     }
-    if (!(fabsf(HF(H_VEL)) < 1.0f) || !(fabsf(HF(H_VEL + 4)) < 1.0f) || !(t < K(0x3dcccccc)) ||
+    if (!(shz_fabsf(HF(H_VEL)) < 1.0f) || !(shz_fabsf(HF(H_VEL + 4)) < 1.0f) || !(t < K(0x3dcccccc)) ||
         !touching)
         return;
     HF(H_YAW_RATE) = HF(H_YAW_RATE) + (GT4_F32(car + 0x560) * 20.0f) * HF(H_DT); /* func_00344680 */
@@ -914,7 +914,7 @@ static void wall_turn(uint32_t h, float t)
 static float yaw_wrap(float x)
 {
     const float pi = K(0x40490fda), two_pi = K(0x40c90fda);
-    int n = (int)((fabsf(x) + pi) / two_pi);
+    int n = (int)((shz_fabsf(x) + pi) / two_pi);
     if (n < 8)
         return x;
     return x < 0 ? x + (float)n * two_pi : x + (float)n * K(0xc0c90fda);
@@ -931,7 +931,7 @@ static void finish(uint32_t h)
     HF(H_IN_VEL + 8) = HF(H_VEL + 8);
     HF(H_IN_POS) = HF(H_POS_B);
     HF(H_IN_ANGLES + 8) = yaw_wrap(HF(H_YAW_B));
-    if (!(fabsf(r) < lim))
+    if (!(shz_fabsf(r) < lim))
         r = r < 0 ? -lim : lim; /* func_0045C9B0 */
     HF(H_IN_RATES + 8) = r;
 }
@@ -1072,7 +1072,7 @@ static void overlap(uint32_t h, uint32_t j)
     float cx, cy, deep = 0, px = 0, py = 0;
     if (!HU(H_CARS) || !GT4_U32(o + H_CARS))
         return;
-    if (4.0f < fabsf(HF(H_POS + 8) - GT4_F32(o + H_POS + 8)))
+    if (4.0f < shz_fabsf(HF(H_POS + 8) - GT4_F32(o + H_POS + 8)))
         return;
     cx = GT4_F32(o + H_POS) - HF(H_POS);
     cy = GT4_F32(o + H_POS + 4) - HF(H_POS + 4);
@@ -1264,12 +1264,12 @@ static void car_hit(uint32_t h)
 {
     uint32_t o = HU(H_HULLS) + HU(H_HIT_CAR) * HULL_SIZE, q = point(o, (int)HU(H_HIT_OTHER));
     float m[4], mo[4], imp[2], la[2], lb[2], f, invm;
-    m[0] = gt4_sinf(HF(H_YAW));
-    m[2] = gt4_cosf(HF(H_YAW));
+    m[0] = gt4_cosf(HF(H_YAW));
+    m[2] = gt4_sinf(HF(H_YAW));
     m[1] = -m[2];
     m[3] = m[0];
-    mo[0] = gt4_sinf(GT4_F32(o + H_YAW));
-    mo[2] = gt4_cosf(GT4_F32(o + H_YAW));
+    mo[0] = gt4_cosf(GT4_F32(o + H_YAW));
+    mo[2] = gt4_sinf(GT4_F32(o + H_YAW));
     mo[1] = -mo[2];
     mo[3] = mo[0];
     f = car_impulse(h, imp, m, mo);
@@ -1315,7 +1315,7 @@ static void pair_test(uint32_t h, uint32_t j)
     int bp = -1, be = -1;
     if (!HU(H_CARS) || !GT4_U32(o + H_CARS))
         return;
-    if (4.0f < fabsf(HF(H_POS + 8) - GT4_F32(o + H_POS + 8)))
+    if (4.0f < shz_fabsf(HF(H_POS + 8) - GT4_F32(o + H_POS + 8)))
         return;
     bx = GT4_F32(o + H_BOX + 8) - HF(H_BOX);
     by = GT4_F32(o + H_BOX + 0xc) - HF(H_BOX + 4);
@@ -1350,18 +1350,18 @@ static void pair_test(uint32_t h, uint32_t j)
         float px = GT4_F32(o + H_POS_B) - HF(H_POS_B),
               py = GT4_F32(o + H_POS_B + 4) - HF(H_POS_B + 4);
         float yaw0 = GT4_F32(o + H_YAW) - HF(H_YAW), yaw1 = GT4_F32(o + H_YAW_B) - HF(H_YAW_B);
-        ca = gt4_cosf(-HF(H_YAW));
-        sa = gt4_sinf(-HF(H_YAW));
-        cb = gt4_cosf(-HF(H_YAW_B));
-        sb = gt4_sinf(-HF(H_YAW_B));
+        ca = gt4_sinf(-HF(H_YAW));
+        sa = gt4_cosf(-HF(H_YAW));
+        cb = gt4_sinf(-HF(H_YAW_B));
+        sb = gt4_cosf(-HF(H_YAW_B));
         l0y = ca * dx + sa * dy;
         l1y = cb * px + sb * py;
         l0x = sa * dx - ca * dy;
         l1x = sb * px - cb * py;
-        c0 = gt4_cosf(yaw0);
-        s0 = gt4_sinf(yaw0);
-        c1 = gt4_cosf(yaw1);
-        s1 = gt4_sinf(yaw1);
+        c0 = gt4_sinf(yaw0);
+        s0 = gt4_cosf(yaw0);
+        c1 = gt4_sinf(yaw1);
+        s1 = gt4_cosf(yaw1);
     }
     for (int q = 0; q < 8; q++) {
         uint32_t eb = edge(o, q);
@@ -1531,7 +1531,7 @@ static void walls_in(uint32_t conductor)
 
 static float setup_sqrt(float x)
 {
-    return x == 0 ? x : sqrtf(fabsf(x));
+    return x == 0 ? x : shz_sqrtf(shz_fabsf(x));
 }
 
 /* div.s as the EE does it: x/0 is the largest float, signed as x^0 */
@@ -1691,7 +1691,7 @@ static void walls_out(uint32_t conductor)
                 fx = fx + GT4_F32(car + CAR_MATRIX + k * 4) * d[k];
             }
             m = fx * fx + fy * fy;
-            m = m == 0 ? m : sqrtf(fabsf(m));
+            m = m == 0 ? m : shz_sqrtf(shz_fabsf(m));
             if (GT4_F32(SHAKE_PARAM + 0x20) < m) {
                 float g = 1.0f, cap = GT4_F32(SHAKE_PARAM + 0x24);
                 if (cap < m) {
@@ -1826,12 +1826,12 @@ int gt4_camera_wall(uint32_t course, float margin, const float from[3], const fl
         dir[k] = to[k] - from[k];
         prev[k] = from[k];
     }
-    len = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    len = shz_sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
     if (len < 1e-4f)
         return 0;
     for (int k = 0; k < 3; k++)
         dir[k] *= (len + margin) / len;
-    total = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    total = shz_sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
     for (;;) {
         camera_segment s;
         int32_t ground;
@@ -1845,16 +1845,16 @@ int gt4_camera_wall(uint32_t course, float margin, const float from[3], const fl
             s.a[k] = dir[k] * (along / total) + from[k];
         }
         s.hit = 0;
-        camera_walls(mesh, *id, fminf(s.b[0], s.a[0]), fminf(s.b[2], s.a[2]), fmaxf(s.b[0], s.a[0]),
-                     fmaxf(s.b[2], s.a[2]), &s);
+        camera_walls(mesh, *id, shz_fminf(s.b[0], s.a[0]), shz_fminf(s.b[2], s.a[2]), shz_fmaxf(s.b[0], s.a[0]),
+                     shz_fmaxf(s.b[2], s.a[2]), &s);
         if (s.hit) {
             float v[3], l;
             for (int k = 0; k < 3; k++)
                 v[k] = s.at[k] - from[k];
-            l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            l = shz_sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
             if (0.001f < l)
                 for (int k = 0; k < 3; k++)
-                    v[k] *= fmaxf(0, l - margin) / l;
+                    v[k] *= shz_fmaxf(0, l - margin) / l;
             for (int k = 0; k < 3; k++)
                 out[k] = from[k] + v[k];
             return 1;

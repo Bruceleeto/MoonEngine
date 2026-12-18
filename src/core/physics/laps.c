@@ -13,7 +13,7 @@
 
 static float ps2_sqrt(float x)
 {
-    return x == 0 ? x : sqrtf(fabsf(x));
+    return x == 0 ? x : shz_sqrtf(shz_fabsf(x));
 }
 
 static uint32_t car_at(uint32_t cond, uint32_t i)

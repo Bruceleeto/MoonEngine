@@ -251,7 +251,7 @@ void gt4_tyre_blocks(uint32_t p, uint32_t rec, uint32_t which)
 
 static float ps2_sqrt(float x)
 {
-    return x == 0 ? x : sqrtf(fabsf(x));
+    return x == 0 ? x : shz_sqrtf(shz_fabsf(x));
 }
 
 /* func_003608E8: a damper's two slopes and knees (bump or rebound). */
@@ -1467,7 +1467,7 @@ void gt4_car_params(uint32_t p, uint32_t rec, int32_t mode, uint32_t kind, uint3
         float a = (float)(int32_t)GT4_U8(rec + 0x29) * K(0x3c8efa34u);
         if (special_layout(rec))
             a = GT4_F32(special_table(p) + 0x30);
-        GT4_F32(p + PARAMS_CASTER) = gt4_cosf(a);
+        GT4_F32(p + PARAMS_CASTER) = gt4_sinf(a);
     }
     /* suspension geometry per axle */
     for (int i = 0; i < 2; i++) {

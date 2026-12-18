@@ -39,7 +39,7 @@ int gt4_race_run_ai_awareness_ext(void)
 static float line_change_time(const gt4_ai_car *c)
 {
     float a = c->grip > 1.f ? c->grip : 9.81f;
-    return 2.f * sqrtf(LANE_WIDTH / a);
+    return 2.f * shz_sqrtf(LANE_WIDTH / a);
 }
 
 /* A4: a corner's turn-in is ahead when the current or next sections are
@@ -57,7 +57,7 @@ static int turn_in_ahead(const gt4_ai_car *c)
     for (int k = 0; k <= 2; k++) {
         if (!gt4_ai_pace_section(obj, sec + k, &d, &x, &y, &rad, &kind))
             break;
-        if (kind != 0 && fabsf(rad) > 2.f && fabsf(rad) < 200.f)
+        if (kind != 0 && shz_fabsf(rad) > 2.f && shz_fabsf(rad) < 200.f)
             return 1;
         if (k == 0 && kind == 0 && c->radius > 2.f && c->radius < 200.f)
             return 1;
@@ -107,8 +107,8 @@ void gt4_race_run_ai_predict(gt4_ai_awareness *a)
             continue;
         c->pred_horizon = clampf(1.5f + c->speed * .025f, 1.5f, 3.f);
         arc = c->speed * c->pred_horizon;
-        fx = sinf(c->heading);
-        fz = cosf(c->heading);
+        fx = shz_sinf(c->heading);
+        fz = shz_cosf(c->heading);
         radius = c->radius;
         px = c->x + fx * arc;
         pz = c->z + fz * arc;
@@ -121,8 +121,8 @@ void gt4_race_run_ai_predict(gt4_ai_awareness *a)
                 gt4_line_course_point(lines, c->line, c->dist + arc, q1)) {
                 turn = fx * (q1[2] - q0[2]) - fz * (q1[0] - q0[0]);
                 ang = (arc / radius) * (turn >= 0.f ? 1.f : -1.f);
-                nfx = fx * cosf(ang) + fz * sinf(ang);
-                nfz = -fx * sinf(ang) + fz * cosf(ang);
+                nfx = fx * shz_cosf(ang) + fz * shz_sinf(ang);
+                nfz = -fx * shz_sinf(ang) + fz * shz_cosf(ang);
                 px = c->x + (fx + nfx) * .5f * arc;
                 pz = c->z + (fz + nfz) * .5f * arc;
             }
@@ -243,7 +243,7 @@ int gt4_race_run_ai_aware(gt4_race_run *r, gt4_ai_awareness *out, int aggression
         c->x = GT4_F32(car + CAR_POSITION);
         c->y = GT4_F32(car + CAR_POSITION + 8);
         c->z = -GT4_F32(car + CAR_POSITION + 4);
-        c->speed = fabsf(GT4_F32(car + CAR_SPEED));
+        c->speed = shz_fabsf(GT4_F32(car + CAR_SPEED));
         c->heading = GT4_F32(car + CAR_BLOCK_HEADING);
         c->dist = GT4_F32(car + CAR_FIELD_COURSE_DISTANCE);
         c->line = (int)GT4_U8(car + CAR_FIELD_DRIVER_MODEL + 0x1c);
@@ -282,9 +282,9 @@ int gt4_race_run_ai_aware(gt4_race_run *r, gt4_ai_awareness *out, int aggression
             /* A4: alongside means the bodies overlap longitudinally (~1.5 m)
                and the lateral gap is inside the track (~2 m). */
             if (gt4_race_run_ai_awareness_ext()) {
-                float along_a = dx * sinf(a->heading) + dz * cosf(a->heading);
-                float side_a = dx * cosf(a->heading) - dz * sinf(a->heading);
-                if (fabsf(along_a) <= ALONGSIDE_LONG && fabsf(side_a) <= ALONGSIDE_LAT) {
+                float along_a = dx * shz_sinf(a->heading) + dz * shz_cosf(a->heading);
+                float side_a = dx * shz_cosf(a->heading) - dz * shz_sinf(a->heading);
+                if (shz_fabsf(along_a) <= ALONGSIDE_LONG && shz_fabsf(side_a) <= ALONGSIDE_LAT) {
                     if (a->alongside_id < 0) {
                         a->alongside_id = j;
                         a->alongside_side = side_a;
@@ -318,21 +318,21 @@ int gt4_race_run_ai_aware(gt4_race_run *r, gt4_ai_awareness *out, int aggression
                 }
             }
             /* lateral room in the followers' frame */
-            along = dx * sinf(a->heading) + dz * cosf(a->heading);
-            side = dx * cosf(a->heading) - dz * sinf(a->heading);
+            along = dx * shz_sinf(a->heading) + dz * shz_cosf(a->heading);
+            side = dx * shz_cosf(a->heading) - dz * shz_sinf(a->heading);
             if (along > -2.f && along < 30.f) {
                 if (side > 0.f && side < CLEAR_MAX)
-                    a->clear_r = fminf(a->clear_r, fmaxf(0.f, side - CAR_HALF_WIDTH));
+                    a->clear_r = shz_fminf(a->clear_r, shz_fmaxf(0.f, side - CAR_HALF_WIDTH));
                 else if (side < 0.f && -side < CLEAR_MAX)
-                    a->clear_l = fminf(a->clear_l, fmaxf(0.f, -side - CAR_HALF_WIDTH));
+                    a->clear_l = shz_fminf(a->clear_l, shz_fmaxf(0.f, -side - CAR_HALF_WIDTH));
             }
-            along = -dx * sinf(b->heading) - dz * cosf(b->heading);
-            side = -dx * cosf(b->heading) + dz * sinf(b->heading);
+            along = -dx * shz_sinf(b->heading) - dz * shz_cosf(b->heading);
+            side = -dx * shz_cosf(b->heading) + dz * shz_sinf(b->heading);
             if (along > -2.f && along < 30.f) {
                 if (side > 0.f && side < CLEAR_MAX)
-                    b->clear_r = fminf(b->clear_r, fmaxf(0.f, side - CAR_HALF_WIDTH));
+                    b->clear_r = shz_fminf(b->clear_r, shz_fmaxf(0.f, side - CAR_HALF_WIDTH));
                 else if (side < 0.f && -side < CLEAR_MAX)
-                    b->clear_l = fminf(b->clear_l, fmaxf(0.f, -side - CAR_HALF_WIDTH));
+                    b->clear_l = shz_fminf(b->clear_l, shz_fmaxf(0.f, -side - CAR_HALF_WIDTH));
             }
         }
     }
@@ -343,7 +343,7 @@ int gt4_race_run_ai_aware(gt4_race_run *r, gt4_ai_awareness *out, int aggression
             continue;
         if (c->ahead_id >= 0 && c->ahead_id < n) {
             const gt4_ai_car *lead = &out->car[c->ahead_id];
-            float hz = fminf(c->pred_horizon, lead->pred_horizon);
+            float hz = shz_fminf(c->pred_horizon, lead->pred_horizon);
             float pred_gap = lead->pred_progress - c->pred_progress;
             float rate = hz > .01f ? (c->gap - pred_gap) / hz : 0.f;
             c->pred_gap = pred_gap;
@@ -352,7 +352,7 @@ int gt4_race_run_ai_aware(gt4_race_run *r, gt4_ai_awareness *out, int aggression
         }
         if (c->behind_id >= 0 && c->behind_id < n) {
             const gt4_ai_car *trail = &out->car[c->behind_id];
-            float hz = fminf(c->pred_horizon, trail->pred_horizon);
+            float hz = shz_fminf(c->pred_horizon, trail->pred_horizon);
             float gap = c->progress - trail->progress;
             float pred_gap = c->pred_progress - trail->pred_progress;
             c->behind_closing = hz > .01f ? (gap - pred_gap) / hz : 0.f;
