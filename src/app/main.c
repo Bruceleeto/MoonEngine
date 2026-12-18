@@ -5469,6 +5469,12 @@ int main(int argc, char **argv)
 #endif
     /* Display (native) must reach the size handed to SDL_CreateWindow. */
     video_settings_resolve_native(&settings);
+    /* Dreamcast target: always a 640x480 window, the console's own output size.
+       Overrides options.ini, first-run defaults and Display (native). */
+    settings.current.video.width = 640;
+    settings.current.video.height = 480;
+    settings.current.video.fullscreen = 0;
+    settings.current.native_resolution = 0;
     char game_options_path[1100] = "";
     if (settings.persist && settings.path[0])
         snprintf(game_options_path, sizeof game_options_path, "%s.game_options", settings.path);
