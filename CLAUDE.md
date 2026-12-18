@@ -168,6 +168,26 @@ renderer, and an offline asset converter.
   Physics clamps (a few dozen per car per step) don't matter; per-vertex
   lighting does.
 
+## Dreamcast: what is in and what is not (2026-12-18, checked with dcsim)
+
+The user's order: everything in and converted by `make assets` first, then RAM,
+speed, and audio last.
+
+- Courses: all 110 convert. 97 race in 32 MB; 13 run only with DCSIM_MEGS=64,
+  their meshes are too big (13-27 MB files): assisi, grandcanyon, paris_rally,
+  tahiti_maze (and their r_ reverses), nurburgring, sarthe, sarthe24,
+  sarthe_old, sarthe_old24. Vertices are 24 bytes; pack them.
+- Textures that do not fit in VRAM: ss_shibuya 134, assisi 55, infineon 28,
+  hongkong 7, montecarlo 4. Grand Valley peaks at 29.3 of 29.4 MB.
+- Menus: every project's Root page opened one by one without a crash, GT mode's
+  too; setting and photo_shoot need a garage car (the PC refuses as well) and
+  are untested, as is a whole career (buy, tune, race, save).
+- Not converted by `make assets`: wheels, wings, drivers and pit crew
+  (pc/vol/character, pit), tyre smoke and effect textures, race car icons,
+  photo places, movies, sound.
+- Not drawn in a race: driver, pit crew, smoke, leaves, exhaust flames, hot
+  brakes, assist line, ghost cars, mirror, split screen, car icons.
+
 ## To do
 
 - Dreamcast vertices: ~2.8 MB a frame at Tsukuba's grid (90k), but the PVR
