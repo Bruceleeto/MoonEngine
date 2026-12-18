@@ -3,7 +3,7 @@
  * and checked against it (tests/physics, docs/analysis/PHYSICS.md).
  *
  * The physics state retains the game's memory layout and 32-bit addresses,
- * resolved through gt4_phys_mem. Native gameplay and oracle tests use this
+ * resolved through gt4_ptr (guest_ram.h). Native gameplay and oracle tests use this
  * layout, allowing direct field-by-field and bit-for-bit comparisons with
  * the original step in the test harness.
  *
@@ -19,12 +19,25 @@
 #include <sh4zam/shz_scalar.h>
 #include <sh4zam/shz_trig.h>
 
-/* Base of the memory that holds the physics state (the guest RAM image). */
-extern uint8_t *gt4_phys_mem;
+/* The memory that holds the physics state: the guest's address space, sparse
+   (guest_ram.h). gt4_ptr resolves a guest address through its page table. */
+#include "guest_ram.h"
 
+#ifdef MOON_RAM_TRACE
+/* Measurement builds only: every 4 KB page of the image that is touched. */
+extern uint8_t gt4_ram_seen[0x2000];
+#endif
 static inline void *gt4_ptr(uint32_t addr)
 {
-    return gt4_phys_mem + (addr & 0x01ffffffu);
+    uintptr_t base;
+    addr &= GT4_RAM_MASK;
+#ifdef MOON_RAM_TRACE
+    gt4_ram_seen[addr >> 12] = 1;
+#endif
+    base = gt4_phys_tab[addr >> GT4_PAGE_SHIFT];
+    if (__builtin_expect(base == 0, 0))
+        base = gt4_ram_fault(addr);
+    return (void *)(base + addr);
 }
 static inline float gt4_f32(uint32_t bits)
 {

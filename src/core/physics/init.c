@@ -1222,6 +1222,9 @@ void gt4_race_init_extra_car(uint32_t cond, uint32_t race, uint32_t i, uint32_t 
    come from; scratch: 0x700 bytes of guest memory. */
 void gt4_race_init(uint32_t cond, uint32_t mode, const gt4_specdb_src *db, uint32_t scratch)
 {
+    /* the conductor and its six car blocks as one block: car code walks a car
+       (CAR_SIZE) through one pointer */
+    gt4_ram_map(gt4_phys_ram, cond, 0x10144u);
     uint32_t race = GT4_U32(cond), rec = scratch, buf = scratch + 0x600, out = scratch + 0x680, n;
     GT4_U8(cond + CONDUCTOR_FIELD_DRIVING_MODE_U) = (uint8_t)mode;
     GT4_U32(cond + CONDUCTOR_FIELD_COURSE_U) = GT4_U32(race + 0x80);

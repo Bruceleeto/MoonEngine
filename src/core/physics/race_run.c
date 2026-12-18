@@ -35,9 +35,7 @@ static uint64_t engine_req_donor_key;
 static char engine_req_donor_label[32];
 static int engine_applied;
 
-#define RAM_SIZE 0x02000000u
-#define CORE_MAGIC 0x176265b3u
-#define CORE_RECORDS 0x12cu
+#define RAM_SIZE GT4_RAM_SIZE
 
 /* the race's objects (as in the Arcade captures) */
 #define COND 0x01cf8ed0u
@@ -122,7 +120,7 @@ _Static_assert(PHANTOM_TOP_BASE + (PHANTOM_SHARDS - 4u) * PHANTOM_SHARD_STRIDE <
 
 struct gt4_race_run {
     gt4_course_gadgets *objects;
-    uint8_t *ram;
+    gt4_ram *ram;
     gt4_vol *vol;
     gt4_spec_tables *tables;
     gt4_specdb_src db;
@@ -501,43 +499,6 @@ static float no_original(uint32_t addr, uint32_t a0, uint32_t a1, float f12, flo
         fprintf(stderr, "race: original function 0x%08x called\n", addr);
     missing = addr;
     return 0;
-}
-
-/* CORE.GT4 from the disc's root: raw deflate after 6 bytes (01 01, size),
-   load records {address, size, data} from 0x12C (docs/analysis/CORE_FORMAT.md) */
-static int load_image(uint8_t *ram, const char *disc, char *msg, size_t len)
-{
-    size_t n = 0;
-    uint8_t *raw = gt4_disc_read_root(disc, "CORE.GT4", &n), *img;
-    uint32_t size;
-    if (!raw || n < 6 || raw[0] != 1 || raw[1] != 1) {
-        snprintf(msg, len, "no CORE.GT4 on the disc");
-        free(raw);
-        return 0;
-    }
-    size = le32(raw + 2);
-    img = malloc(size ? size : 1);
-    if (!img || core_inflate_raw(raw + 6, n - 6, img, size) != size || size < CORE_RECORDS ||
-        le32(img + 0x100) != CORE_MAGIC) {
-        snprintf(msg, len, "CORE.GT4: cannot unpack (another disc?)");
-        free(raw);
-        free(img);
-        return 0;
-    }
-    free(raw);
-    for (uint32_t at = CORE_RECORDS; at + 8 <= size;) {
-        uint32_t va = le32(img + at), sz = le32(img + at + 4);
-        at += 8;
-        if (at + sz > size || va + sz > RAM_SIZE) {
-            snprintf(msg, len, "CORE.GT4: record out of range");
-            free(img);
-            return 0;
-        }
-        memcpy(ram + va, img + at, sz);
-        at += sz;
-    }
-    free(img);
-    return 1;
 }
 
 /* The objects the setup reads (40 words found on a capture) */
@@ -1054,10 +1015,12 @@ static int load_course(gt4_race_run *run, gt4_vol *vol, const char *name, char *
         free(adf);
         return 0;
     }
-    memcpy(gt4_ptr(rw), crs + co.runway, size);
+    /* runway and .ad blocks as one block: the course code walks them by pointer */
+    gt4_ram_map(gt4_phys_ram, rw, ad + (uint32_t)an - rw);
+    gt4_ram_write(gt4_phys_ram, rw, crs + co.runway, size);
     gt4_runway_relocate(rw);
     w32(COURSE_DATA + 0xdc, rw);
-    memcpy(gt4_ptr(ad), adf, an);
+    gt4_ram_write(gt4_phys_ram, ad, adf, an);
     for (uint32_t k = 0; k < 5; k++) {
         uint32_t off = le32(adf + 4 + k * 4);
         w32(COURSE + 0x9c + k * 4, off ? ad + off : 0);
@@ -1124,7 +1087,7 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
 
     }
     r = calloc(1, sizeof *r);
-    if (!r || !(r->ram = calloc(1, RAM_SIZE))) {
+    if (!r || !(r->ram = gt4_ram_new())) {
         free(r);
         snprintf(msg, len, "out of memory");
         return NULL;
@@ -1140,18 +1103,18 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
         snprintf(msg, len,
                  "race.field_size=%d refused: %d phantoms, this build has %d slots",
                  r->field_size, r->phantom_count, MOON_MAX_PHANTOMS);
-        free(r->ram);
+        gt4_ram_free(r->ram);
         free(r);
         return NULL;
     }
     r->legacy_recording = d->legacy_recording;
     r->ghost_time = 0x157529ffu;
-    gt4_phys_mem = r->ram;
+    gt4_ram_use(r->ram);
     gt4_orig_call = no_original;
     gt4_phys_headless = 1;
     gt4_phys_scratch = PHYS_SCRATCH;
     missing = 0;
-    if (!load_image(r->ram, disc, msg, len))
+    if (!gt4_ram_load_core(r->ram, disc, msg, len))
         goto fail;
     r->vol = gt4_vol_open(disc, &err);
     /* --engine-donor <name>: resolve the disc's own car label to its key here,
@@ -1550,14 +1513,12 @@ void gt4_race_run_close(gt4_race_run *r)
     native_phantom_ground_report(r);
     if (gt4_phys_specdb == &r->db)
         gt4_phys_specdb = NULL;
-    if (gt4_phys_mem == r->ram)
-        gt4_phys_mem = NULL;
     gt4_spec_tables_close(r->tables);
     gt4_vol_close(r->vol);
     gt4_course_gadgets_close(r->objects);
     free(r->tape);
     free(r->saved_tape);
-    free(r->ram);
+    gt4_ram_free(r->ram);
     free(r);
 }
 
@@ -4508,7 +4469,7 @@ float gt4_race_run_mass(const gt4_race_run *r, int i)
     float m;
     if (!car)
         return 0;
-    memcpy(&m, r->ram + car + CAR_MASS_A, 4);
+    gt4_ram_read(r->ram, car + CAR_MASS_A, &m, 4);
     return m;
 }
 
@@ -4776,7 +4737,7 @@ int gt4_race_run_setup(const gt4_race_run *r, int i, uint8_t out[0x178])
 {
     if (!r || !out || i < 0 || i >= r->cars || i >= 6)
         return 0;
-    memcpy(out, r->ram + entry_at[i] + 0x20, 0x178);
+    gt4_ram_read(r->ram, entry_at[i] + 0x20, out, 0x178);
     return 1;
 }
 
@@ -4919,7 +4880,7 @@ static void rate_car(car_rated *c, const gt4_specdb_src *db)
 /* the ratings' own memory: the executable's data from the disc, the
    physics pointed at it until left */
 typedef struct {
-    uint8_t *ram, *old_mem;
+    gt4_ram *ram, *old_mem;
     float (*old_call)(uint32_t, uint32_t, uint32_t, float, float);
     int old_headless;
     uint32_t old_scratch, old_t0, old_t1;
@@ -4935,21 +4896,21 @@ static int rate_enter(const gt4_car_ratings *r, rate_env *e)
     char msg[160];
     const char *err = NULL;
     memset(e, 0, sizeof *e);
-    e->old_mem = gt4_phys_mem;
+    e->old_mem = gt4_phys_ram;
     e->old_call = gt4_orig_call;
     e->old_headless = gt4_phys_headless;
     e->old_scratch = gt4_phys_scratch;
     e->old_db = gt4_phys_specdb;
     e->old_t0 = gt4_orig_t0;
     e->old_t1 = gt4_orig_t1;
-    e->ram = calloc(1, RAM_SIZE);
+    e->ram = gt4_ram_new();
     if (!e->ram)
         return 0;
-    gt4_phys_mem = e->ram;
+    gt4_ram_use(e->ram);
     gt4_orig_call = no_original;
     gt4_phys_headless = 1;
     gt4_phys_scratch = PHYS_SCRATCH;
-    e->vol = load_image(e->ram, r->disc, msg, sizeof msg) ? gt4_vol_open(r->disc, &err) : NULL;
+    e->vol = gt4_ram_load_core(e->ram, r->disc, msg, sizeof msg) ? gt4_vol_open(r->disc, &err) : NULL;
     if (!e->vol) {
         fprintf(stderr, "car ratings: %s\n", err ? err : msg);
         return 0;
@@ -4973,9 +4934,9 @@ static void rate_leave(rate_env *e)
         fesetenv(&e->env);
     gt4_spec_tables_close(e->tables);
     gt4_vol_close(e->vol);
-    free(e->ram);
+    gt4_ram_free(e->ram);
     e->ram = NULL;
-    gt4_phys_mem = e->old_mem;
+    gt4_ram_use(e->old_mem);
     gt4_orig_call = e->old_call;
     gt4_phys_headless = e->old_headless;
     gt4_phys_scratch = e->old_scratch;
@@ -5106,17 +5067,31 @@ int gt4_car_ratings_spec(gt4_car_ratings *r, uint64_t key, int *power, int *weig
 int gt4_race_run_restore(gt4_race_run *r, const char *path)
 {
     FILE *f;
-    size_t n;
+    uint8_t chunk[GT4_PAGE_SIZE];
+    uint32_t at = 0;
     if (!r || !path || !(f = fopen(path, "rb")))
         return 0;
-    n = fread(r->ram, 1, RAM_SIZE, f);
+    /* the capture is the whole memory: pages it leaves zero stay zero */
+    gt4_ram_reset(r->ram);
+    gt4_ram_drop_core(r->ram);
+    gt4_ram_use(r->ram);
+    for (; at < RAM_SIZE; at += GT4_PAGE_SIZE) {
+        int any = 0;
+        if (fread(chunk, 1, sizeof chunk, f) != sizeof chunk)
+            break;
+        for (size_t k = 0; k < sizeof chunk && !any; k++)
+            any = chunk[k] != 0;
+        if (any)
+            gt4_ram_write(r->ram, at, chunk, sizeof chunk);
+    }
     fclose(f);
-    if (n != RAM_SIZE)
+    if (at != RAM_SIZE)
         return 0;
     /* the conductor where the capture has it: its session table at +0x10140 */
     for (uint32_t a = 0x00100000u; a + 0x10144u <= RAM_SIZE; a += 16)
-        if (GT4_U32(a + 0x10140u) == RACE_VT ||
-            GT4_U32(a + 0x10140u) == 0x00685890u) { /* Arcade, Time Trial */
+        if (gt4_phys_tab[(a + 0x10140u) >> GT4_PAGE_SHIFT] &&
+            (GT4_U32(a + 0x10140u) == RACE_VT ||
+             GT4_U32(a + 0x10140u) == 0x00685890u)) { /* Arcade, Time Trial */
             r->cond = a;
             break;
         }

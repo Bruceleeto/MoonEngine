@@ -334,7 +334,7 @@ static uint32_t boot_seed(void)
 race_audio *race_audio_open_replay(const char *disc, const gt4_race_run *run,
                                    const gt4_course *course, int replay)
 {
-    if (!run || !gt4_phys_mem)
+    if (!run || !gt4_phys_ram)
         return NULL;
     race_audio *a = calloc(1, sizeof *a);
     if (!a)

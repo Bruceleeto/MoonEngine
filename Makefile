@@ -154,7 +154,7 @@ MINIZ := third_party/miniz/miniz.c third_party/miniz/miniz_tdef.c \
   third_party/miniz/miniz_tinfl.c third_party/miniz/miniz_zip.c
 
 # Car and race physics: plain C floats, sqrt and trig through sh4zam.
-PHYSICS := fpu_env curve mathf setup record garage runway lines init session laps \
+PHYSICS := guest_ram fpu_env curve mathf setup record garage runway lines init session laps \
   course_objects license_session engine car aero tyre drivetrain wheels clutch \
   gearbox body suspension chassis view surface ground collision walls driver ai \
   slip wear race misc step steer aids race_run ai_decision ai_race_craft ai_pace

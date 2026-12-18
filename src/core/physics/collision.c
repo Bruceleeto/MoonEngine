@@ -35,27 +35,50 @@ static float dot(const float a[3], const float b[3])
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-static const float *vertex(uint32_t mesh, int i)
+/* The mesh as host pointers, resolved once per ray. The mesh is the course
+   runway, one contiguous block (race_run.c load_course maps it so), so its
+   guest addresses turn into host ones by one offset. */
+typedef struct {
+    const uint8_t *base; /* host address of the mesh header */
+    uint32_t mesh;       /* its guest address */
+    const uint8_t *verts, *tris, *leaves, *splits;
+} mesh_view;
+
+static const uint8_t *mv_host(const mesh_view *m, uint32_t guest)
 {
-    return gt4_ptr(GT4_U32(mesh + MESH_VERTS) + i * 16);
+    return m->base + (guest - m->mesh);
+}
+static uint32_t mv_u32(const uint8_t *p)
+{
+    return *(const uint32_t *)p;
+}
+static uint16_t mv_u16(const uint8_t *p)
+{
+    return *(const uint16_t *)p;
+}
+static const float *vertex(const mesh_view *m, int i)
+{
+    return (const float *)(m->verts + i * 16);
 }
 
 /* func_003E5FD8: the nearest triangle of a leaf that the segment start->end
    crosses from above (the triangle's front side). */
-static int leaf_hit(uint32_t mesh, gt4_ray_hit *out, const float s[3], const float e[3], int leaf)
+static int leaf_hit(const mesh_view *mesh, gt4_ray_hit *out, const float s[3], const float e[3],
+                    int leaf)
 {
-    uint32_t lp = GT4_U32(mesh + MESH_LEAVES) + leaf * 16, tris = GT4_U32(mesh + MESH_TRIS), tri;
+    const uint8_t *lp = mesh->leaves + leaf * 16, *tris = mesh->tris, *tri,
+                  *list = mv_host(mesh, mv_u32(lp + 8));
     float dir[3] = {e[0] - s[0], e[1] - s[1], e[2] - s[2]};
     float best_t = INFINITY, n[3] = {0, 0, 0}, w0 = 0, w1 = 0, w2 = 0;
     const float *v0, *v1, *v2;
-    int best = -1, count = (int16_t)GT4_U16(lp);
+    int best = -1, count = (int16_t)mv_u16(lp);
     for (int j = 0; j < count; j++) {
-        int idx = GT4_U16(GT4_U32(lp + 8) + j * 2);
+        int idx = mv_u16(list + j * 2);
         float a[3], b[3], c[3], m[3], d0, d1, d2, den, t;
         tri = tris + idx * 12;
-        v0 = vertex(mesh, GT4_U16(tri));
-        v1 = vertex(mesh, GT4_U16(tri + 2));
-        v2 = vertex(mesh, GT4_U16(tri + 4));
+        v0 = vertex(mesh, mv_u16(tri));
+        v1 = vertex(mesh, mv_u16(tri + 2));
+        v2 = vertex(mesh, mv_u16(tri + 4));
         for (int k = 0; k < 3; k++) {
             a[k] = v0[k] - s[k];
             b[k] = v1[k] - s[k];
@@ -106,9 +129,9 @@ static int leaf_hit(uint32_t mesh, gt4_ray_hit *out, const float s[3], const flo
     out->leaf = (int16_t)leaf;
     out->tri = (int16_t)best;
     tri = tris + best * 12;
-    v0 = vertex(mesh, GT4_U16(tri));
-    v1 = vertex(mesh, GT4_U16(tri + 2));
-    v2 = vertex(mesh, GT4_U16(tri + 4));
+    v0 = vertex(mesh, mv_u16(tri));
+    v1 = vertex(mesh, mv_u16(tri + 2));
+    v2 = vertex(mesh, mv_u16(tri + 4));
     /* Keep the point inside the triangle's box. */
     for (int k = 0; k < 3; k++) {
         float lo, hi;
@@ -121,8 +144,8 @@ static int leaf_hit(uint32_t mesh, gt4_ray_hit *out, const float s[3], const flo
         }
         out->pos[k] = ps2_max(lo, ps2_min(hi, out->pos[k]));
     }
-    out->surface = GT4_U8(tri + 6) & 0x1f;
-    out->kind = GT4_U8(tri + 7);
+    out->surface = tri[6] & 0x1f;
+    out->kind = tri[7];
     {
         /* Per-vertex bytes interpolated with the barycentric weights. */
         const uint8_t *b0 = (const uint8_t *)v0, *b1 = (const uint8_t *)v1,
@@ -155,7 +178,7 @@ static int leaf_hit(uint32_t mesh, gt4_ray_hit *out, const float s[3], const flo
    mid-point: stack slots of no use. Here those are padding, zero, so the
    host's stack stays whole; where the original then goes depends on what
    its stack held. */
-static int walk(uint32_t mesh, gt4_ray_hit *out, const float *box, const float *s, const float *e,
+static int walk(const mesh_view *mesh, gt4_ray_hit *out, const float *box, const float *s, const float *e,
                 int node, int depth, int leaf)
 {
     uint8_t split;
@@ -163,7 +186,7 @@ static int walk(uint32_t mesh, gt4_ray_hit *out, const float *box, const float *
     float frac, at, ds, de, sub[8] = {0}, mid[4] = {0};
     if (depth < 0)
         return leaf_hit(mesh, out, s, e, leaf);
-    split = GT4_U8(GT4_U32(mesh + MESH_SPLITS) + node);
+    split = mesh->splits[node];
     axis = split >> 6;
     frac = ((float)(split & 0x3f) + 0.5f) * 0.015625f;
     at = box[axis] * (1.0f - frac) + box[3 + axis] * frac;
@@ -204,7 +227,14 @@ static int walk(uint32_t mesh, gt4_ray_hit *out, const float *box, const float *
    bottom of the mesh. 1 on a hit, with out filled. */
 int gt4_course_ray_down(uint32_t mesh, gt4_ray_hit *out, const float p[3])
 {
-    const float *box = gt4_ptr(mesh + MESH_BOX);
+    mesh_view m;
+    m.base = gt4_ptr(mesh);
+    m.mesh = mesh;
+    m.verts = mv_host(&m, mv_u32(m.base + MESH_VERTS));
+    m.tris = mv_host(&m, mv_u32(m.base + MESH_TRIS));
+    m.leaves = mv_host(&m, mv_u32(m.base + MESH_LEAVES));
+    m.splits = mv_host(&m, mv_u32(m.base + MESH_SPLITS));
+    const float *box = (const float *)(m.base + MESH_BOX);
     float s[4] = {0}, e[4] = {0};
     if (p[1] < box[1])
         return 0;
@@ -214,7 +244,7 @@ int gt4_course_ray_down(uint32_t mesh, gt4_ray_hit *out, const float p[3])
     e[0] = p[0];
     e[1] = box[1];
     e[2] = p[2];
-    return walk(mesh, out, box, s, e, 0, GT4_U16(mesh + MESH_DEPTH) - 1, 0);
+    return walk(&m, out, box, s, e, 0, mv_u16(m.base + MESH_DEPTH) - 1, 0);
 }
 
 /* func_00395760 (func_003957F0 is the same for four blocks in a row):

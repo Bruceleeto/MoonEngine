@@ -2225,6 +2225,8 @@ static void tyre_surface_tables(void)
     range_order(S + 0x201, S + 0x203);
     if (!GT4_U8(S + 0x1e2))
         GT4_U8(S + 0x1e2) = 1;
+    /* the 12 tyre tables (0x843a20..0x844050), walked by pointer */
+    gt4_ram_map(gt4_phys_ram, 0x00843a20u, 0x630u);
     for (uint32_t k = 0; k < 4; k++) {
         uint32_t src[3] = {S + k * 0x28, S + 0xa0 + k * 0x28, S + 0x140 + k * 0x28};
         uint32_t dst[3] = {0x00843a20u + k * 0x84, 0x00843c30u + k * 0x84, 0x00843e40u + k * 0x84};

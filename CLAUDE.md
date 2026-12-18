@@ -18,9 +18,15 @@ renderer, and an offline asset converter.
   `video_settings_resolve_native`), the Dreamcast's output size.
 - Movies are off unless `make MOVIES=1` (libav from `tools/build_libav.sh linux`).
 - `src/platform/sdl/vk_stubs.c` stands in for the removed Vulkan code.
-- Physics state still lives in an emulated 32 MB PS2 RAM image
-  (`gt4_phys_mem`, `race_run.c` RAM_SIZE, ~9000 `GT4_F32(addr)` accesses);
-  must become real structs for the Dreamcast.
+- Physics state still uses the PS2 address layout (~9000 `GT4_F32(addr)`
+  accesses), but the 32 MB image is gone: `guest_ram.c` is a sparse 16 KB
+  page table (global, biased entries) with CORE.GT4 paged in on first touch.
+  A race allocates 1.6-3 MB (Tsukuba / Nurburgring). Output is bit-identical
+  to the flat image. Cost: 46 -> 62 us/step (one table load per access).
+  Code that walks an object with one raw pointer must `gt4_ram_map` it first
+  (done: conductor + cars, course runway/.ad, tyre tables), or use
+  `gt4_ram_read/write`. Check with ASan and `-DFAULT_GROUP=1u` (16 KB blocks).
+  Next: real structs for the car block (the hot path), which removes the cost.
 - `fesetround(FE_TOWARDZERO)` toggles remain in ~25 non-physics files.
 - Next: the user is working on the renderer.
 
@@ -52,6 +58,30 @@ renderer, and an offline asset converter.
   simpler meshes, ADPCM audio) made offline on the PC, as iortcw does.
 - No OpenGL 3.3 / shaders: the renderer must target the PVR (KOS pvr API or
   GLdc).
+
+## Renderer findings (2026-12-18)
+
+- No VU emulation at run time: `src/core/model.c` decodes the PS2 VIF/VU1
+  packets (unpack, STROW/STMOD, fixed point) once at load into triangles.
+- The VU1 vertex programs were rewritten as the GLSL vertex shader in
+  `src/platform/sdl/render3d.c` (~298-410): transform, bone skinning (20),
+  morphs, 3 fixed lights + up to 4 scene lights with specular, sphere-map
+  reflection UVs, fog, min/max clamps. On the Dreamcast all of that moves to
+  the SH4 (the PVR only rasterises).
+- The mesh format is the real problem: unindexed triangle soup, 19 floats per
+  vertex = 228 bytes per triangle. Tsukuba is 129,554 triangles = ~30 MB for
+  the course mesh alone. The PS2 data was compact fixed-point strips, which is
+  close to what the PVR wants; the decoder throws that away.
+- Plan: do not port render3d.c. Build the PVR path from model.c's decoder,
+  keeping strips and compact formats, converted offline (like iortcw). Most
+  course geometry is unlit (vertex colour only), so it is just a transform
+  (sh4zam XMTRX); the cars are what get lit. Use the squared N.H specular
+  (the shader's `u_lvertex` path), not `pow()`.
+- Clamps: `shz_fminf`/`shz_fmaxf` are ternaries (compare + branch on SH4).
+  Branchless: `max(0,d) = 0.5f*(d + fabsf(d))`,
+  `max(a,b) = 0.5f*(a + b + fabsf(a - b))`; or saturate when packing ARGB8888.
+  Physics clamps (a few dozen per car per step) don't matter; per-vertex
+  lighting does.
 
 ## Rules
 

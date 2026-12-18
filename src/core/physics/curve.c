@@ -1,6 +1,5 @@
 #include "phys.h"
 
-uint8_t *gt4_phys_mem;
 float (*gt4_orig_call)(uint32_t addr, uint32_t a0, uint32_t a1, float f12, float f13);
 uint32_t gt4_orig_v0;
 uint32_t gt4_orig_a2, gt4_orig_a3, gt4_orig_t0, gt4_orig_t1, gt4_orig_t2, gt4_orig_t3;
