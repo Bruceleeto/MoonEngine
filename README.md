@@ -271,7 +271,7 @@ One engine, four systems. The game never talks to the hardware directly, so phys
 | **Nintendo Switch** | ![](https://img.shields.io/badge/download-2EA043?style=flat-square) | homebrew, its own deko3d renderer, touch menus in handheld, saves on SD |
 | **Android** | ![](https://img.shields.io/badge/experimental-E3B341?style=flat-square) | Vulkan, touch menus, optional on-screen race controls |
 
-More: [Switch](docs/SWITCH.md) · [Android](docs/ANDROID.md) · [Vulkan](docs/VULKAN.md)
+More: [Switch](docs/SWITCH.md)
 
 ---
 
@@ -473,47 +473,24 @@ Mods go in `%APPDATA%\MoonEngine\MoonEngine\mods\` (Linux: `~/.local/share/MoonE
 
 ## Building from source
 
-SDL2 and miniz are fetched by CMake, so the first configure needs network access.
+One Makefile, no CMake, nothing downloaded. Linux only for now; the goal is a Dreamcast port (see `CLAUDE.md`).
 
-<table>
-<tr>
-<th width="50%">Windows</th>
-<th width="50%">Linux</th>
-</tr>
-<tr>
-<td valign="top">
-
-Visual Studio 2022 (or Build Tools), CMake 3.20+
-
-```
-cmake -S . -B build -G "Visual Studio 17 2022"
-cmake --build build --config Release --target moonengine
-```
-
-</td>
-<td valign="top">
-
-GCC or Clang, CMake 3.20+, OpenGL dev libraries, `ffmpeg`, Python 3 with `pycparser==3.0` (`python3 -m pip install --user pycparser==3.0`)
+Needs GCC or Clang, GNU make, SDL2, libcurl and OpenGL development files, and Python 3 with pycparser 3.0:
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
+sudo apt install build-essential libsdl2-dev libcurl4-openssl-dev libgl1-mesa-dev python3-pycparser
+make -j$(nproc)          # -> build/linux/MoonEngine
+make run                 # runs it on the .iso in disc/
 ```
 
-</td>
-</tr>
-</table>
+Options: `DEBUG=1`, `DEV=0` (stable build), `MOVIES=1` (needs `tools/build_libav.sh linux` first), `V=1`. See the top of the `Makefile`.
 
 <details>
 <summary><b>Dev and stable builds</b></summary>
 
 <br/>
 
-A normal build is a **dev build** (`MOON_DEV_BUILD=ON`, shown as "dev" next to the version): it keeps the developer shortcuts (PgUp/PgDn and F1/F2 to jump between screens, F4 debug overlay) and never looks for updates.
-
-Dev builds for Windows are also published as **pre-releases** (`vX.Y.Z-dev`) for testers; the updater never picks them.
-
-Releases are **stable builds**: configure with `-DMOON_DEV_BUILD=OFF`. They have no developer shortcuts and update themselves from this repository's GitHub releases. `tools/package_release.py` builds the `MoonEngine-<version>-win64.zip` that the updater looks for; upload it to the release under that exact name.
+A normal build is a **dev build** (`make`, shown as "dev" next to the version): it keeps the developer shortcuts (PgUp/PgDn and F1/F2 to jump between screens, F4 debug overlay) and never looks for updates. `make DEV=0` builds a **stable build** without them.
 
 </details>
 
@@ -522,17 +499,7 @@ Releases are **stable builds**: configure with `-DMOON_DEV_BUILD=OFF`. They have
 
 <br/>
 
-```
-ctest --test-dir build -C Release -R <area>
-```
-
-| Configure option | Adds |
-|---|---|
-| (default) | unit tests on synthetic data, no disc needed |
-| `-DMOON_TEST_DISC=<your disc image>` | tests that read your disc |
-| `-DMOON_RECOMP_TESTS=ON` | original-code oracle comparisons (needs a local analysis setup) |
-
-Every comparison is paired with a deliberate negative case that must fail. Details: [docs/BUILDING_AND_TESTING.md](docs/BUILDING_AND_TESTING.md).
+The test programs in `tests/` were built by the old CMake setup and are not built by the Makefile yet.
 
 </details>
 

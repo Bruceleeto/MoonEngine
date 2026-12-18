@@ -17,9 +17,7 @@
 #include "video_gl.h"
 #include "frame_profile.h"
 #include "gl.h"
-#ifdef MOON_PC_VULKAN
-#include "vk_render.h"
-#endif
+#include "vk_render.h" /* plain C: the stats type is used with or without Vulkan */
 #include "race_view.h"
 #include "fsr.h"
 #include "../common/frame_pacing.h"
@@ -394,9 +392,9 @@ SDL_Window *plat_video_window(void)
     return window;
 }
 
-/* SDL keeps this internal, but a static desktop SDL exports it. Android's
-   shared libSDL2 does not, so the call below is desktop-only. */
-#ifndef __ANDROID__
+/* SDL keeps this internal: only a static SDL exports it. It is needed only
+   to switch a window between OpenGL and Vulkan, so only Vulkan builds use it. */
+#ifdef MOON_PC_VULKAN
 extern int SDL_RecreateWindow(SDL_Window *window, Uint32 flags);
 #endif
 
@@ -408,7 +406,7 @@ SDL_Window *plat_video_acquire_window(const plat_video_desc *d)
     int backend = window_backend(d);
     Uint32 flags = window_flags(d, backend);
     if (window) {
-#ifndef __ANDROID__
+#ifdef MOON_PC_VULKAN
         /* A different graphics API is the one thing a native window cannot
            change in place. SDL rebuilds the handle while keeping this same
            SDL_Window pointer; no second window is ever added. */
