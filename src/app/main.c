@@ -7577,7 +7577,7 @@ int main(int argc, char **argv)
                             race_loading = 1;
                         }
                     } else
-                        present_dialog(mn, "Info", "Escolha uma pista e um carro primeiro.", 0,
+                        present_dialog(mn, "Info", "Choose a track and a car first.", 0,
                                        NULL, NULL);
                     continue;
                 }
@@ -7919,6 +7919,10 @@ int main(int argc, char **argv)
                     fprintf(stderr, "split battle: missing second car selection\n");
                     continue;
                 }
+#ifdef MOON_DCSIM
+                if (getenv("DCSIM_COURSE")) /* tests: any course from the same menus */
+                    course = getenv("DCSIM_COURSE");
+#endif
                 fprintf(stderr, "race: %s on %s against", car ? car : "-", course ? course : "-");
                 for (int i = 0; i < nothers; i++)
                     fprintf(stderr, " %s/%d", others[i], other_colors[i]);
@@ -8051,7 +8055,7 @@ int main(int argc, char **argv)
                     } else {
                         fprintf(stderr, "race: %s\n", msg);
                         present_dialog(mn, "Info",
-                                       msg[0] ? msg : "Nao foi possivel montar esta corrida. Veja o log.",
+                                       msg[0] ? msg : "This race could not be set up. See the log.",
                                        0, NULL, NULL);
                     }
                 }
@@ -9406,7 +9410,7 @@ int main(int argc, char **argv)
             !race_loading && (root != last_root || proj != last_proj)) {
             char title[256];
             snprintf(title, sizeof title, "MOON ENGINE%s - %s / %s (%d/%d)  drawn %d, not yet drawn %d",
-                     !strcmp(page, "CarRoot") ? " [F5: carro na pista]"
+                     !strcmp(page, "CarRoot") ? " [F5: car on track]"
                      : preview_courses        ? " [Catalog preview]"
                                               : "",
                      projects[proj], p ? ui_root_name(p, root) : "?", root + 1,

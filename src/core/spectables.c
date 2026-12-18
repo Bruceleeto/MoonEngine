@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef MOON_DC
+#include <pthread.h>
+#endif
 
 static const char *const names[GT4_SPEC_TABLES] = {
     "GENERIC_CAR",
@@ -65,6 +68,54 @@ struct gt4_spec_tables {
     size_t str_size;
 };
 
+/* Nobody writes to a table. The garage, the menus and the race each open their
+   own set, so on the Dreamcast all have one copy in memory, the last to close
+   freeing it. */
+#ifdef MOON_DC
+static struct {
+    char dir[64];
+    uint8_t *data;
+    size_t size;
+    int users;
+} shared[GT4_SPEC_TABLES];
+static pthread_mutex_t shared_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+static uint8_t *table_read(gt4_spec_tables *t, uint32_t table)
+{
+    char path[128];
+    snprintf(path, sizeof path, "%s/%s.dbt", t->dir, names[table]);
+#ifdef MOON_DC
+    uint8_t *data = NULL;
+    pthread_mutex_lock(&shared_lock);
+    if (shared[table].users && !strcmp(shared[table].dir, t->dir)) {
+        shared[table].users++;
+        data = shared[table].data;
+        t->size[table] = shared[table].size;
+    } else if ((data = gt4_vol_read(t->vol, path, &t->size[table])) && !shared[table].users) {
+        memcpy(shared[table].dir, t->dir, sizeof t->dir);
+        shared[table].data = data;
+        shared[table].size = t->size[table];
+        shared[table].users = 1;
+    }
+    pthread_mutex_unlock(&shared_lock);
+    return data;
+#else
+    return gt4_vol_read(t->vol, path, &t->size[table]);
+#endif
+}
+static void table_free(uint8_t *data, int table)
+{
+#ifdef MOON_DC
+    pthread_mutex_lock(&shared_lock);
+    if (data && shared[table].users && shared[table].data == data && --shared[table].users)
+        data = NULL; /* still in use */
+    pthread_mutex_unlock(&shared_lock);
+#else
+    (void)table;
+#endif
+    free(data);
+}
+
 gt4_spec_tables *gt4_spec_tables_open(gt4_vol *vol, const char *dir)
 {
     gt4_spec_tables *t = calloc(1, sizeof *t);
@@ -80,20 +131,18 @@ void gt4_spec_tables_close(gt4_spec_tables *t)
     if (!t)
         return;
     for (int i = 0; i < GT4_SPEC_TABLES; i++)
-        free(t->data[i]);
+        table_free(t->data[i], i);
     free(t->str);
     free(t);
 }
 
 const uint8_t *gt4_spec_tables_data(gt4_spec_tables *t, uint32_t table, size_t *size)
 {
-    char path[128];
     if (!t || table >= GT4_SPEC_TABLES || !names[table])
         return NULL;
     if (!t->tried[table]) {
         t->tried[table] = 1;
-        snprintf(path, sizeof path, "%s/%s.dbt", t->dir, names[table]);
-        t->data[table] = gt4_vol_read(t->vol, path, &t->size[table]);
+        t->data[table] = table_read(t, table);
     }
     if (size)
         *size = t->size[table];

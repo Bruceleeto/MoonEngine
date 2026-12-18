@@ -186,7 +186,11 @@ speed, and audio last.
   strips remade where that is shorter (`pack_set`). `<course>.crs` beside each
   is the game's course file without its models, for the HUD and the physics
   (`gt4_vol_read_course`). Leaving a race frees its course before the menu
-  loads (`race_game_drop_view`). Tightest: nurburgring, 28.0 of 29.4 MB.
+  loads (`race_game_drop_view`). Test with `tools/dc_race_sweep.sh`, which goes
+  through the menus: they leave the heap in pieces, so a race started directly
+  proves nothing (Nurburgring failed for want of one 8.6 MB block; vertices now
+  load in 96 KB blocks, `read_blocks`). All 95 race courses pass; tightest:
+  nurburgring, 27.6 of 29.4 MB. The SpecDB tables are shared (`spectables.c`).
 - Course textures stream (`tex_need`, `dc_render.c`): where they and the HUD do
   not all fit, the course keeps copies in main RAM (Assisi +2.5 MB) and each
   goes into VRAM when drawn, the longest undrawn out; `close_gaps` repacks them

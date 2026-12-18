@@ -53,7 +53,9 @@ typedef struct {
     dcm_mat *mat;
     dcm_grid *grid; /* a course: packed, v NULL */
     uint32_t *colour;
-    dcm_pvert *pv;
+    dcm_pvert **pv, **blocks; /* each group's vertices, in blocks: no one block
+                                 of 8 MB is left after the menus */
+    unsigned nblocks;
 } dc_set;
 
 struct dc_course {
@@ -316,10 +318,42 @@ void dc_course_free(dc_course *c)
         free(c->set[s].nrm);
         free(c->set[s].grid);
         free(c->set[s].colour);
+        for (unsigned i = 0; i < c->set[s].nblocks; i++)
+            free(c->set[s].blocks[i]);
+        free(c->set[s].blocks);
         free(c->set[s].pv);
         free(c->set[s].mat);
     }
     free(c);
+}
+
+/* a packed set's vertices, whole groups to a block */
+static int read_blocks(FILE *f, dc_set *d)
+{
+    enum { BLOCK = 8192 }; /* 96 KB */
+    unsigned n = d->n.ngroups, at = 0;
+    d->pv = malloc(sizeof *d->pv * n + 1);
+    d->blocks = malloc(sizeof *d->blocks * n + 1);
+    if (!d->pv || !d->blocks)
+        return 0;
+    for (unsigned a = 0, b; a < n; a = b) {
+        unsigned verts = 0;
+        for (b = a; b < n && (b == a || verts + d->g[b].nverts <= BLOCK); b++) {
+            if (d->g[b].first_vert != at + verts) /* they follow each other */
+                return 0;
+            verts += d->g[b].nverts;
+        }
+        dcm_pvert *block = malloc(sizeof *block * verts + 1);
+        if (!block)
+            return 0;
+        d->blocks[d->nblocks++] = block;
+        if (!read_all(f, block, sizeof *block * verts))
+            return 0;
+        for (unsigned i = a; i < b; i++)
+            d->pv[i] = block + (d->g[i].first_vert - at);
+        at += verts;
+    }
+    return at == d->n.nverts;
 }
 
 int dc_course_time_zone(const char *path)
@@ -565,9 +599,7 @@ static dc_course *load(const char *path, const paint_file *paint)
             d->grid = malloc(sizeof *d->grid * d->n.ngroups + 1);
             if (!d->grid || !read_all(f, d->grid, sizeof *d->grid * d->n.ngroups) ||
                 !read_all(f, &n, 4) || n > 65536 || !(d->colour = malloc(4 * n + 4)) ||
-                !read_all(f, d->colour, 4 * n) ||
-                !(d->pv = malloc(sizeof *d->pv * d->n.nverts + 1)) ||
-                !read_all(f, d->pv, sizeof *d->pv * d->n.nverts))
+                !read_all(f, d->colour, 4 * n) || !read_blocks(f, d))
                 goto fail;
         }
         if (d->n.nmats) {
@@ -841,7 +873,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
         }
         /* the group's vertices into camera space, once each */
         const dcm_vert *v = d->v ? d->v + g->first_vert : NULL;
-        const dcm_pvert *pv = d->pv ? d->pv + g->first_vert : NULL;
+        const dcm_pvert *pv = d->pv ? d->pv[gi] : NULL;
         float pm[12], uv = 0;
         if (pv) { /* the matrix from the group's grid */
             const dcm_grid *q = &d->grid[gi];

@@ -38,6 +38,8 @@ void __real_free(void *p);
 
 static unsigned char *arena; /* where DCSIM_HEAP_START is */
 static uintptr_t mem_top, sbrk_at;
+static void dump(void);
+static int env(const char *name, int other);
 static void *dcsim_sbrk(ptrdiff_t n)
 {
     uintptr_t base = sbrk_at, next;
@@ -46,6 +48,8 @@ static void *dcsim_sbrk(ptrdiff_t n)
     if (next >= mem_top) {
         printf("Out of memory. Requested sbrk_base 0x%x, was 0x%x, diff %d\n", (unsigned)next,
                (unsigned)base, (int)n);
+        if (env("DCSIM_OOM", 0)) /* a heap file of what was in the way */
+            dump();
         return (void *)-1;
     }
     sbrk_at = next;
@@ -429,7 +433,7 @@ int __wrap_rename(const char *p, const char *q)
 
 /* ---- a "heap" line in shots/menu.txt: who holds what, for tools/dcsim.py -- */
 
-void dc_memtrace_dump(void)
+static void dump(void)
 {
     static int count;
     char name[1024];
@@ -438,7 +442,6 @@ void dc_memtrace_dump(void)
     FILE *f = __real_fopen(name, "w");
     if (!f)
         return;
-    pthread_mutex_lock(&lock);
     fprintf(f, "# ram %u %u %u vram %u %u\n", (unsigned)dl_mallinfo().uordblks, most,
             (unsigned)(mem_top - DCSIM_HEAP_START), (unsigned)vram_used, (unsigned)vram_size());
     for (unsigned i = 0; i < SLOTS; i++)
@@ -454,7 +457,12 @@ void dc_memtrace_dump(void)
             fprintf(f, " %p", vram[i].by[k]);
         fputc('\n', f);
     }
-    pthread_mutex_unlock(&lock);
     fclose(f);
     printf("DCSIM: %s\n", name);
+}
+void dc_memtrace_dump(void)
+{
+    pthread_mutex_lock(&lock);
+    dump();
+    pthread_mutex_unlock(&lock);
 }

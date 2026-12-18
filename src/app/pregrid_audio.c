@@ -45,7 +45,12 @@ static int prepare(void *user)
     SWP_CHECKPOINT("pregrid PCM worker begin");
     pregrid_audio *p = user;
     const char *error = NULL;
+#ifdef MOON_DC
+    gt4_vol *v = NULL; /* 11 MB of PCM, and no sound yet */
+    (void)error;
+#else
     gt4_vol *v = gt4_vol_open(p->disc, &error);
+#endif
     unsigned count = v ? gt4_pcm_music_count(v, p->worker_group) : 0;
     unsigned sequence =
         count ? (p->worker_selected < 0 ? p->worker_random : (unsigned)p->worker_selected) % count

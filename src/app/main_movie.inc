@@ -98,7 +98,7 @@ static int movie_worker(void *arg)
         if (gen == handled)
             continue;
         sdl_movie *next = NULL;
-#if !defined(__SWITCH__) || defined(MOON_SWITCH_MOVIES)
+#if (!defined(__SWITCH__) && !defined(MOON_DC)) || defined(MOON_SWITCH_MOVIES)
         if (!moon_movies_disabled() && *name && v->volume) {
             char path[160];
             size_t size = 0;

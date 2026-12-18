@@ -292,7 +292,7 @@ static int poll_race_loading(app_race_flow *flow, double *elapsed)
             }
             (*flow->driving) = 0;
             fprintf(stderr, "cannot load course %s\n", flow->race_course);
-            present_dialog((*flow->mn), "Info", "Nao foi possivel carregar esta pista. Veja o log.",
+            present_dialog((*flow->mn), "Info", "This track could not be loaded. See the log.",
                            0, NULL, NULL);
         }
         if (ready) {
@@ -318,7 +318,7 @@ static int poll_race_loading(app_race_flow *flow, double *elapsed)
                     return 0;
                 }
                 present_dialog((*flow->mn), "Info",
-                               "Nao foi possivel carregar esta pista. Veja o log.", 0, NULL, NULL);
+                               "This track could not be loaded. See the log.", 0, NULL, NULL);
             }
             (*flow->race_loading) = 0;
             (*flow->last_root) = -1;

@@ -130,14 +130,14 @@ int gt4_course_height(const gt4_course *c, float x, float z, float y_limit, floa
 }
 
 enum { SURFACE_BUCKETS = 8192 };
-typedef struct {
-    int tri, next, x, z;
-} surface_node;
+/* The triangles over each cell of 16 m, cells sharing a bucket mixed: one from
+   another cell fails the test by itself. Bucket b's are tri[first[b]] up to
+   first[b + 1], the last in the file first; the last bucket has those too
+   large for cells, tried everywhere. */
 struct gt4_course_surface {
     gt4_course course;
-    int heads[SURFACE_BUCKETS], large;
-    surface_node *nodes;
-    int count, capacity;
+    int first[SURFACE_BUCKETS + 2];
+    int *tri;
 };
 static unsigned surface_hash(int x, int z)
 {
@@ -150,20 +150,32 @@ static void surface_vertices(const gt4_course *c, int i, float v[3][3])
         for (int k = 0; k < 3; k++)
             v[j][k] = f32(c->data + c->road_vertices + (size_t)u16(t + j * 2) * 16 + k * 4);
 }
-static int surface_insert(gt4_course_surface *s, int tri, int x, int z, int large)
+/* Counts triangle i's places (tri NULL) or fills them, from each bucket's end. */
+static void surface_put(gt4_course_surface *s, int i)
 {
-    if (s->count == s->capacity) {
-        int cap = s->capacity ? s->capacity * 2 : 1024;
-        void *p = realloc(s->nodes, (size_t)cap * sizeof *s->nodes);
-        if (!p)
-            return 0;
-        s->nodes = p;
-        s->capacity = cap;
+    float v[3][3];
+    surface_vertices(&s->course, i, v);
+    float lx = fminf(v[0][0], fminf(v[1][0], v[2][0])),
+          hx = fmaxf(v[0][0], fmaxf(v[1][0], v[2][0]));
+    float lz = fminf(v[0][2], fminf(v[1][2], v[2][2])),
+          hz = fmaxf(v[0][2], fmaxf(v[1][2], v[2][2]));
+    int x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+    int large = fabsf(lx) > 1e7f || fabsf(hx) > 1e7f || fabsf(lz) > 1e7f || fabsf(hz) > 1e7f;
+    if (!large) {
+        x0 = (int)floorf(lx / 16), x1 = (int)floorf(hx / 16);
+        z0 = (int)floorf(lz / 16), z1 = (int)floorf(hz / 16);
+        large = (int64_t)(x1 - x0 + 1) * (z1 - z0 + 1) > 64;
     }
-    int *head = large ? &s->large : &s->heads[surface_hash(x, z)];
-    s->nodes[s->count] = (surface_node){tri, *head, x, z};
-    *head = s->count++;
-    return 1;
+    if (large)
+        x1 = x0, z1 = z0;
+    for (int z = z0; z <= z1; z++)
+        for (int x = x0; x <= x1; x++) {
+            int *at = &s->first[large ? SURFACE_BUCKETS : surface_hash(x, z)];
+            if (s->tri)
+                s->tri[--*at] = i;
+            else
+                ++*at;
+        }
 }
 gt4_course_surface *gt4_course_surface_create(const gt4_course *c)
 {
@@ -173,47 +185,25 @@ gt4_course_surface *gt4_course_surface_create(const gt4_course *c)
     if (!s)
         return NULL;
     s->course = *c;
-    s->large = -1;
-    for (int i = 0; i < SURFACE_BUCKETS; i++)
-        s->heads[i] = -1;
-    for (int i = 0; i < c->road_tri_count; i++) {
-        float v[3][3];
-        surface_vertices(c, i, v);
-        float lx = fminf(v[0][0], fminf(v[1][0], v[2][0])),
-              hx = fmaxf(v[0][0], fmaxf(v[1][0], v[2][0]));
-        float lz = fminf(v[0][2], fminf(v[1][2], v[2][2])),
-              hz = fmaxf(v[0][2], fmaxf(v[1][2], v[2][2]));
-        if (fabsf(lx) > 1e7f || fabsf(hx) > 1e7f || fabsf(lz) > 1e7f || fabsf(hz) > 1e7f)
-            goto large;
-        int x0 = (int)floorf(lx / 16), x1 = (int)floorf(hx / 16), z0 = (int)floorf(lz / 16),
-            z1 = (int)floorf(hz / 16);
-        if ((int64_t)(x1 - x0 + 1) * (z1 - z0 + 1) > 64)
-            goto large;
-        for (int z = z0; z <= z1; z++)
-            for (int x = x0; x <= x1; x++)
-                if (!surface_insert(s, i, x, z, 0))
-                    goto fail;
-        continue;
-    large:
-        if (!surface_insert(s, i, 0, 0, 1))
-            goto fail;
+    for (int i = 0; i < c->road_tri_count; i++)
+        surface_put(s, i);
+    /* each bucket's count to its end, which filling brings down to its start */
+    for (int b = 1; b <= SURFACE_BUCKETS; b++)
+        s->first[b] += s->first[b - 1];
+    s->first[SURFACE_BUCKETS + 1] = s->first[SURFACE_BUCKETS];
+    s->tri = malloc((size_t)s->first[SURFACE_BUCKETS] * sizeof *s->tri + 1);
+    if (!s->tri) {
+        free(s);
+        return NULL;
     }
-    if (s->count) { /* the growth to spare given back */
-        void *p = realloc(s->nodes, (size_t)s->count * sizeof *s->nodes);
-        if (p) {
-            s->nodes = p;
-            s->capacity = s->count;
-        }
-    }
+    for (int i = 0; i < c->road_tri_count; i++)
+        surface_put(s, i);
     return s;
-fail:
-    gt4_course_surface_free(s);
-    return NULL;
 }
 void gt4_course_surface_free(gt4_course_surface *s)
 {
     if (s) {
-        free(s->nodes);
+        free(s->tri);
         free(s);
     }
 }
@@ -229,14 +219,11 @@ int gt4_course_surface_triangle(const gt4_course_surface *s, float x, float z, f
         fabsf(z) > 1e7f)
         return 0;
     int cx = (int)floorf(x / 16), cz = (int)floorf(z / 16), found = 0;
-    for (int chain = 0; chain < 2; chain++)
-        for (int at = chain ? s->large : s->heads[surface_hash(cx, cz)]; at >= 0;
-             at = s->nodes[at].next) {
-            const surface_node *node = &s->nodes[at];
-            if (!chain && (node->x != cx || node->z != cz))
-                continue;
+    for (int chain = 0; chain < 2; chain++) {
+        unsigned bucket = chain ? SURFACE_BUCKETS : surface_hash(cx, cz);
+        for (int at = s->first[bucket]; at < s->first[bucket + 1]; at++) {
             float v[3][3];
-            surface_vertices(&s->course, node->tri, v);
+            surface_vertices(&s->course, s->tri[at], v);
             float d = (v[1][2] - v[2][2]) * (v[0][0] - v[2][0]) +
                       (v[2][0] - v[1][0]) * (v[0][2] - v[2][2]);
             if (!isfinite(d) || fabsf(d) < 1e-9f)
@@ -254,7 +241,7 @@ int gt4_course_surface_triangle(const gt4_course_surface *s, float x, float z, f
             *y = h;
             found = 1;
             if (triangle)
-                *triangle = node->tri;
+                *triangle = s->tri[at];
             if (normal) {
                 float e[3], f[3];
                 for (int k = 0; k < 3; k++) {
@@ -276,6 +263,7 @@ int gt4_course_surface_triangle(const gt4_course_surface *s, float x, float z, f
                 }
             }
         }
+    }
     return found;
 }
 
