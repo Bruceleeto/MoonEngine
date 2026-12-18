@@ -12,7 +12,7 @@
 #include "kos_pvr.h"
 #include "pvr_host.h"
 
-/* 3.5 MB of the 8 MB VRAM for vertices (32 bytes each); the rest after
+/* 3.5 MB of the 16 MB VRAM for vertices (32 bytes each); the rest after
    the frame buffers is texture heap. */
 #define VERTEX_BYTES (3584u * 1024) /* ~114k vertices */
 #define MAX_VERTS (VERTEX_BYTES / sizeof(pvr_vertex_t) - 64)
@@ -29,11 +29,21 @@ struct pvr_preview_mesh {
     int *tex;            /* each strip's texture */
     float lo[3], hi[3];  /* bounds */
     int ntex;
-    pvr_ptr_t *vram;      /* each texture in VRAM, twiddled RGB565 (NULL: none) */
-    pvr_poly_hdr_t *hdr;  /* each texture's polygon header */
+    struct pvr_tex *t;   /* the mesh's textures */
 };
 
-static unsigned tex_bytes, tex_failed;
+/* A texture converted at load (power of two, twiddled RGB565) and kept in
+   RAM; it goes to VRAM the first time a strip that uses it is drawn. */
+struct pvr_tex {
+    uint16_t *texels;    /* NULL: no image */
+    int w, h, filter;
+    uint32_t tint;       /* its average colour, for when it is not in VRAM */
+    pvr_ptr_t vram;
+    int failed;          /* VRAM was full */
+    pvr_poly_hdr_t hdr;
+};
+
+static unsigned tex_bytes, tex_failed, tex_ram;
 static const pvr_poly_hdr_t *last_hdr; /* header in force in the vertex stream */
 
 static int state; /* 0 not tried, 1 on, -1 off */
@@ -144,38 +154,62 @@ static int pow2_size(int n)
     return p;
 }
 
-/* A texture resampled (nearest) to a power of two from 8 to 256, stored
-   twiddled RGB565 in VRAM, with its header. 0 when VRAM is full. */
-static int upload_texture(const tex1_image *im, pvr_ptr_t *out, pvr_poly_hdr_t *hdr)
+/* A texture resampled (nearest) to a power of two from 8 to 256 and
+   twiddled, in RAM. */
+static void convert_texture(const tex1_image *im, struct pvr_tex *t)
 {
+    float avg[3];
+    texture_average(im, avg);
+    t->tint = pack(avg, 1.0f);
     if (!im->rgba || im->width <= 0 || im->height <= 0)
-        return 0;
+        return;
     int w = pow2_size(im->width), h = pow2_size(im->height);
-    size_t bytes = (size_t)w * h * 2;
-    uint16_t *texels = malloc(bytes);
-    pvr_ptr_t vram = texels ? pvr_mem_malloc(bytes) : NULL;
-    if (!vram) {
-        free(texels);
-        tex_failed++;
-        return 0;
-    }
+    t->texels = malloc((size_t)w * h * 2);
+    if (!t->texels)
+        return;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             const uint8_t *c =
                 im->rgba + ((size_t)(y * im->height / h) * im->width + x * im->width / w) * 4;
-            texels[twiddle(x, y, w, h)] =
+            t->texels[twiddle(x, y, w, h)] =
                 (uint16_t)((c[0] >> 3) << 11 | (c[1] >> 2) << 5 | c[2] >> 3);
         }
-    pvr_txr_load(texels, vram, bytes);
-    free(texels);
+    t->w = w;
+    t->h = h;
+    t->filter = im->magnify || im->minify ? PVR_FILTER_BILINEAR : PVR_FILTER_NONE;
+    tex_ram += (unsigned)(w * h * 2);
+}
+
+/* In VRAM, uploading it on first use; 0 when there is no room. */
+static int texture_ready(struct pvr_tex *t)
+{
+    if (t->vram)
+        return 1;
+    if (!t->texels || t->failed)
+        return 0;
+    size_t bytes = (size_t)t->w * t->h * 2;
+    t->vram = pvr_mem_malloc(bytes);
+    if (!t->vram) {
+        t->failed = 1;
+        tex_failed++;
+        return 0;
+    }
+    pvr_txr_load(t->texels, t->vram, bytes);
     tex_bytes += (unsigned)bytes;
     pvr_poly_cxt_t cxt;
-    pvr_poly_cxt_txr(&cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_TWIDDLED, w, h, vram,
-                     im->magnify || im->minify ? PVR_FILTER_BILINEAR : PVR_FILTER_NONE);
+    pvr_poly_cxt_txr(&cxt, PVR_LIST_OP_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_TWIDDLED, t->w, t->h,
+                     t->vram, t->filter);
     cxt.gen.culling = PVR_CULLING_NONE;
-    pvr_poly_compile(hdr, &cxt);
-    *out = vram;
+    pvr_poly_compile(&t->hdr, &cxt);
     return 1;
+}
+
+/* a x b per channel, 255 = 1 (alpha from a) */
+static uint32_t modulate(uint32_t a, uint32_t b)
+{
+    uint32_t r = (a >> 16 & 255) * (b >> 16 & 255) / 255, g = (a >> 8 & 255) * (b >> 8 & 255) / 255,
+             bl = (a & 255) * (b & 255) / 255;
+    return (a & 0xff000000u) | r << 16 | g << 8 | bl;
 }
 
 /* One vertex as the preview keeps it. */
@@ -206,9 +240,8 @@ pvr_preview_mesh *pvr_preview_mesh_create(const gt4_model *m)
     pm->tex = malloc(sizeof *pm->tex * (size_t)m->count);
     float (*avg)[3] = calloc((size_t)(m->ntextures > 0 ? m->ntextures : 1), sizeof *avg);
     pm->ntex = m->ntextures > 0 ? m->ntextures : 0;
-    pm->vram = calloc((size_t)pm->ntex + 1, sizeof *pm->vram);
-    pm->hdr = calloc((size_t)pm->ntex + 1, sizeof *pm->hdr);
-    if (!pm->p || !pm->argb || !pm->uv || !pm->len || !pm->tex || !avg || !pm->vram || !pm->hdr) {
+    pm->t = calloc((size_t)pm->ntex + 1, sizeof *pm->t);
+    if (!pm->p || !pm->argb || !pm->uv || !pm->len || !pm->tex || !avg || !pm->t) {
         free(avg);
         pvr_preview_mesh_free(pm);
         return NULL;
@@ -218,8 +251,7 @@ pvr_preview_mesh *pvr_preview_mesh_create(const gt4_model *m)
         pm->hi[k] = -INFINITY;
     }
     for (int i = 0; i < m->ntextures; i++)
-        if (!upload_texture(&m->textures[i], &pm->vram[i], &pm->hdr[i]))
-            texture_average(&m->textures[i], avg[i]); /* no room: its average colour */
+        convert_texture(&m->textures[i], &pm->t[i]);
     mesh_vert a = {{0}}, b = {{0}}; /* the open strip's last two vertices */
     for (int t = 0; t < m->count; t++) {
         const gt4_triangle *tri = &m->triangles[t];
@@ -228,10 +260,10 @@ pvr_preview_mesh *pvr_preview_mesh_create(const gt4_model *m)
         for (int j = 0; j < 3; j++) {
             const gt4_vertex *v = &tri->v[j];
             float rgb[3];
-            int textured = tex >= 0 && tex < pm->ntex && pm->vram[tex];
+            /* the shade only: the texture, or its average colour when it is
+               not in VRAM (modulate), is applied when drawn */
             for (int k = 0; k < 3; k++) {
-                rgb[k] = v->rgb[k] * 2.0f *
-                         (textured ? 1.0f : tex >= 0 && tex < m->ntextures ? avg[tex][k] : 0.5f);
+                rgb[k] = v->rgb[k] * 2.0f;
                 pm->lo[k] = v->p[k] < pm->lo[k] ? v->p[k] : pm->lo[k];
                 pm->hi[k] = v->p[k] > pm->hi[k] ? v->p[k] : pm->hi[k];
             }
@@ -295,13 +327,17 @@ void pvr_preview_mesh_free(pvr_preview_mesh *pm)
     free(pm->uv);
     free(pm->len);
     free(pm->tex);
-    for (int i = 0; pm->vram && i < pm->ntex; i++)
-        if (pm->vram[i]) {
-            pvr_mem_free(pm->vram[i]);
+    for (int i = 0; pm->t && i < pm->ntex; i++) {
+        if (pm->t[i].vram) {
+            pvr_mem_free(pm->t[i].vram);
+            tex_bytes -= (unsigned)(pm->t[i].w * pm->t[i].h * 2);
             last_hdr = NULL;
         }
-    free(pm->vram);
-    free(pm->hdr);
+        if (pm->t[i].texels)
+            tex_ram -= (unsigned)(pm->t[i].w * pm->t[i].h * 2);
+        free(pm->t[i].texels);
+    }
+    free(pm->t);
     free(pm);
 }
 
@@ -472,7 +508,8 @@ void pvr_preview_draw(const pvr_preview_mesh *pm, const void *view_)
     const float (*uv)[2] = (const float (*)[2])pm->uv;
     for (int s = 0; s < pm->nstrips; s++) {
         int n = pm->len[s], t = pm->tex[s];
-        const pvr_poly_hdr_t *h = t >= 0 && t < pm->ntex && pm->vram[t] ? &pm->hdr[t] : &header;
+        /* the texture is uploaded only if the strip turns out to be on screen */
+        struct pvr_tex *tx = t >= 0 && t < pm->ntex ? &pm->t[t] : NULL;
         if (n > cap) {
             cam_vert *nc = realloc(c, sizeof *c * (size_t)n);
             if (!nc)
@@ -496,7 +533,7 @@ void pvr_preview_draw(const pvr_preview_mesh *pm, const void *view_)
         int all = 63;
         for (int j = 0; j < n; j++) {
             to_camera(v, p[j], &c[j]);
-            c[j].argb = argb[j];
+            c[j].argb = argb[j]; /* shade; tinted below if untextured */
             c[j].u = uv[j][0];
             c[j].v = uv[j][1];
             float sx = fx_ * c[j].x, sy = fy_ * c[j].y, z = c[j].z;
@@ -510,6 +547,14 @@ void pvr_preview_draw(const pvr_preview_mesh *pm, const void *view_)
         uv += n;
         if (all & 31)
             continue;
+        const pvr_poly_hdr_t *h = &header;
+        if (tx && texture_ready(tx)) {
+            h = &tx->hdr;
+        } else {
+            uint32_t tint = tx ? tx->tint : 0xff808080u;
+            for (int j = 0; j < n; j++)
+                c[j].argb = modulate(c[j].argb, tint);
+        }
         if (h != last_hdr) { /* a header is 32 bytes, like a vertex */
             if (nverts + 1 + 4 > MAX_VERTS) {
                 dropped += (unsigned)n - 2;
@@ -585,9 +630,9 @@ void pvr_preview_frame(void)
     }
     if (++frames % 30 == 0)
         fprintf(stderr, "pvr preview: %u draws, %u strips, %u vertices, %u triangles dropped, farthest %.0f, "
-                "textures %u KB (%u did not fit), %u bad vertices, depth scale %g\n",
-                draws, strips, nverts, dropped, max_z, tex_bytes / 1024, tex_failed, bad,
-                depth_scale);
+                "textures %u KB in VRAM (%u did not fit), %u KB in RAM\n",
+                draws, strips, nverts, dropped, max_z, tex_bytes / 1024, tex_failed,
+                tex_ram / 1024);
     bad = 0;
     nverts = dropped = draws = strips = 0;
     last_hdr = &header; /* the frame's stream starts with it */

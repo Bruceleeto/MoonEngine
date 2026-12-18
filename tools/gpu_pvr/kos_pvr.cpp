@@ -48,7 +48,7 @@
 
 using R = pvr::RegisterName;
 
-#define VRAM_SIZE      0x800000u   /* 8 MB, a retail Dreamcast */
+#define VRAM_SIZE      0x1000000u  /* 16 MB (a dev unit): the extra 8 MB is texture heap */
 #define VRAM_ALIGN     0x1000000u
 #define SCREEN_W       640
 #define SCREEN_H       480
