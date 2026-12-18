@@ -176,13 +176,22 @@ typedef struct {
 int plat_poll_key(plat_key_event *ev);
 /* Keeps the window answering during long loads. */
 void plat_pump_events(void);
+/* 1 when the window was asked to close (checked during long loads). */
+int plat_quit_pending(void);
+/* Text entry on or off (on-screen keyboards; plat_key_event.text). */
+void plat_text_input(int on);
+/* A per-user folder for org/app with a trailing slash (malloc'd, free()
+   it); NULL if there is none. moon_pref_path is MoonEngine/MoonEngine. */
+char *plat_pref_path_named(const char *org, const char *app);
 /* Keys held now (the PC's keyboard; 0 on consoles without one). */
 enum {
     PLAT_KEY_UP, PLAT_KEY_DOWN, PLAT_KEY_LEFT, PLAT_KEY_RIGHT, PLAT_KEY_PAGEUP, PLAT_KEY_PAGEDOWN,
     PLAT_KEY_HOME, PLAT_KEY_END, PLAT_KEY_Q, PLAT_KEY_E, PLAT_KEY_W, PLAT_KEY_A, PLAT_KEY_S,
     PLAT_KEY_D, PLAT_KEY_SHIFT, PLAT_KEY_C, PLAT_KEY_Z, PLAT_KEY_R, PLAT_KEY_V, PLAT_KEY_O,
     PLAT_KEY_P, PLAT_KEY_M, PLAT_KEY_TAB, PLAT_KEY_SPACE, PLAT_KEY_CTRL, PLAT_KEY_RETURN,
-    PLAT_KEY_COUNT
+    PLAT_KEY_X, PLAT_KEY_H, PLAT_KEY_F, PLAT_KEY_ALT, PLAT_KEY_MINUS, PLAT_KEY_EQUALS,
+    PLAT_KEY_LEFTBRACKET, PLAT_KEY_RIGHTBRACKET, PLAT_KEY_COMMA, PLAT_KEY_PERIOD, PLAT_KEY_1,
+    PLAT_KEY_2, PLAT_KEY_3, PLAT_KEY_4, PLAT_KEY_COUNT
 };
 int plat_key_held(int key);
 /* All of them, indexed by PLAT_KEY_* (valid until the next call). */
@@ -192,7 +201,22 @@ const uint8_t *plat_key_state(void);
 #define PLAT_KEYCODE_TAB 9
 #define PLAT_KEYCODE_RETURN 13
 #define PLAT_KEYCODE_ESCAPE 27
+#define PLAT_KEYCODE_F1 0x4000003A
+#define PLAT_KEYCODE_F2 0x4000003B
+#define PLAT_KEYCODE_F3 0x4000003C
+#define PLAT_KEYCODE_F4 0x4000003D
 #define PLAT_KEYCODE_F5 0x4000003E
+#define PLAT_KEYCODE_F6 0x4000003F
+#define PLAT_KEYCODE_F8 0x40000041
+#define PLAT_KEYCODE_F9 0x40000042
+#define PLAT_KEYCODE_F10 0x40000043
+#define PLAT_KEYCODE_F11 0x40000044
+#define PLAT_KEYCODE_F12 0x40000045
+#define PLAT_KEYCODE_INSERT 0x40000049
+#define PLAT_KEYCODE_HOME 0x4000004A
+#define PLAT_KEYCODE_PAGEUP 0x4000004B
+#define PLAT_KEYCODE_END 0x4000004D
+#define PLAT_KEYCODE_PAGEDOWN 0x4000004E
 #define PLAT_KEYCODE_RIGHT 0x4000004F
 #define PLAT_KEYCODE_LEFT 0x40000050
 #define PLAT_KEYCODE_DOWN 0x40000051
@@ -207,7 +231,7 @@ enum {
 int plat_pad_button(int port, int button);
 /* A pad's identity (changes when another pad takes the port); -1 for none. */
 int plat_pad_id(int port);
-enum { PLAT_MOD_SHIFT = 1, PLAT_MOD_CTRL = 2, PLAT_MOD_ALT = 4 };
+enum { PLAT_MOD_SHIFT = 1, PLAT_MOD_CTRL = 2, PLAT_MOD_ALT = 4, PLAT_MOD_CAPS = 8 };
 int plat_key_mods(void);
 /* Test hooks: a key press (keycode as in plat_key_event) or a pointer move
    (and left click) in window pixels, delivered through plat_poll_key. */

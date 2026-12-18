@@ -328,12 +328,12 @@ static int bench_freeze;
  * shortcut: only `saves` is carried over; the settings file is re-created on first run. */
 static void adopt_saves_from_old_names(void)
 {
-    char *dst = SDL_GetPrefPath("MoonEngine", "MoonEngine");
+    char *dst = plat_pref_path_named("MoonEngine", "MoonEngine");
     if (!dst)
         return;
     static const char *old_names[] = {"Vulcan4", "OpenGT4"};
     for (size_t i = 0; i < sizeof old_names / sizeof old_names[0]; i++) {
-        char *old = SDL_GetPrefPath(old_names[i], old_names[i]);
+        char *old = plat_pref_path_named(old_names[i], old_names[i]);
         if (!old)
             continue;
         char from[1200], to[1200];
@@ -341,9 +341,9 @@ static void adopt_saves_from_old_names(void)
         snprintf(to, sizeof to, "%ssaves", dst);
         if (rename(from, to) == 0)
             fprintf(stderr, "moonengine: adopted saves from %s\n", from);
-        SDL_free(old);
+        free(old);
     }
-    SDL_free(dst);
+    free(dst);
 }
 
 static plat_texture *dock_icon_load_crop(gt4_vol *vol, const char *pkg_path, const char *asset,
@@ -2812,23 +2812,23 @@ static int first_run_wizard(launcher_preferences *prefs)
                 continue;
             int k = ev.key.keysym.sym;
             if (step == 2) {
-                if (k == SDLK_ESCAPE) {
+                if (k == PLAT_KEYCODE_ESCAPE) {
                     step = 1;
                     sel = 3;
                     frame = 0;
-                } else if (k == SDLK_UP && setup_count > 0) {
+                } else if (k == PLAT_KEYCODE_UP && setup_count > 0) {
                     setup_row = (setup_row + setup_count - 1) % setup_count;
-                } else if (k == SDLK_DOWN && setup_count > 0) {
+                } else if (k == PLAT_KEYCODE_DOWN && setup_count > 0) {
                     setup_row = (setup_row + 1) % setup_count;
-                } else if ((k == SDLK_LEFT || k == SDLK_RIGHT) && app_video_settings &&
+                } else if ((k == PLAT_KEYCODE_LEFT || k == PLAT_KEYCODE_RIGHT) && app_video_settings &&
                            setup_count > 0) {
                     int id = setup_ids[setup_row];
                     int n = video_setting(id)->count;
                     int value = video_setting_get(app_video_settings, id) +
-                                (k == SDLK_RIGHT ? 1 : -1);
+                                (k == PLAT_KEYCODE_RIGHT ? 1 : -1);
                     value = ((value % n) + n) % n;
                     video_setting_set(app_video_settings, id, value);
-                } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                } else if (k == PLAT_KEYCODE_RETURN || k == PLAT_KEYCODE_KP_ENTER) {
                     api = app_video_settings ? app_video_settings->current.renderer : api;
                     saved = 1;
                     quit = 1;
@@ -2837,8 +2837,8 @@ static int first_run_wizard(launcher_preferences *prefs)
                 continue;
             }
             if (!ev.key.repeat &&
-                (k == SDLK_F11 ||
-                 ((k == SDLK_RETURN || k == SDLK_KP_ENTER) &&
+                (k == PLAT_KEYCODE_F11 ||
+                 ((k == PLAT_KEYCODE_RETURN || k == PLAT_KEYCODE_KP_ENTER) &&
                   (ev.key.keysym.mod & KMOD_ALT)))) {
                 Uint32 flags = SDL_GetWindowFlags(plat_sdl_window());
                 SDL_SetWindowFullscreen(plat_sdl_window(), (flags & SDL_WINDOW_FULLSCREEN)
@@ -2846,17 +2846,17 @@ static int first_run_wizard(launcher_preferences *prefs)
                                                                : SDL_WINDOW_FULLSCREEN_DESKTOP);
                 continue;
             }
-            if (k == SDLK_ESCAPE)
+            if (k == PLAT_KEYCODE_ESCAPE)
                 activate = 2; /* BACK, or EXIT on the disc step */
-            else if (k == SDLK_LEFT)
+            else if (k == PLAT_KEYCODE_LEFT)
                 sel = (sel + L.n - 1) % L.n, list_sel = -1;
-            else if (k == SDLK_RIGHT)
+            else if (k == PLAT_KEYCODE_RIGHT)
                 sel = (sel + 1) % L.n, list_sel = -1;
-            else if (k == SDLK_UP && scanning && plat_atomic_get(&wiz_hit_count))
+            else if (k == PLAT_KEYCODE_UP && scanning && plat_atomic_get(&wiz_hit_count))
                 list_sel = list_sel <= 0 ? plat_atomic_get(&wiz_hit_count) - 1 : list_sel - 1;
-            else if (k == SDLK_DOWN && list_sel >= 0)
+            else if (k == PLAT_KEYCODE_DOWN && list_sel >= 0)
                 list_sel = list_sel + 1 >= plat_atomic_get(&wiz_hit_count) ? -1 : list_sel + 1;
-            else if (k == SDLK_RETURN || k == SDLK_KP_ENTER)
+            else if (k == PLAT_KEYCODE_RETURN || k == PLAT_KEYCODE_KP_ENTER)
                 activate = list_sel >= 0 ? 100 + list_sel : sel;
         }
         if (quit)
@@ -2866,12 +2866,12 @@ static int first_run_wizard(launcher_preferences *prefs)
             if (pad) {
                 int x = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX);
                 int now[6] = {
-                    SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || x < -16000,
-                    SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || x > 16000,
-                    SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP),
-                    SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN),
-                    SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A),
-                    SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_B)};
+                    plat_pad_button(0, PLAT_PAD_DPAD_LEFT) || x < -16000,
+                    plat_pad_button(0, PLAT_PAD_DPAD_RIGHT) || x > 16000,
+                    plat_pad_button(0, PLAT_PAD_DPAD_UP),
+                    plat_pad_button(0, PLAT_PAD_DPAD_DOWN),
+                    plat_pad_button(0, PLAT_PAD_A),
+                    plat_pad_button(0, PLAT_PAD_B)};
                 int hits = plat_atomic_get(&wiz_hit_count);
                 if (frame > 1) {
                     if (now[0] && !pad_prev[0])
@@ -3948,8 +3948,8 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
             if (upd_popup && ev.type == SDL_KEYDOWN) {
                 int k = ev.key.keysym.sym, st = app_update_state();
                 if (st == 2) { continue; }
-                if (k == SDLK_LEFT || k == SDLK_RIGHT) { upd_choice ^= 1; continue; }
-                if (k == SDLK_ESCAPE) {
+                if (k == PLAT_KEYCODE_LEFT || k == PLAT_KEYCODE_RIGHT) { upd_choice ^= 1; continue; }
+                if (k == PLAT_KEYCODE_ESCAPE) {
                     if (app_video_settings) {
                         char v[32]; if (app_update_available(v, sizeof v)) {
                             moon_options_set(&app_video_settings->store, "updates.skipped", v);
@@ -3958,7 +3958,7 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                     }
                     upd_popup = 0; continue;
                 }
-                if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                if (k == PLAT_KEYCODE_RETURN || k == PLAT_KEYCODE_KP_ENTER) {
                     if (upd_choice == 1) {
                         if (app_video_settings) {
                             char v[32]; if (app_update_available(v, sizeof v)) {
@@ -4038,7 +4038,7 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
             }
             /* Hidden BAD APPLE: three B taps inside two seconds, idle room only.
                Consumed even without a pack so the room's idle/camera state is untouched. */
-            if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_b && !options_open &&
+            if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == 'b' && !options_open &&
                 !mods_open && !upd_popup && !mixer.open && !music_download_active() &&
                 !studio_binding_picker.open && start_fade == 0 && exit_fade == 0) {
                 if (!ev.key.repeat && egg_armed) {
@@ -4082,7 +4082,7 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                 }
             }
 #endif
-            if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F7 && !ev.key.repeat) {
+            if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == PLAT_KEYCODE_F7 && !ev.key.repeat) {
                 guide_request = 1; continue;
             }
 #ifndef __SWITCH__
@@ -4099,37 +4099,37 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                 int k = ev.key.keysym.sym;
                 if (studio_drop_row >= 0) { /* the list is open: it takes the keys */
                     int cnt = studio_drop_count;
-                    if (k == SDLK_ESCAPE || k == SDLK_BACKSPACE) {
+                    if (k == PLAT_KEYCODE_ESCAPE || k == PLAT_KEYCODE_BACKSPACE) {
                         studio_drop_row = -1;
                         STUDIO_SOUND("cancel");
-                    } else if (k == SDLK_UP && cnt > 0) {
+                    } else if (k == PLAT_KEYCODE_UP && cnt > 0) {
                         studio_drop_hover = studio_drop_hover > 0 ? studio_drop_hover - 1 : cnt - 1;
                         STUDIO_SOUND("cursor");
-                    } else if (k == SDLK_DOWN && cnt > 0) {
+                    } else if (k == PLAT_KEYCODE_DOWN && cnt > 0) {
                         studio_drop_hover = (studio_drop_hover + 1) % cnt;
                         STUDIO_SOUND("cursor");
-                    } else if ((k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) &&
+                    } else if ((k == PLAT_KEYCODE_RETURN || k == PLAT_KEYCODE_KP_ENTER || k == ' ') &&
                                studio_drop_hover >= 0)
                         STUDIO_ROW_PICK(studio_drop_row, studio_drop_hover);
                     continue;
                 }
-                if (k == SDLK_ESCAPE || k == SDLK_BACKSPACE) {
+                if (k == PLAT_KEYCODE_ESCAPE || k == PLAT_KEYCODE_BACKSPACE) {
                     options_open = 0;
                     STUDIO_SOUND("cancel");
-                } else if (k == SDLK_UP) {
+                } else if (k == PLAT_KEYCODE_UP) {
                     options_row = (options_row + options_rows - 1) % options_rows;
                     STUDIO_SOUND("cursor");
-                } else if (k == SDLK_DOWN) {
+                } else if (k == PLAT_KEYCODE_DOWN) {
                     options_row = (options_row + 1) % options_rows;
                     STUDIO_SOUND("cursor");
-                } else if (k == SDLK_TAB || k == SDLK_e || k == SDLK_PAGEDOWN)
+                } else if (k == PLAT_KEYCODE_TAB || k == 'e' || k == PLAT_KEYCODE_PAGEDOWN)
                     STUDIO_OPTION_TAB(options_tab + ((SDL_GetModState() & KMOD_SHIFT) ? -1 : 1));
-                else if (k == SDLK_q || k == SDLK_PAGEUP)
+                else if (k == 'q' || k == PLAT_KEYCODE_PAGEUP)
                     STUDIO_OPTION_TAB(options_tab - 1);
-                else if (k == SDLK_LEFT && !studio_row_button(options_ids[options_row]))
+                else if (k == PLAT_KEYCODE_LEFT && !studio_row_button(options_ids[options_row]))
                     STUDIO_OPTION_CHANGE(options_row, -1);
-                else if (k == SDLK_RETURN || k == SDLK_KP_ENTER ||
-                         (k == SDLK_SPACE && options_ids[options_row] == -5)) {
+                else if (k == PLAT_KEYCODE_RETURN || k == PLAT_KEYCODE_KP_ENTER ||
+                         (k == ' ' && options_ids[options_row] == -5)) {
                     /* confirm opens the list where the row has one, else steps the action */
                     if (!studio_row_button(options_ids[options_row]) &&
                         !studio_binding_is_choice(options_ids[options_row]) &&
@@ -4144,23 +4144,23 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                         STUDIO_SOUND("cursor");
                     } else
                         STUDIO_OPTION_CHANGE(options_row, 1);
-                } else if (k == SDLK_RIGHT && !studio_row_button(options_ids[options_row]))
+                } else if (k == PLAT_KEYCODE_RIGHT && !studio_row_button(options_ids[options_row]))
                     STUDIO_OPTION_CHANGE(options_row, 1);
                 continue;
             }
             if (mods_open && ev.type == SDL_KEYDOWN) {
                 int k = ev.key.keysym.sym, n = studio_mods_rows();
-                if (k == SDLK_ESCAPE || k == SDLK_BACKSPACE) {
+                if (k == PLAT_KEYCODE_ESCAPE || k == PLAT_KEYCODE_BACKSPACE) {
                     mods_open = 0;
                     STUDIO_SOUND("cancel");
-                } else if (k == SDLK_UP) {
+                } else if (k == PLAT_KEYCODE_UP) {
                     mods_row = (mods_row + n - 1) % n;
                     STUDIO_SOUND("cursor");
-                } else if (k == SDLK_DOWN) {
+                } else if (k == PLAT_KEYCODE_DOWN) {
                     mods_row = (mods_row + 1) % n;
                     STUDIO_SOUND("cursor");
-                } else if (k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_RETURN ||
-                           k == SDLK_KP_ENTER || k == SDLK_SPACE)
+                } else if (k == PLAT_KEYCODE_LEFT || k == PLAT_KEYCODE_RIGHT || k == PLAT_KEYCODE_RETURN ||
+                           k == PLAT_KEYCODE_KP_ENTER || k == ' ')
                     STUDIO_MOD_PICK(mods_row);
                 continue;
             }
@@ -4285,36 +4285,36 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                     continue;
             }
             if (ev.type == SDL_KEYDOWN && !ev.key.repeat &&
-                (ev.key.keysym.sym == SDLK_F11 ||
-                 ((ev.key.keysym.sym == SDLK_RETURN || ev.key.keysym.sym == SDLK_KP_ENTER) &&
+                (ev.key.keysym.sym == PLAT_KEYCODE_F11 ||
+                 ((ev.key.keysym.sym == PLAT_KEYCODE_RETURN || ev.key.keysym.sym == PLAT_KEYCODE_KP_ENTER) &&
                   (ev.key.keysym.mod & KMOD_ALT)))) {
                 window_full = !(SDL_GetWindowFlags(plat_sdl_window()) & SDL_WINDOW_FULLSCREEN);
                 SDL_SetWindowFullscreen(plat_sdl_window(),
                                         window_full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
                 continue;
             } else if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
-                if (ev.key.keysym.sym == SDLK_l) {
+                if (ev.key.keysym.sym == 'l') {
                     locked = !locked;
                     dirty = 1;
                     printf("studio: camera %s\n", locked ? "locked" : "free");
-                } else if (locked && ev.key.keysym.sym == SDLK_ESCAPE) {
+                } else if (locked && ev.key.keysym.sym == PLAT_KEYCODE_ESCAPE) {
                     dock_sel = DOCK_EXIT; /* Esc is EXIT */
                     dock_cursor_target(&dock, dock_sel);
                     activated = 1;
-                } else if (locked && ev.key.keysym.sym == SDLK_LEFT) {
+                } else if (locked && ev.key.keysym.sym == PLAT_KEYCODE_LEFT) {
                     STUDIO_SOUND("cursor");
                     dock_sel = (dock_sel + DOCK_COUNT - 1) % DOCK_COUNT;
                     dock_dirty = 1;
                     dock_cursor_target(&dock, dock_sel);
                     printf("studio: dock %s\n", dock_names[dock_sel]);
-                } else if (locked && ev.key.keysym.sym == SDLK_RIGHT) {
+                } else if (locked && ev.key.keysym.sym == PLAT_KEYCODE_RIGHT) {
                     STUDIO_SOUND("cursor");
                     dock_sel = (dock_sel + 1) % DOCK_COUNT;
                     dock_dirty = 1;
                     dock_cursor_target(&dock, dock_sel);
                     printf("studio: dock %s\n", dock_names[dock_sel]);
-                } else if (locked && (ev.key.keysym.sym == SDLK_RETURN ||
-                                      ev.key.keysym.sym == SDLK_KP_ENTER)) {
+                } else if (locked && (ev.key.keysym.sym == PLAT_KEYCODE_RETURN ||
+                                      ev.key.keysym.sym == PLAT_KEYCODE_KP_ENTER)) {
                     activated = 1;
                 }
             } else if (ev.type == SDL_MOUSEMOTION &&
@@ -4368,11 +4368,11 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
             if (pad) {
                 int x = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX);
                 int now[5] = {
-                    SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || x < -16000,
-                    SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || x > 16000,
-                    SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A),
-                    SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_B),
-                    SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START)};
+                    plat_pad_button(0, PLAT_PAD_DPAD_LEFT) || x < -16000,
+                    plat_pad_button(0, PLAT_PAD_DPAD_RIGHT) || x > 16000,
+                    plat_pad_button(0, PLAT_PAD_A),
+                    plat_pad_button(0, PLAT_PAD_B),
+                    plat_pad_button(0, PLAT_PAD_START)};
                 int pressed = 0;
                 for (int b = 0; b < 5 && pad_primed; b++)
                     pressed |= (now[b] && !pad_prev[b]) << b;
@@ -4387,11 +4387,11 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                     pad_mode = 1;
                 }
                 if (options_open) {
-                    int up = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP),
-                        down = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+                    int up = plat_pad_button(0, PLAT_PAD_DPAD_UP),
+                        down = plat_pad_button(0, PLAT_PAD_DPAD_DOWN);
                     static int up_prev, down_prev;
-                    int lb = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER),
-                        rb = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+                    int lb = plat_pad_button(0, PLAT_PAD_LEFTSHOULDER),
+                        rb = plat_pad_button(0, PLAT_PAD_RIGHTSHOULDER);
                     static int lb_prev, rb_prev;
                     if(studio_binding_picker.open) {
                         if(up && !up_prev)studio_binding_move(&studio_binding_picker,-1);
@@ -4452,8 +4452,8 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                     up_prev=up;down_prev=down;lb_prev=lb;rb_prev=rb;
                 }
                 if (mods_open) {
-                    int up = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP),
-                        down = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN),
+                    int up = plat_pad_button(0, PLAT_PAD_DPAD_UP),
+                        down = plat_pad_button(0, PLAT_PAD_DPAD_DOWN),
                         n = studio_mods_rows();
                     static int mup_prev, mdown_prev;
                     if (up && !mup_prev) {
@@ -4517,7 +4517,7 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                 printf("studio: %s pressed (nothing behind it yet)\n", dock_names[dock_sel]);
             }
         }
-        const Uint8 *keys = SDL_GetKeyboardState(NULL);
+        const Uint8 *keys = plat_key_state();
         float dt = 1.f / 60.f, step = 2.2f * dt;
         if (getenv("MOONSTUDIO_ARROW_TEST") && (i == 20 || i == 40)) {
             /* dev: the mouse on the first row's value, its "<" (left of the value) */
@@ -4630,9 +4630,9 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
             clock_alpha = 0;
         if (clock_alpha > 1)
             clock_alpha = 1;
-        if (!locked && (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_A] ||
-                        keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_Q] || keys[SDL_SCANCODE_E] ||
-                        keys[SDL_SCANCODE_R] || keys[SDL_SCANCODE_F])) {
+        if (!locked && (keys[PLAT_KEY_W] || keys[PLAT_KEY_S] || keys[PLAT_KEY_A] ||
+                        keys[PLAT_KEY_D] || keys[PLAT_KEY_Q] || keys[PLAT_KEY_E] ||
+                        keys[PLAT_KEY_R] || keys[PLAT_KEY_F])) {
             /* pan along the camera's own floor plane, so W always walks toward what is on screen */
             float f[3] = {target[0] - eye[0], 0, target[2] - eye[2]};
             float fl = sqrtf(f[0] * f[0] + f[2] * f[2]);
@@ -4645,19 +4645,19 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
             f[2] /= fl;
             float r[3] = {-f[2], 0, f[0]};
             float dx = 0, dz = 0, dy = 0;
-            if (keys[SDL_SCANCODE_W]) {
+            if (keys[PLAT_KEY_W]) {
                 dx += f[0] * step;
                 dz += f[2] * step;
             }
-            if (keys[SDL_SCANCODE_S]) {
+            if (keys[PLAT_KEY_S]) {
                 dx -= f[0] * step;
                 dz -= f[2] * step;
             }
-            if (keys[SDL_SCANCODE_D]) {
+            if (keys[PLAT_KEY_D]) {
                 dx += r[0] * step;
                 dz += r[2] * step;
             }
-            if (keys[SDL_SCANCODE_A]) {
+            if (keys[PLAT_KEY_A]) {
                 dx -= r[0] * step;
                 dz -= r[2] * step;
             }
@@ -4669,36 +4669,36 @@ static int studio_run(showroom *cars, gt4_vol *vol, const char *code, const char
                Q/E CRANE the camera - a pure up/down translation with the view direction kept,
                so it is the camera that rises and the car slides down the frame.
                R/F SWING it around the car instead (the view stays on the car). */
-            if (keys[SDL_SCANCODE_E]) {
+            if (keys[PLAT_KEY_E]) {
                 eye[1] += step * 2.5f;
                 target[1] += step * 2.5f;
             }
-            if (keys[SDL_SCANCODE_Q]) {
+            if (keys[PLAT_KEY_Q]) {
                 eye[1] -= step * 2.5f;
                 target[1] -= step * 2.5f;
             }
-            if (keys[SDL_SCANCODE_F])
+            if (keys[PLAT_KEY_F])
                 rig_orbit(eye, target, 0, -step * .55f);
-            if (keys[SDL_SCANCODE_R])
+            if (keys[PLAT_KEY_R])
                 rig_orbit(eye, target, 0, step * .55f);
             if (eye[1] < .05f)
                 eye[1] = .05f;
             dirty = 1;
         }
         if (!locked &&
-            (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_UP] ||
-             keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_COMMA] || keys[SDL_SCANCODE_PERIOD])) {
-            if (keys[SDL_SCANCODE_LEFT])
+            (keys[PLAT_KEY_LEFT] || keys[PLAT_KEY_RIGHT] || keys[PLAT_KEY_UP] ||
+             keys[PLAT_KEY_DOWN] || keys[PLAT_KEY_COMMA] || keys[PLAT_KEY_PERIOD])) {
+            if (keys[PLAT_KEY_LEFT])
                 car[0] -= step;
-            if (keys[SDL_SCANCODE_RIGHT])
+            if (keys[PLAT_KEY_RIGHT])
                 car[0] += step;
-            if (keys[SDL_SCANCODE_UP])
+            if (keys[PLAT_KEY_UP])
                 car[2] += step;
-            if (keys[SDL_SCANCODE_DOWN])
+            if (keys[PLAT_KEY_DOWN])
                 car[2] -= step;
-            if (keys[SDL_SCANCODE_COMMA])
+            if (keys[PLAT_KEY_COMMA])
                 angle -= .9f * dt;
-            if (keys[SDL_SCANCODE_PERIOD])
+            if (keys[PLAT_KEY_PERIOD])
                 angle += .9f * dt;
             dirty = 1;
         }
@@ -5289,15 +5289,15 @@ static int lab_key_named(const char *name)
     static const struct {
         const char *name;
         int key;
-    } keys[] = {{"f1", SDLK_F1},       {"f5", SDLK_F5},     {"esc", SDLK_ESCAPE},
-                {"escape", SDLK_ESCAPE}, {"enter", SDLK_RETURN}, {"return", SDLK_RETURN},
-                {"tab", SDLK_TAB},
-                {"[", SDLK_LEFTBRACKET}, {"lb", SDLK_LEFTBRACKET},
-                {"]", SDLK_RIGHTBRACKET}, {"rb", SDLK_RIGHTBRACKET},
-                {",", SDLK_COMMA},     {"comma", SDLK_COMMA},
-                {".", SDLK_PERIOD},    {"period", SDLK_PERIOD},
-                {"h", SDLK_h},         {"j", SDLK_j},
-                {"k", SDLK_k},         {"l", SDLK_l}};
+    } keys[] = {{"f1", PLAT_KEYCODE_F1},       {"f5", PLAT_KEYCODE_F5},     {"esc", PLAT_KEYCODE_ESCAPE},
+                {"escape", PLAT_KEYCODE_ESCAPE}, {"enter", PLAT_KEYCODE_RETURN}, {"return", PLAT_KEYCODE_RETURN},
+                {"tab", PLAT_KEYCODE_TAB},
+                {"[", '['}, {"lb", '['},
+                {"]", ']'}, {"rb", ']'},
+                {",", ','},     {"comma", ','},
+                {".", '.'},    {"period", '.'},
+                {"h", 'h'},         {"j", 'j'},
+                {"k", 'k'},         {"l", 'l'}};
     for (unsigned i = 0; name && i < sizeof keys / sizeof keys[0]; i++)
         if (!strcmp(name, keys[i].name))
             return keys[i].key;
@@ -7240,7 +7240,7 @@ int main(int argc, char **argv)
 #ifdef __ANDROID__
             if (ev.lifecycle) {
                 if (driving == 2 && !race_game_is_paused(game))
-                    race_game_key(game, SDLK_ESCAPE);
+                    race_game_key(game, PLAT_KEYCODE_ESCAPE);
                 presentation_clock = plat_time_ns();
             }
             if (moon_android_event(&ev))
@@ -7260,7 +7260,7 @@ int main(int argc, char **argv)
                    in the title attract cycle (0010BA28/0010BE20). */
                 if (settings.current.touch_menu && ev.touch == 1 && driving == 2 && theater == 2) {
                     attract_cancel = 1;
-                    race_game_key(game, SDLK_ESCAPE);
+                    race_game_key(game, PLAT_KEYCODE_ESCAPE);
                     continue;
                 }
                 if (notice >= GT4_NOTICE_COUNT && driving != 2 && !race_loading &&
@@ -7317,7 +7317,7 @@ int main(int argc, char **argv)
             }
             if (!ev.mouse && driving != 2 && proj != 7)
                 desktop_menu_event(mn, &ev);
-            if (ev.key == SDLK_F10)
+            if (ev.key == PLAT_KEYCODE_F10)
                 goto done;
 
             if (ev.mouse) {
@@ -7333,22 +7333,22 @@ int main(int argc, char **argv)
                         race_game_fail_key(game, ev.key);
                     continue;
                 }
-                if (!ev.pad && ev.key == SDLK_F9) {
+                if (!ev.pad && ev.key == PLAT_KEYCODE_F9) {
                     race_game_cinematic_toggle(game);
                     continue;
                 }
                 /* Custom Modes: L fires one real strike, through the same
                    elimination cut the lap line uses. */
-                if (!ev.pad && ev.key == SDLK_l && race_game_elimination(game)) {
+                if (!ev.pad && ev.key == 'l' && race_game_elimination(game)) {
                     race_game_strike_test(game);
                     continue;
                 }
-                if (!ev.pad && ev.key == SDLK_k && !race_game_ai_lab_panel_open(game)) {
+                if (!ev.pad && ev.key == 'k' && !race_game_ai_lab_panel_open(game)) {
                     race_game_fail_test(game);
                     continue;
                 }
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
-                if (!ev.pad && ev.key == SDLK_F7 && settings.current.graphics_swap) {
+                if (!ev.pad && ev.key == PLAT_KEYCODE_F7 && settings.current.graphics_swap) {
                     race_graphics_swap ^= 1;
                     video_settings_preview_graphics(&settings, race_graphics_swap);
                     race_graphics_swap_shown = plat_time_ns();
@@ -7356,20 +7356,20 @@ int main(int argc, char **argv)
                     continue;
                 }
 #endif
-                if (!ev.pad && race_game_cinematic(game) && ev.key != SDLK_F5 &&
-                    ev.key != SDLK_F3) {
+                if (!ev.pad && race_game_cinematic(game) && ev.key != PLAT_KEYCODE_F5 &&
+                    ev.key != PLAT_KEYCODE_F3) {
                     race_game_cinematic_key(game, ev.key);
                     continue;
                 }
                 /* 0010BA28/0010BE20: a pad press leaves the attract cycle. */
                 if (theater == 2) {
                     attract_cancel = 1;
-                    race_game_key(game, SDLK_ESCAPE);
+                    race_game_key(game, PLAT_KEYCODE_ESCAPE);
                     continue;
                 }
                 /* P: F5 opens Photo Drive from its live session or a replay. Rendering borrows
                    the resident race; driving=5 prevents any solver frame. */
-                if ((ev.key == SDLK_F5 || race_game_photo_select(game, ev.ps2key, ev.release)) &&
+                if ((ev.key == PLAT_KEYCODE_F5 || race_game_photo_select(game, ev.ps2key, ev.release)) &&
                     race_game_photo_view(game)) {
                     if (race_game_cinematic(game))
                         race_game_cinematic_toggle(game);
@@ -7394,7 +7394,7 @@ int main(int argc, char **argv)
                 }
                 /* P: F6 stores the complete native 2P recording. The same
                    file is selectable in Replay Theater. */
-                if (ev.key == SDLK_F6 && race_game_split(game) && race_game_can_replay(game)) {
+                if (ev.key == PLAT_KEYCODE_F6 && race_game_split(game) && race_game_can_replay(game)) {
                     gt4_replay_file r;
                     char name[64];
                     if (race_game_replay_export(game, &r, GT4_REPLAY_FULL) &&
@@ -7404,7 +7404,7 @@ int main(int argc, char **argv)
                 }
                 if (ev.pad)
                     continue; /* race_game owns controller edges */
-                if (ev.key == SDLK_F3)
+                if (ev.key == PLAT_KEYCODE_F3)
                     race_game_inspect_toggle(game);
                 /* Escape, the arrows and Enter go to the pause menu (RacePause) */
                 race_game_key(game, ev.key);
@@ -7422,7 +7422,7 @@ int main(int argc, char **argv)
                 continue;
             }
             if (driving == 1 && loading_screen_active()) {
-                if (ev.key == SDLK_ESCAPE) {
+                if (ev.key == PLAT_KEYCODE_ESCAPE) {
                     if (race_game_demonstrating(game)) {
                         char msg[256];
                         if (!race_game_end_demo(game, msg, sizeof msg)) {
@@ -7446,12 +7446,12 @@ int main(int argc, char **argv)
                 continue;
             }
             if (race_loading) {
-                if (ev.key == SDLK_ESCAPE)
+                if (ev.key == PLAT_KEYCODE_ESCAPE)
                     race_loading = -1;
                 continue;
             }
             if (race_active) {
-                if (ev.key == SDLK_ESCAPE) {
+                if (ev.key == PLAT_KEYCODE_ESCAPE) {
                     loading_screen_begin();
                     present_wait(mn, menu_loading_duration(mn), NULL);
                     race_view_clear(race);
@@ -7463,7 +7463,7 @@ int main(int argc, char **argv)
                 }
                 continue;
             }
-            if (driving == 5 && (ev.key == SDLK_ESCAPE || (ev.ps2key == 0xffff && !ev.release)) &&
+            if (driving == 5 && (ev.key == PLAT_KEYCODE_ESCAPE || (ev.ps2key == 0xffff && !ev.release)) &&
                 !strcmp(ui_root_name(menu_ui(mn), menu_active_root(mn)), "ShootRoot")) {
                 photo_travel_drive_end(presentation_photo);
                 proj = photo_return_project;
@@ -7476,7 +7476,7 @@ int main(int argc, char **argv)
                 plat_video_set_view(640, 448);
                 continue;
             }
-            if (driving == 5 && proj == 14 && (ev.key == SDLK_F5 || ev.key == SDLK_RETURN)) {
+            if (driving == 5 && proj == 14 && (ev.key == PLAT_KEYCODE_F5 || ev.key == PLAT_KEYCODE_RETURN)) {
                 if (!cache[21])
                     cache[21] = load(vol, 21);
                 if (cache[21] && photo_travel_drive_preview(presentation_photo, cache[21])) {
@@ -7487,7 +7487,7 @@ int main(int argc, char **argv)
                 }
                 continue;
             }
-            if (driving == 5 && proj == 21 && ev.key == SDLK_ESCAPE) {
+            if (driving == 5 && proj == 21 && ev.key == PLAT_KEYCODE_ESCAPE) {
                 photo_travel_drive_editor(presentation_photo);
                 proj = 14;
                 mn = cache[14];
@@ -7501,13 +7501,13 @@ int main(int argc, char **argv)
                 continue;
             if (proj == 7 && save_ui_event(&save_screen, ev.key, ev.text))
                 continue;
-            if (photo_project(proj) && ev.key == SDLK_F5) {
+            if (photo_project(proj) && ev.key == PLAT_KEYCODE_F5) {
                 photo_travel_shoot(presentation_photo);
                 continue;
             }
             if (mn) {
                 int car_page = !strcmp(ui_root_name(menu_ui(mn), menu_active_root(mn)), "CarRoot");
-                if (car_page && ev.key == SDLK_F5) {
+                if (car_page && ev.key == PLAT_KEYCODE_F5) {
                     const char *car = menu_selected_car(mn), *course = menu_selected_course(mn);
                     if (car && *car && course && *course) {
                         snprintf(race_car, sizeof race_car, "%s", car);
@@ -7522,17 +7522,17 @@ int main(int argc, char **argv)
                                        NULL, NULL);
                     continue;
                 }
-                if (ev.key == SDLK_UP)
+                if (ev.key == PLAT_KEYCODE_UP)
                     menu_send_input(mn, MENU_UP);
-                if (ev.key == SDLK_DOWN)
+                if (ev.key == PLAT_KEYCODE_DOWN)
                     menu_send_input(mn, MENU_DOWN);
-                if (ev.key == SDLK_LEFT)
+                if (ev.key == PLAT_KEYCODE_LEFT)
                     menu_send_input(mn, MENU_LEFT);
-                if (ev.key == SDLK_RIGHT)
+                if (ev.key == PLAT_KEYCODE_RIGHT)
                     menu_send_input(mn, MENU_RIGHT);
-                if (ev.key == SDLK_RETURN || ev.key == SDLK_KP_ENTER)
+                if (ev.key == PLAT_KEYCODE_RETURN || ev.key == PLAT_KEYCODE_KP_ENTER)
                     menu_send_input(mn, MENU_ACCEPT);
-                if (ev.key == SDLK_ESCAPE) {
+                if (ev.key == PLAT_KEYCODE_ESCAPE) {
                     if (mlj_wall_media_active()) {
                         mlj_wall_media_cancel();
                         continue;
@@ -7556,22 +7556,22 @@ int main(int argc, char **argv)
                     } else
                         menu_send_input(mn, ev.pad ? MENU_CIRCLE : MENU_BACK);
                 }
-                if (ev.pad && ev.key == SDLK_INSERT)
+                if (ev.pad && ev.key == PLAT_KEYCODE_INSERT)
                     menu_send_input(mn, MENU_SQUARE);
                 /* P: F4 maps the original pad Triangle event for Home/Setting. */
-                if (ev.key == SDLK_F4)
+                if (ev.key == PLAT_KEYCODE_F4)
                     menu_send_input(mn, MENU_TRIANGLE);
                 /* L1, L2, R1, R2, Square, Select: the scripts' own keys */
                 if (ev.ps2key)
                     menu_send_key(mn, ev.ps2key, ev.release);
             }
             /* developer keys: menu roots (F1/F2), projects (PgUp/PgDn); dev builds only */
-            if (MOON_DEV_BUILD && p && (ev.key == SDLK_F1 || ev.key == SDLK_F2)) {
-                root = (root + (ev.key == SDLK_F2 ? 1 : ui_root_count(p) - 1)) % ui_root_count(p);
+            if (MOON_DEV_BUILD && p && (ev.key == PLAT_KEYCODE_F1 || ev.key == PLAT_KEYCODE_F2)) {
+                root = (root + (ev.key == PLAT_KEYCODE_F2 ? 1 : ui_root_count(p) - 1)) % ui_root_count(p);
                 menu_enter(mn, root);
             }
-            if (MOON_DEV_BUILD && (ev.key == SDLK_PAGEDOWN || ev.key == SDLK_PAGEUP)) {
-                proj = (proj + (ev.key == SDLK_PAGEDOWN ? 1 : NPROJECTS - 1)) % NPROJECTS;
+            if (MOON_DEV_BUILD && (ev.key == PLAT_KEYCODE_PAGEDOWN || ev.key == PLAT_KEYCODE_PAGEUP)) {
+                proj = (proj + (ev.key == PLAT_KEYCODE_PAGEDOWN ? 1 : NPROJECTS - 1)) % NPROJECTS;
                 if (!cache[proj])
                     cache[proj] = load(vol, proj);
                 mn = cache[proj];

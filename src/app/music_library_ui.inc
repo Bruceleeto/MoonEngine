@@ -96,7 +96,7 @@ static void mlj_group(const char *path, char *out, size_t size)
 {
     size_t n = strlen(mlj_music_root);
     *out = 0;
-    if (!n || SDL_strncasecmp(path, mlj_music_root, n) || (path[n] != '/' && path[n] != '\\'))
+    if (!n || strncasecmp(path, mlj_music_root, n) || (path[n] != '/' && path[n] != '\\'))
         return;
     snprintf(out, size, "%s", path + n + 1);
     char *end = NULL;
@@ -163,9 +163,9 @@ static int mlj_group_order(const void *a, const void *b)
     char gx[ML_PATH], gy[ML_PATH];
     mlj_group(x->path, gx, sizeof gx);
     mlj_group(y->path, gy, sizeof gy);
-    int c = SDL_strcasecmp(gx, gy);
+    int c = strcasecmp(gx, gy);
     if (!c)
-        c = SDL_strcasecmp(x->title, y->title);
+        c = strcasecmp(x->title, y->title);
     return c ? c : *(const int *)a - *(const int *)b;
 }
 static void app_music_tick(void)
@@ -216,9 +216,9 @@ static int ml_add_folder(music_library *m, int list, const char *folder, int dep
                 added += ml_add_folder(m, list, full, depth + 1, scanned);
         } else {
             const char *dot = strrchr(full, '.');
-            if (dot && (!SDL_strcasecmp(dot, ".wav") || !SDL_strcasecmp(dot, ".mp3") ||
-                        !SDL_strcasecmp(dot, ".flac") || !SDL_strcasecmp(dot, ".ogg") ||
-                        !SDL_strcasecmp(dot, ".m4a")))
+            if (dot && (!strcasecmp(dot, ".wav") || !strcasecmp(dot, ".mp3") ||
+                        !strcasecmp(dot, ".flac") || !strcasecmp(dot, ".ogg") ||
+                        !strcasecmp(dot, ".m4a")))
                 added += music_library_add(m, list, full, NULL);
         }
         if (music_library_list(m, list)->count >= ML_TRACKS)
@@ -247,9 +247,9 @@ static int ml_add_folder(music_library *m, int list, const char *folder, int dep
             added += ml_add_folder(m, list, full, depth + 1, scanned);
         else if (S_ISREG(st.st_mode)) {
             const char *dot = strrchr(full, '.');
-            if (dot && (!SDL_strcasecmp(dot, ".wav") || !SDL_strcasecmp(dot, ".mp3") ||
-                        !SDL_strcasecmp(dot, ".flac") || !SDL_strcasecmp(dot, ".ogg") ||
-                        !SDL_strcasecmp(dot, ".m4a")))
+            if (dot && (!strcasecmp(dot, ".wav") || !strcasecmp(dot, ".mp3") ||
+                        !strcasecmp(dot, ".flac") || !strcasecmp(dot, ".ogg") ||
+                        !strcasecmp(dot, ".m4a")))
                 added += music_library_add(m, list, full, NULL);
         }
         if (music_library_list(m, list)->count >= ML_TRACKS)
@@ -262,7 +262,7 @@ static int ml_add_folder(music_library *m, int list, const char *folder, int dep
 static int mlj_find(const ml_playlist *p, const char *path)
 {
     for (int i = 0; p && i < p->count; i++)
-        if (!SDL_strcasecmp(p->tracks[i].path, path))
+        if (!strcasecmp(p->tracks[i].path, path))
             return i;
     return -1;
 }
@@ -1157,7 +1157,7 @@ static void mlj_rename_begin(menu *m)
     mlj_rename.warning[0] = 0;
     mlj_rename.active = 1;
     mlj_rename_native_setup();
-    SDL_StartTextInput();
+    plat_text_input(1);
 }
 static int mlj_rename_activate(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_val *argv,
                                ah_val *ret)
@@ -1189,7 +1189,7 @@ static void mlj_rename_commit(void)
     snprintf(next, sizeof next, "%s%s%s", path, mlj_rename.name, mlj_rename.ext);
     if (!strcmp(next, mlj_rename.old)) {
         mlj_rename.active = 0;
-        SDL_StopTextInput();
+        plat_text_input(0);
         return;
     }
     if (rename(mlj_rename.old, next) == 0) {
@@ -1205,7 +1205,7 @@ static void mlj_rename_commit(void)
             mlj_row_text(mlj_rename.owner, mlj_rename.row, mlj_rename.name);
         }
         mlj_rename.active = 0;
-        SDL_StopTextInput();
+        plat_text_input(0);
     } else {
         snprintf(mlj_rename.warning, sizeof mlj_rename.warning, "Rename failed.");
         fprintf(stderr, "jukebox: rename failed %s -> %s\n", mlj_rename.old, next);
@@ -1221,32 +1221,22 @@ int mlj_rename_event(plat_key_event *ev)
         mlj_rename.warning[0] = 0;
         return 1;
     }
-    if (ev->key == SDLK_BACKSPACE) {
+    if (ev->key == PLAT_KEYCODE_BACKSPACE) {
         size_t n = strlen(mlj_rename.name);
         if (n) mlj_rename.name[n - 1] = 0;
         mlj_rename.warning[0] = 0;
         return 1;
     }
-    if (ev->key == SDLK_ESCAPE) {
+    if (ev->key == PLAT_KEYCODE_ESCAPE) {
         mlj_rename.active = 0;
-        SDL_StopTextInput();
+        plat_text_input(0);
         return 1;
     }
-    if (ev->key == SDLK_RETURN || ev->key == SDLK_KP_ENTER) {
+    if (ev->key == PLAT_KEYCODE_RETURN || ev->key == PLAT_KEYCODE_KP_ENTER) {
         mlj_rename_commit();
         return 1;
     }
     return 1;
-}
-int mlj_rename_sdl_event(const SDL_Event *ev)
-{
-    if (!mlj_rename.active || !ev) return 0;
-    plat_key_event k;
-    memset(&k, 0, sizeof k);
-    if (ev->type == SDL_TEXTINPUT) snprintf(k.text, sizeof k.text, "%s", ev->text.text);
-    else if (ev->type == SDL_KEYDOWN) k.key = ev->key.keysym.sym;
-    else return 0;
-    return mlj_rename_event(&k);
 }
 void mlj_rename_draw(void)
 {

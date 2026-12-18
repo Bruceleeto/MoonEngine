@@ -293,18 +293,18 @@ static void input(photo_travel *p, gt4_photo_mode *s)
     double elapsed = (now - p->tick) / 1e9;
     p->tick = now;
     p->remainder += fmin(elapsed, .25);
-    const Uint8 *k = SDL_GetKeyboardState(NULL);
+    const Uint8 *k = plat_key_state();
     plat_pad_state editor_pad = {0};
     plat_input_poll(0, &editor_pad);
     if (s->drive && p->owner == p->editor) {
         /* P: PC keys select authored tools. A: physical PhotoCamera pad
            configuration and repeat acceleration still need an EE oracle. */
-        uint32_t buttons = (k[SDL_SCANCODE_EQUALS] ? 1u : 0) | (k[SDL_SCANCODE_MINUS] ? 2u : 0) |
-                           (k[SDL_SCANCODE_1] ? 4u : 0) | (k[SDL_SCANCODE_2] ? 8u : 0) |
-                           (k[SDL_SCANCODE_3] ? 16u : 0) | (k[SDL_SCANCODE_4] ? 32u : 0) |
-                           (k[SDL_SCANCODE_C] ? 64u : 0) | (k[SDL_SCANCODE_R] ? 128u : 0) |
-                           (k[SDL_SCANCODE_F] ? 256u : 0) | (k[SDL_SCANCODE_PAGEUP] ? 512u : 0) |
-                           (k[SDL_SCANCODE_PAGEDOWN] ? 1024u : 0) | (k[SDL_SCANCODE_M] ? 2048u : 0);
+        uint32_t buttons = (k[PLAT_KEY_EQUALS] ? 1u : 0) | (k[PLAT_KEY_MINUS] ? 2u : 0) |
+                           (k[PLAT_KEY_1] ? 4u : 0) | (k[PLAT_KEY_2] ? 8u : 0) |
+                           (k[PLAT_KEY_3] ? 16u : 0) | (k[PLAT_KEY_4] ? 32u : 0) |
+                           (k[PLAT_KEY_C] ? 64u : 0) | (k[PLAT_KEY_R] ? 128u : 0) |
+                           (k[PLAT_KEY_F] ? 256u : 0) | (k[PLAT_KEY_PAGEUP] ? 512u : 0) |
+                           (k[PLAT_KEY_PAGEDOWN] ? 1024u : 0) | (k[PLAT_KEY_M] ? 2048u : 0);
         /* P: native controller shortcuts alongside the PC keys. */
         if (editor_pad.buttons & (1u << GT4_PAD_L1))
             buttons |= 512;
@@ -341,17 +341,17 @@ static void input(photo_travel *p, gt4_photo_mode *s)
         if (press & 1536)
             photo_travel_drive_camera(p, (press & 1024) ? 1 : -1);
         /* P: Alt selects the existing 00371A58 roll tool. */
-        strcpy(s->operate_mode, k[SDL_SCANCODE_LALT]     ? "roll"
-                                : k[SDL_SCANCODE_LSHIFT] ? "pan"
-                                : k[SDL_SCANCODE_LCTRL]  ? "climb"
+        strcpy(s->operate_mode, k[PLAT_KEY_ALT]     ? "roll"
+                                : k[PLAT_KEY_SHIFT] ? "pan"
+                                : k[PLAT_KEY_CTRL]  ? "climb"
                                                          : "move");
-        photo_pause_help(p->pause, k[SDL_SCANCODE_H]        ? 2
-                                   : k[SDL_SCANCODE_LSHIFT] ? 0
-                                   : k[SDL_SCANCODE_LCTRL]  ? 1
+        photo_pause_help(p->pause, k[PLAT_KEY_H]        ? 2
+                                   : k[PLAT_KEY_SHIFT] ? 0
+                                   : k[PLAT_KEY_CTRL]  ? 1
                                                             : -1);
     }
     /* P: brackets select 0036F628's authored shutter indices; no invented times. */
-    int shutter = (k[SDL_SCANCODE_RIGHTBRACKET] ? 1 : 0) - (k[SDL_SCANCODE_LEFTBRACKET] ? 1 : 0);
+    int shutter = (k[PLAT_KEY_RIGHTBRACKET] ? 1 : 0) - (k[PLAT_KEY_LEFTBRACKET] ? 1 : 0);
     if (s->drive && shutter && shutter != p->shutter_held) {
         s->shutter += shutter;
         if (s->shutter < 0)
@@ -362,11 +362,11 @@ static void input(photo_travel *p, gt4_photo_mode *s)
     p->shutter_held = shutter;
     /* P: WASD / Q,E map the PC keys to the original photo pad axes.
        Authoring controls run at 60 Hz independently of rendering. */
-    float x = (float)(k[SDL_SCANCODE_D] - k[SDL_SCANCODE_A] + k[SDL_SCANCODE_RIGHT] -
-                      k[SDL_SCANCODE_LEFT]);
+    float x = (float)(k[PLAT_KEY_D] - k[PLAT_KEY_A] + k[PLAT_KEY_RIGHT] -
+                      k[PLAT_KEY_LEFT]);
     float z =
-        (float)(k[SDL_SCANCODE_S] - k[SDL_SCANCODE_W] + k[SDL_SCANCODE_DOWN] - k[SDL_SCANCODE_UP]);
-    float turn = (float)(k[SDL_SCANCODE_E] - k[SDL_SCANCODE_Q]);
+        (float)(k[PLAT_KEY_S] - k[PLAT_KEY_W] + k[PLAT_KEY_DOWN] - k[PLAT_KEY_UP]);
+    float turn = (float)(k[PLAT_KEY_E] - k[PLAT_KEY_Q]);
     /* the pad as 003FAFE8 reads it (the controller's mode 1): each axis
        its buttons' +-1 plus twice the stick's (controller +0xDC/+0xE0 the
        left stick, +0xE4 the right's, -0.5..0.5): x, z from the left
@@ -392,7 +392,7 @@ static void input(photo_travel *p, gt4_photo_mode *s)
             /* 00380100..184, 0036F6A0: zoom ramp 18 frames, factor
                1+abs(axis)*0.049999997. A: native free camera lacks the
                per-preset dynamic minimum derived by original car-box rejection. */
-            int zoom = k[SDL_SCANCODE_X] - k[SDL_SCANCODE_Z] +
+            int zoom = k[PLAT_KEY_X] - k[PLAT_KEY_Z] +
                        !!(editor_pad.buttons & (1u << GT4_PAD_L2)) -
                        !!(editor_pad.buttons & (1u << GT4_PAD_R2));
             if (zoom)

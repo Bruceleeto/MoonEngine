@@ -4,8 +4,10 @@
 #include "save_ps2.h"
 #include "ps2_media.h"
 #include "plat_sdl.h"
+#ifdef _WIN32
 #include <SDL.h>
 #include <SDL_syswm.h>
+#endif
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -103,8 +105,8 @@ static int none(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_val *arg
 /* P: Caps Lock (and Shift held) on the PC keyboard, as the text it types. */
 static int typing_capitals(const save_ui *s)
 {
-    SDL_Keymod mod = SDL_GetModState();
-    return s->caps ^ !!(mod & KMOD_CAPS) ^ !!(mod & KMOD_SHIFT);
+    int mod = plat_key_mods();
+    return s->caps ^ !!(mod & PLAT_MOD_CAPS) ^ !!(mod & PLAT_MOD_SHIFT);
 }
 /* P: the keyboard shows the capitals that the next key types: the first letter (append()
    capitalizes it) and every letter while caps is on; otherwise lower case. The focus stays
@@ -179,7 +181,7 @@ static int enter_cards(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_v
     (void)argv;
     save_ui *s = data;
     s->editing = 0;
-    SDL_StopTextInput();
+    plat_text_input(0);
     for (int i = 0; i < s->page->nkids; i++) {
         ui_widget *child = s->page->kids[i];
         int decoration =
@@ -213,7 +215,7 @@ static int enter_name(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_va
     save_ui *s = data;
     s->editing = 1;
     s->typed = 0;
-    SDL_StartTextInput();
+    plat_text_input(1);
     text(s->name_label, s->name);
     ui_widget *lower = ui_widget_child(s->keyboard, "LowerCase"),
               *upper = ui_widget_child(s->keyboard, "UpperCase");
@@ -276,7 +278,7 @@ static void name_done(save_ui *s)
         return;
     }
     s->editing = 0;
-    SDL_StopTextInput();
+    plat_text_input(0);
     menu_play_effect(s->owner, "select");
     if (complete_first_run(s))
         return;
@@ -322,7 +324,7 @@ static int cancel_name(ah_vm *vm, ah_obj *self, void *data, int argc, const ah_v
     (void)argv;
     save_ui *s = data;
     s->editing = 0;
-    SDL_StopTextInput();
+    plat_text_input(0);
     menu_native_page(s->owner, s->root);
     menu_play_effect(s->owner, "cancel");
     *ret = ah_int(2);
@@ -565,12 +567,12 @@ int save_ui_event(save_ui *s, int key, const char *input)
         append(s, input);
         return 1;
     }
-    if (key == SDLK_BACKSPACE) {
+    if (key == PLAT_KEYCODE_BACKSPACE) {
         backspace(s);
         menu_play_effect(s->owner, "cancel");
         return 1;
     }
-    if ((key == SDLK_RETURN || key == SDLK_KP_ENTER) && s->typed) {
+    if ((key == PLAT_KEYCODE_RETURN || key == PLAT_KEYCODE_KP_ENTER) && s->typed) {
         name_done(s);
         return 1;
     }

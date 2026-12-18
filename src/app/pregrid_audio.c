@@ -153,7 +153,7 @@ void pregrid_audio_update_gated(pregrid_audio *p, const char *group, int volume,
         plat_atomic_set(&p->ready, 0);
         p->thread = plat_thread_create(prepare, "pregrid PCM preparation", p);
         if (!p->thread)
-            fprintf(stderr, "music: cannot start PCM worker: %s\n", SDL_GetError());
+            fprintf(stderr, "music: cannot start PCM worker\n");
         return;
     }
     if (p->playing && !plat_audio_music_owned(p)) {

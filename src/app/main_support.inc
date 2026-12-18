@@ -663,8 +663,8 @@ static void present_wait(menu *m, float seconds, void *user)
     deadline += span;
     const uint64_t slack = UINT64_C(2000000);
     do {
-        SDL_PumpEvents();
-        if (SDL_HasEvent(SDL_QUIT)) {
+        plat_pump_events();
+        if (plat_quit_pending()) {
             ui_fade(menu_ui(m), 0, 0, 0);
             break;
         }
@@ -736,7 +736,7 @@ static int load_car_face(menu *m, const ui_widget *w, void *user)
     uint64_t start = plat_time_ns();
     int state;
     while ((state = showroom_prepare(presentation_cars, w->car_code)) == 0) {
-        if (plat_time_ns() - start > UINT64_C(30000000000) || SDL_HasEvent(SDL_QUIT))
+        if (plat_time_ns() - start > UINT64_C(30000000000) || plat_quit_pending())
             return 0;
         present_wait(m, 1.f / 60, NULL);
     }
@@ -765,7 +765,7 @@ static void pump_loading_work(void *user)
     if (getenv("MOON_LOADING_TRACE"))
         fprintf(stderr, "loading work frame: gap=%.3f ms\n",
                 presentation_clock ? (now - presentation_clock) / 1e6 : 0);
-    SDL_PumpEvents();
+    plat_pump_events();
     video_set_menu_pacing(1);
     video_set_menu_projection(1);
     plat_video_begin_frame();
@@ -1166,35 +1166,35 @@ static int present_event(menu *m, void *user)
     plat_key_event ev;
     while (plat_poll_key(&ev)) {
         if (desktop_menu_event(m, &ev)) continue;
-        const Uint8 *held = SDL_GetKeyboardState(NULL);
-        menu_set_pad_held(m, plat_sdl_menu_buttons() | (held[SDL_SCANCODE_Q] ? MENU_PAD_L1 : 0) |
-                                 (held[SDL_SCANCODE_E] ? MENU_PAD_R1 : 0));
+        const Uint8 *held = plat_key_state();
+        menu_set_pad_held(m, plat_sdl_menu_buttons() | (held[PLAT_KEY_Q] ? MENU_PAD_L1 : 0) |
+                                 (held[PLAT_KEY_E] ? MENU_PAD_R1 : 0));
         menu_input input;
         int valid = 1;
         switch (ev.key) {
-        case SDLK_UP:
+        case PLAT_KEYCODE_UP:
             input = MENU_UP;
             break;
-        case SDLK_DOWN:
+        case PLAT_KEYCODE_DOWN:
             input = MENU_DOWN;
             break;
-        case SDLK_LEFT:
+        case PLAT_KEYCODE_LEFT:
             input = MENU_LEFT;
             break;
-        case SDLK_RIGHT:
+        case PLAT_KEYCODE_RIGHT:
             input = MENU_RIGHT;
             break;
-        case SDLK_RETURN:
-        case SDLK_KP_ENTER:
+        case PLAT_KEYCODE_RETURN:
+        case PLAT_KEYCODE_KP_ENTER:
             input = MENU_ACCEPT;
             break;
-        case SDLK_ESCAPE:
+        case PLAT_KEYCODE_ESCAPE:
             input = ev.pad ? MENU_CIRCLE : MENU_BACK;
             break;
-        case SDLK_F4:
+        case PLAT_KEYCODE_F4:
             input = MENU_TRIANGLE;
             break;
-        case SDLK_INSERT:
+        case PLAT_KEYCODE_INSERT:
             if (ev.pad)
                 input = MENU_SQUARE;
             else
@@ -1336,20 +1336,20 @@ static int present_dialog(menu *m, const char *title, const char *message, int t
                 menu_play_effect(m, mouse_action == 2 ? "cancel" : "ok");
                 break;
             }
-            if ((ev.key == SDLK_ESCAPE && !ev.pad) || ev.key == SDLK_F4 ||
-                (ev.pad && ev.key == SDLK_INSERT)) {
+            if ((ev.key == PLAT_KEYCODE_ESCAPE && !ev.pad) || ev.key == PLAT_KEYCODE_F4 ||
+                (ev.pad && ev.key == PLAT_KEYCODE_INSERT)) {
                 menu_play_effect(m, "cancel");
                 result = 0;
                 break;
             }
-            if (ev.key == SDLK_LEFT || ev.key == SDLK_RIGHT || ev.key == SDLK_UP ||
-                ev.key == SDLK_DOWN)
+            if (ev.key == PLAT_KEYCODE_LEFT || ev.key == PLAT_KEYCODE_RIGHT || ev.key == PLAT_KEYCODE_UP ||
+                ev.key == PLAT_KEYCODE_DOWN)
                 if (confirm) {
                     selected = !selected;
                     menu_play_effect(m, "cursor");
                 }
-            if (ev.key == SDLK_RETURN || ev.key == SDLK_KP_ENTER ||
-                (ev.pad && ev.key == SDLK_ESCAPE)) {
+            if (ev.key == PLAT_KEYCODE_RETURN || ev.key == PLAT_KEYCODE_KP_ENTER ||
+                (ev.pad && ev.key == PLAT_KEYCODE_ESCAPE)) {
                 menu_play_effect(m, "ok");
                 result = selected;
                 break;
@@ -1536,15 +1536,15 @@ static int present_profile_picker(menu *m)
             }
             if (mouse_action == 2) result = 0;
             if (mouse_action == 1 && hovered >= 0) result = slots[hovered];
-            if ((ev.key == SDLK_ESCAPE && !ev.pad) || ev.key == SDLK_F4 ||
-                (ev.pad && ev.key == SDLK_INSERT))
+            if ((ev.key == PLAT_KEYCODE_ESCAPE && !ev.pad) || ev.key == PLAT_KEYCODE_F4 ||
+                (ev.pad && ev.key == PLAT_KEYCODE_INSERT))
                 result = 0;
-            if (ev.key == SDLK_UP || ev.key == SDLK_DOWN) {
-                selected = (selected + (ev.key == SDLK_UP ? count - 1 : 1)) % count;
+            if (ev.key == PLAT_KEYCODE_UP || ev.key == PLAT_KEYCODE_DOWN) {
+                selected = (selected + (ev.key == PLAT_KEYCODE_UP ? count - 1 : 1)) % count;
                 menu_play_effect(m, "cursor");
             }
-            if (ev.key == SDLK_RETURN || ev.key == SDLK_KP_ENTER ||
-                (ev.pad && ev.key == SDLK_ESCAPE))
+            if (ev.key == PLAT_KEYCODE_RETURN || ev.key == PLAT_KEYCODE_KP_ENTER ||
+                (ev.pad && ev.key == PLAT_KEYCODE_ESCAPE))
                 result = slots[selected];
         }
         for (int i = 0; i < count; i++)

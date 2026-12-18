@@ -979,12 +979,12 @@ static int decoder_open(decoder *d, const char *path, const char *disc)
     return 0;
 #elif defined(_WIN32)
     wchar_t exe[4096] = L"", input[4096];
-    char *pref = SDL_GetPrefPath("MoonEngine", "MoonEngine");
+    char *pref = plat_pref_path_named("MoonEngine", "MoonEngine");
     if (pref) {
         char name[ML_PATH];
         snprintf(name, sizeof name, "%sffmpeg.exe", pref);
         MultiByteToWideChar(CP_UTF8, 0, name, -1, exe, 4096);
-        SDL_free(pref);
+        free(pref);
     }
     if (!*exe || GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) {
         GetModuleFileNameW(NULL, exe, 4096);

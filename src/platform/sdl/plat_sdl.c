@@ -605,6 +605,14 @@ const uint8_t *plat_key_state(void)
         [PLAT_KEY_P] = SDL_SCANCODE_P,           [PLAT_KEY_M] = SDL_SCANCODE_M,
         [PLAT_KEY_TAB] = SDL_SCANCODE_TAB,       [PLAT_KEY_SPACE] = SDL_SCANCODE_SPACE,
         [PLAT_KEY_CTRL] = SDL_SCANCODE_LCTRL,    [PLAT_KEY_RETURN] = SDL_SCANCODE_RETURN,
+        [PLAT_KEY_X] = SDL_SCANCODE_X,           [PLAT_KEY_H] = SDL_SCANCODE_H,
+        [PLAT_KEY_F] = SDL_SCANCODE_F,           [PLAT_KEY_ALT] = SDL_SCANCODE_LALT,
+        [PLAT_KEY_MINUS] = SDL_SCANCODE_MINUS,   [PLAT_KEY_EQUALS] = SDL_SCANCODE_EQUALS,
+        [PLAT_KEY_LEFTBRACKET] = SDL_SCANCODE_LEFTBRACKET,
+        [PLAT_KEY_RIGHTBRACKET] = SDL_SCANCODE_RIGHTBRACKET,
+        [PLAT_KEY_COMMA] = SDL_SCANCODE_COMMA,   [PLAT_KEY_PERIOD] = SDL_SCANCODE_PERIOD,
+        [PLAT_KEY_1] = SDL_SCANCODE_1,           [PLAT_KEY_2] = SDL_SCANCODE_2,
+        [PLAT_KEY_3] = SDL_SCANCODE_3,           [PLAT_KEY_4] = SDL_SCANCODE_4,
     };
     static uint8_t held[PLAT_KEY_COUNT];
     const Uint8 *k = SDL_GetKeyboardState(NULL);
@@ -625,7 +633,10 @@ _Static_assert(PLAT_KEYCODE_F5 == SDLK_F5 && PLAT_KEYCODE_F7 == SDLK_F7 &&
                    PLAT_KEYCODE_DOWN == SDLK_DOWN && PLAT_KEYCODE_UP == SDLK_UP &&
                    PLAT_KEYCODE_KP_ENTER == SDLK_KP_ENTER && PLAT_KEYCODE_RETURN == SDLK_RETURN &&
                    PLAT_KEYCODE_ESCAPE == SDLK_ESCAPE && PLAT_KEYCODE_TAB == SDLK_TAB &&
-                   PLAT_KEYCODE_BACKSPACE == SDLK_BACKSPACE,
+                   PLAT_KEYCODE_BACKSPACE == SDLK_BACKSPACE && PLAT_KEYCODE_F1 == SDLK_F1 &&
+                   PLAT_KEYCODE_F12 == SDLK_F12 && PLAT_KEYCODE_INSERT == SDLK_INSERT &&
+                   PLAT_KEYCODE_HOME == SDLK_HOME && PLAT_KEYCODE_PAGEUP == SDLK_PAGEUP &&
+                   PLAT_KEYCODE_END == SDLK_END && PLAT_KEYCODE_PAGEDOWN == SDLK_PAGEDOWN,
                "platform.h keycodes are SDL's");
 _Static_assert(PLAT_PAD_A == SDL_CONTROLLER_BUTTON_A && PLAT_PAD_START == SDL_CONTROLLER_BUTTON_START &&
                    PLAT_PAD_DPAD_RIGHT == SDL_CONTROLLER_BUTTON_DPAD_RIGHT,
@@ -648,7 +659,7 @@ int plat_key_mods(void)
 {
     SDL_Keymod m = SDL_GetModState();
     return (m & KMOD_SHIFT ? PLAT_MOD_SHIFT : 0) | (m & KMOD_CTRL ? PLAT_MOD_CTRL : 0) |
-           (m & KMOD_ALT ? PLAT_MOD_ALT : 0);
+           (m & KMOD_ALT ? PLAT_MOD_ALT : 0) | (m & KMOD_CAPS ? PLAT_MOD_CAPS : 0);
 }
 
 void plat_inject_key(int keycode)
@@ -784,4 +795,25 @@ int16_t *plat_wav_load(const char *path, int rate, size_t *frames)
     }
     SDL_FreeWAV(wav);
     return out;
+}
+
+int plat_quit_pending(void)
+{
+    return SDL_HasEvent(SDL_QUIT) == SDL_TRUE;
+}
+
+void plat_text_input(int on)
+{
+    if (on)
+        SDL_StartTextInput();
+    else
+        SDL_StopTextInput();
+}
+
+char *plat_pref_path_named(const char *org, const char *app)
+{
+    char *p = SDL_GetPrefPath(org, app);
+    char *r = p ? strdup(p) : NULL;
+    SDL_free(p);
+    return r;
 }
