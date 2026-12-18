@@ -22,6 +22,7 @@
 #include "car_model.h"
 #include "course.h"
 #include "disc_replay.h"
+#include "inflate.h"
 #include "model.h"
 #include "race_default_field.h"
 #include "specdb.h"
@@ -1058,8 +1059,28 @@ static uint8_t *lamp_block(const uint8_t *data, size_t size, const gt4_course *c
     return b;
 }
 
+/* CORE.GT4 (01 01, u32 size, raw deflate) as it is in memory */
+static int unpack_core(const char *data_dir, const char *out)
+{
+    size_t n = 0;
+    uint8_t *raw = gt4_disc_read_root(data_dir, "CORE.GT4", &n), *img = NULL;
+    uint32_t size = raw && n > 6 && raw[0] == 1 && raw[1] == 1 ? rd32(raw + 2) : 0;
+    int ok = size && (img = malloc(size)) && core_inflate_raw(raw + 6, n - 6, img, size) == size;
+    FILE *f = ok ? fopen(out, "wb") : NULL;
+    ok = f && fwrite(img, size, 1, f) == 1;
+    if (f && fclose(f))
+        ok = 0;
+    if (!ok)
+        fprintf(stderr, "dcmesh: cannot write %s\n", out);
+    free(raw);
+    free(img);
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 4 && !strcmp(argv[2], "--core"))
+        return unpack_core(argv[1], argv[3]) ? 0 : 1;
     if (argc < 4 || argc > 6) {
         fprintf(stderr,
                 "usage: %s <data dir or disc> <course> <out.dcm> [max texture size]\n"

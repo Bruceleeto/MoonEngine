@@ -97,7 +97,8 @@ int gt4_save_mkdir(const char *path)
             int ok = w && (CreateDirectoryW(w, NULL) || GetLastError() == ERROR_ALREADY_EXISTS);
             free(w);
 #else
-            int ok = mkdir(p, 0700) == 0 || errno == EEXIST;
+            struct stat st; /* dcload has no mkdir: one that is there will do */
+            int ok = mkdir(p, 0700) == 0 || errno == EEXIST || (!stat(p, &st) && S_ISDIR(st.st_mode));
 #endif
             if (!end)
                 *at = c;

@@ -44,73 +44,33 @@ int plat_audio_set_music(plat_audio_cb cb, void *user) { return 0; }
 void plat_audio_shutdown(void) {}
 void plat_audio_stop(int handle) {}
 int plat_dialog(const char *title, const char *message, int confirm) { return 0; }
-int plat_display_size(int *width, int *height) { return 0; }
-void plat_draw_band(const float (*pts)[2], int n, float w0, float w1, const uint8_t rgba[4]) {}
-void plat_draw_glyph(const plat_texture *t, float x, float y, float w, float h, float baseline,
-                     float shear, float u0, float v0, float u1, float v1, const uint8_t color[4]) {}
-void plat_draw_quad(const plat_texture *t, float x, float y, float w, float h, float u0, float v0,
-                    float u1, float v1, const uint8_t color[4]) {}
-void plat_draw_quad4(const plat_texture *t, float x, float y, float w, float h, float u0, float v0,
-                     float u1, float v1, const uint8_t colors[4][4]) {}
-void plat_draw_quad_blend(const plat_texture *t, float x, float y, float w, float h, float u0,
-                          float v0, float u1, float v1, const uint8_t color[4], float factor) {}
-void plat_draw_rotated(const plat_texture *t, float x, float y, float w, float h, float cx,
-                       float cy, float degrees, const uint8_t color[4]) {}
-void plat_draw_rotated_uv(const plat_texture *t, float x, float y, float w, float h, float cx,
-                          float cy, float degrees, float u0, float v0, float u1, float v1,
-                          const uint8_t color[4]) {}
-void plat_draw_solid_quad(const float xy[4][2], const uint8_t color[4]) {}
 const char * plat_error(void) { return NULL; }
-void plat_inject_key(int keycode) {}
 void plat_inject_pointer(int x, int y, int click) {}
-int plat_input_init(void) { return 0; }
 int plat_input_is_wheel(int index) { return 0; }
-int plat_input_poll(int index, plat_pad_state *out) { return 0; }
 void plat_input_rumble(int port, float low, float high, int ms) {}
 void plat_input_set_ffb(int index, float torque) {}
 int plat_key_held(int key) { return 0; }
 int plat_key_mods(void) { return 0; }
-const uint8_t * plat_key_state(void) { return NULL; }
 void plat_mouse_delta(int *dx, int *dy) {}
 void plat_mouse_relative(int on) {}
 int plat_mouse_relative_on(void) { return 0; }
 int plat_mouse_state(int *x, int *y) { return 0; }
-int plat_pad_button(int port, int button) { return 0; }
-int plat_pad_id(int port) { return 0; }
-int plat_poll_key(plat_key_event *ev) { return 0; }
 void plat_pump_events(void) {}
 int plat_quit_pending(void) { return 0; }
 void plat_sdl_confine_mouse(int enabled) {}
 void plat_sdl_dialog_answer(int answer) {}
 int plat_sdl_get_dialog_answer(void) { return 0; }
-unsigned plat_sdl_menu_buttons(void) { return 0; }
-unsigned plat_sdl_menu_directions(int desktop_keys) { return 0; }
 int plat_sdl_music_fading(void) { return 0; }
 unsigned char * plat_sdl_read_pixels(int *width, int *height) { return NULL; }
 unsigned char * plat_sdl_read_view(int *width, int *height) { return NULL; }
-void plat_set_clip(float x, float y, float w, float h) {}
 int plat_should_quit(void) { return 0; }
 void plat_show_cursor(int shown) {}
-void plat_sleep_ms(uint32_t ms) {}
 void plat_text_input(int on) {}
-plat_texture * plat_texture_create(int width, int height, const uint8_t *rgba) { return NULL; }
-void plat_texture_destroy(plat_texture *t) {}
-void plat_texture_update(plat_texture *t, const uint8_t *rgba) {}
-uint64_t plat_time_ns(void) { return 0; }
-void plat_video_begin_frame(void) {}
-void plat_video_end_frame(void) {}
-int plat_video_init(const plat_video_desc *desc) { return 0; }
 void plat_video_set_icon(const uint8_t *rgba, int width, int height) {}
 void plat_video_set_next_frame_covered(int covered) {}
-void plat_video_set_view(float width, float height) {}
-void plat_video_shutdown(void) {}
-void plat_video_view_rect(int *w, int *h, int *x, int *y) {}
 int16_t * plat_wav_load(const char *path, int rate, size_t *frames) { return NULL; }
-int plat_window_focused(void) { return 0; }
-int plat_window_fullscreen(void) { return 0; }
 void plat_window_resize(int width, int height) {}
 int plat_window_set_fullscreen(int fullscreen) { return 0; }
-int plat_window_size(int *width, int *height) { return 0; }
 void r3d_begin_ui_environment(float x, float y, float w, float h, const tex1_image *environment) {}
 void r3d_car_lamps(int enabled) {}
 void r3d_car_shadows(int enabled) {}
@@ -241,7 +201,6 @@ void video_ambient_occlusion(int enabled) {}
 void video_begin_scene(void) {}
 uint64_t video_bench_finish_ns(void) { return 0; }
 void video_bench_reset(void) {}
-plat_texture * video_capture_frame(plat_texture *t) { return NULL; }
 void video_end_scene(void) {}
 int video_export_fixed_step(void) { return 0; }
 int video_fill_window(void) { return 0; }
@@ -249,13 +208,11 @@ void video_flush2d(void) {}
 uint64_t video_frame_present_ns(void) { return 0; }
 uint64_t video_frame_wait_ns(void) { return 0; }
 int video_fsr_available(void) { return 0; }
-plat_texture * video_grab(plat_texture *t, float x, float y, float w, float h) { return NULL; }
 void video_hdr_options(int enabled, int rays) {}
 void video_license_image(const plat_texture *t, float x, float y, float w, float h,
                          const uint8_t lut[256][3], const uint8_t mix[3][3]) {}
 void video_performance_options(int low_latency, int fps_limit) {}
 void video_profile_bucket(int bucket, uint64_t ns) {}
-float video_projection_x(void) { return 0; }
 void video_scene_quality(int antialiasing, int render_scale) {}
 void video_set_aspect(int widescreen) {}
 void video_set_bench_finish(int on) {}
@@ -267,11 +224,8 @@ void video_set_speed_lab(int on) {}
 void video_set_speed_level(float level) {}
 void video_set_speed_post(int blur, int amount, int vignette) {}
 int video_set_upscale(int mode) { return 0; }
-void video_ui_panel(float y, float h) {}
 void video_ui_quality(int filter, float text_sharpness) {}
 int video_ui_to_window(float u, float v, int *x, int *y) { return 0; }
-float video_view_height(void) { return 0; }
-void video_viewport(float x, float y, float w, float h, int *vx, int *vy, int *vw, int *vh) {}
 int video_window_to_ui(int x, int y, float *u, float *v) { return 0; }
 void wall_media_audio_clock(bapple_audio_start_fn start, bapple_audio_clock_fn clock,
                           bapple_audio_ended_fn ended, void *user, double start_offset) {}

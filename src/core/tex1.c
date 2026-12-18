@@ -15,6 +15,15 @@
 #include <string.h>
 
 #define VRAM_SIZE (4u * 1024 * 1024)
+#define VRAM_PAGE 8192u
+
+/* GS memory, only the 8 KB pages an upload touches: most files fill little
+   of the 4 MB. Unwritten pages read as zero. */
+typedef struct {
+    uint8_t *page[VRAM_SIZE / VRAM_PAGE];
+    int failed;
+} gs_memory;
+static const uint8_t gs_zero[VRAM_PAGE];
 
 enum { PSMCT32 = 0x00, PSMCT24 = 0x01, PSMT8 = 0x13, PSMT4 = 0x14 };
 
@@ -91,6 +100,28 @@ static uint32_t addr4(uint32_t tbp, uint32_t bw, uint32_t x, uint32_t y, unsigne
     return (blk * 256 + nib / 2) & (VRAM_SIZE - 1);
 }
 
+static const uint8_t *gs_read(const gs_memory *m, uint32_t at)
+{
+    const uint8_t *p = m->page[at / VRAM_PAGE];
+    return (p ? p : gs_zero) + at % VRAM_PAGE;
+}
+static uint8_t *gs_write(gs_memory *m, uint32_t at)
+{
+    static uint8_t lost[4];
+    uint8_t **p = &m->page[at / VRAM_PAGE];
+    if (!*p && !(*p = calloc(1, VRAM_PAGE))) {
+        m->failed = 1;
+        return lost;
+    }
+    return *p + at % VRAM_PAGE;
+}
+static void gs_free(gs_memory *m)
+{
+    for (unsigned i = 0; m && i < VRAM_SIZE / VRAM_PAGE; i++)
+        free(m->page[i]);
+    free(m);
+}
+
 static uint32_t le32(const uint8_t *p)
 {
     return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
@@ -104,7 +135,7 @@ static uint64_t le64(const uint8_t *p)
     return le32(p) | (uint64_t)le32(p + 4) << 32;
 }
 
-static int upload(uint8_t *vram, const uint8_t *src, size_t avail, uint32_t tbp, uint32_t bw,
+static int upload(gs_memory *vram, const uint8_t *src, size_t avail, uint32_t tbp, uint32_t bw,
                   int psm, uint32_t w, uint32_t h)
 {
     if (psm == PSMCT32) {
@@ -112,13 +143,13 @@ static int upload(uint8_t *vram, const uint8_t *src, size_t avail, uint32_t tbp,
             return 0;
         for (uint32_t y = 0; y < h; y++)
             for (uint32_t x = 0; x < w; x++)
-                memcpy(vram + addr32(tbp, bw, x, y), src + ((size_t)y * w + x) * 4, 4);
+                memcpy(gs_write(vram, addr32(tbp, bw, x, y)), src + ((size_t)y * w + x) * 4, 4);
     } else if (psm == PSMT8) {
         if ((uint64_t)w * h > avail)
             return 0;
         for (uint32_t y = 0; y < h; y++)
             for (uint32_t x = 0; x < w; x++)
-                vram[addr8(tbp, bw, x, y)] = src[(size_t)y * w + x];
+                *gs_write(vram, addr8(tbp, bw, x, y)) = src[(size_t)y * w + x];
     } else if (psm == PSMT4) {
         if ((uint64_t)w * h / 2 > avail)
             return 0;
@@ -127,22 +158,23 @@ static int upload(uint8_t *vram, const uint8_t *src, size_t avail, uint32_t tbp,
                 size_t i = (size_t)y * w + x;
                 unsigned v = (src[i / 2] >> ((i & 1) * 4)) & 15, sh;
                 uint32_t a = addr4(tbp, bw, x, y, &sh);
-                vram[a] = (uint8_t)((vram[a] & ~(15u << sh)) | (v << sh));
+                uint8_t *p = gs_write(vram, a);
+                *p = (uint8_t)((*p & ~(15u << sh)) | (v << sh));
             }
     } else {
         return 0;
     }
-    return 1;
+    return !vram->failed;
 }
 
 /* Palette entry i (0..255) of a 32-bit CLUT stored at cbp with the default
    storage mode (CSM1): bits 3 and 4 of the index are swapped. PS2 alpha is
    0..0x80 for opaque; it is doubled and clamped to 0..255. */
-static void clut(const uint8_t *vram, uint32_t cbp, unsigned i, uint8_t out[4],
+static void clut(const gs_memory *vram, uint32_t cbp, unsigned i, uint8_t out[4],
                  uint8_t *native_alpha)
 {
     unsigned j = (i & 0xe7) | ((i & 0x08) << 1) | ((i & 0x10) >> 1);
-    const uint8_t *p = vram + addr32(cbp, 1, j % 16, j / 16);
+    const uint8_t *p = gs_read(vram, addr32(cbp, 1, j % 16, j / 16));
     *native_alpha = p[3];
     out[0] = p[0];
     out[1] = p[1];
@@ -159,10 +191,10 @@ int tex1_decode(const uint8_t *d, size_t size, tex1_image **out)
     if (!ntex || (uint64_t)ptex + 0x28ull * ntex > size || (uint64_t)ptr + 12ull * ntr > size)
         return -1;
 
-    uint8_t *vram = calloc(1, VRAM_SIZE);
+    gs_memory *vram = calloc(1, sizeof *vram);
     tex1_image *imgs = calloc(ntex, sizeof *imgs);
     if (!vram || !imgs) {
-        free(vram);
+        gs_free(vram);
         free(imgs);
         return -1;
     }
@@ -251,17 +283,17 @@ int tex1_decode(const uint8_t *d, size_t size, tex1_image **out)
         for (uint32_t y = 0; y < h; y++)
             for (uint32_t x = 0; x < w; x++, o += 4) {
                 if (psm == PSMT8) {
-                    unsigned index = vram[addr8(tbp, tbw, x, y)];
+                    unsigned index = *gs_read(vram, addr8(tbp, tbw, x, y));
                     memcpy(o, pal[index], 4);
                     imgs[i].native_alpha[y * w + x] = palalpha[index];
                 } else if (psm == PSMT4) {
                     unsigned sh;
                     uint32_t a = addr4(tbp, tbw, x, y, &sh);
-                    unsigned index = (vram[a] >> sh) & 15;
+                    unsigned index = (*gs_read(vram, a) >> sh) & 15;
                     memcpy(o, pal[index], 4);
                     imgs[i].native_alpha[y * w + x] = palalpha[index];
                 } else if (psm == PSMCT32) {
-                    const uint8_t *p = vram + addr32(tbp, tbw, x, y);
+                    const uint8_t *p = gs_read(vram, addr32(tbp, tbw, x, y));
                     imgs[i].native_alpha[y * w + x] = p[3];
                     o[0] = p[0];
                     o[1] = p[1];
@@ -271,7 +303,7 @@ int tex1_decode(const uint8_t *d, size_t size, tex1_image **out)
                     /* the 32-bit layout, its alpha byte not read: the GS
                        gives TEXA.TA0, taken as 0x80 (the course's spark
                        image, header +0x9C, drawn with TCC 0 anyway) */
-                    const uint8_t *p = vram + addr32(tbp, tbw, x, y);
+                    const uint8_t *p = gs_read(vram, addr32(tbp, tbw, x, y));
                     imgs[i].native_alpha[y * w + x] = 0x80;
                     o[0] = p[0];
                     o[1] = p[1];
@@ -308,16 +340,16 @@ int tex1_decode(const uint8_t *d, size_t size, tex1_image **out)
                     if (psm == PSMT8 || psm == PSMT4) {
                         unsigned index;
                         if (psm == PSMT8)
-                            index = vram[addr8(bp, bw, x, y)];
+                            index = *gs_read(vram, addr8(bp, bw, x, y));
                         else {
                             unsigned sh;
                             uint32_t a = addr4(bp, bw, x, y, &sh);
-                            index = (vram[a] >> sh) & 15;
+                            index = (*gs_read(vram, a) >> sh) & 15;
                         }
                         memcpy(pixel, pal[index], 3);
                         pixel[3] = palalpha[index];
                     } else if (psm == PSMCT32 || psm == PSMCT24) {
-                        memcpy(pixel, vram + addr32(bp, bw, x, y), 4);
+                        memcpy(pixel, gs_read(vram, addr32(bp, bw, x, y)), 4);
                         if (psm == PSMCT24)
                             pixel[3] = 128;
                     } else
@@ -325,11 +357,11 @@ int tex1_decode(const uint8_t *d, size_t size, tex1_image **out)
                 }
         }
     }
-    free(vram);
+    gs_free(vram);
     *out = imgs;
     return (int)ntex;
 fail:
-    free(vram);
+    gs_free(vram);
     tex1_free(imgs, (int)ntex);
     return -1;
 }

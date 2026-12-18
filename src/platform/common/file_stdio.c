@@ -47,7 +47,9 @@ int plat_pref_dir(char *out, size_t cap)
 {
     if (!out || !cap) return 0;
     out[0] = 0;
-#ifdef _WIN32
+#ifdef MOON_DC
+    snprintf(out, cap, "/pc/user/"); /* as moon_pref_path, dc_platform.c */
+#elif defined(_WIN32)
     const char *base = getenv("APPDATA");
     if (!base || !*base) return 0;
     snprintf(out, cap, "%s\\MoonEngine\\MoonEngine\\", base);

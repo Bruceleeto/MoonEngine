@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/stat.h>
 
 #define PAGE 0x800u
@@ -30,10 +31,10 @@ typedef struct {
     char *name;
     uint8_t type;   /* 0 directory, 1 file, 2 compressed file, 3 loose file (pc/) */
     uint32_t node;  /* directories: own node ID */
-    uint32_t page;  /* files: first page, relative to the data area */
+    uint32_t page;  /* files: first page, relative to the data area; a folder
+                       copy's entries: the parent directory's index */
     uint32_t size;  /* files: real size */
     uint32_t csize; /* compressed files: size on disc */
-    char *file;     /* loose files: path on the host */
 } vol_entry;
 
 struct gt4_vol {
@@ -44,7 +45,16 @@ struct gt4_vol {
     uint32_t toc_page; /* which page carried the real index (see candidates in open) */
     vol_entry *e;
     size_t n, cap;
+    /* a folder copy: shared by everyone who opens it, its names in blocks */
+    int folder, users; /* folder: 1 vol, 2 movies */
+    struct name_block *names;
+    size_t name_left;
+    gt4_vol *next;
 };
+typedef struct name_block {
+    struct name_block *next;
+    char text[16384 - sizeof(void *)];
+} name_block;
 
 /* ---- an extracted copy: `make assets` writes the disc out as a folder ----
    <dir>/vol     GT4.VOL's files, one per file
@@ -294,8 +304,27 @@ static int parse_page(gt4_vol *v, const uint8_t *p)
 
 /* A folder written by `make assets`: the same entry table, built from the
    tree (root node 1, as on the disc), each file read whole when asked for. */
+static char *keep_name(gt4_vol *v, const char *name)
+{
+    size_t n = strlen(name) + 1;
+    if (n > sizeof v->names->text)
+        return NULL;
+    if (n > v->name_left) {
+        name_block *b = malloc(sizeof *b);
+        if (!b)
+            return NULL;
+        b->next = v->names;
+        v->names = b;
+        v->name_left = sizeof b->text;
+    }
+    char *at = v->names->text + sizeof v->names->text - v->name_left;
+    v->name_left -= n;
+    return memcpy(at, name, n);
+}
+
 static int scan_folder(gt4_vol *v, const char *dir, uint32_t parent, uint32_t *next_node)
 {
+    uint32_t above = (uint32_t)v->n - 1; /* the directory's own entry */
     DIR *d = opendir(dir);
     if (!d)
         return 0;
@@ -311,12 +340,12 @@ static int scan_folder(gt4_vol *v, const char *dir, uint32_t parent, uint32_t *n
             continue;
         vol_entry e = {0};
         e.parent = parent;
-        e.name = malloc(strlen(de->d_name) + 1);
+        e.page = above;
+        e.name = keep_name(v, de->d_name);
         if (!e.name) {
             ok = 0;
             break;
         }
-        strcpy(e.name, de->d_name);
         if (S_ISDIR(st.st_mode)) {
             e.type = 0;
             e.node = (*next_node)++;
@@ -324,42 +353,72 @@ static int scan_folder(gt4_vol *v, const char *dir, uint32_t parent, uint32_t *n
         } else {
             e.type = 3;
             e.size = (uint32_t)st.st_size;
-            e.file = malloc(strlen(full) + 1);
-            if (e.file)
-                strcpy(e.file, full);
-            ok = e.file && add(v, &e);
-        }
-        if (!ok) {
-            free(e.name);
-            free(e.file);
+            ok = add(v, &e);
         }
     }
     closedir(d);
     return ok;
 }
 
+/* The open folder copies. Workers open them too. */
+static gt4_vol *folders;
+static char folders_lock;
+static void lock_folders(void)
+{
+    while (__atomic_test_and_set(&folders_lock, __ATOMIC_ACQUIRE))
+        nanosleep(&(struct timespec){0, 1000000}, NULL); /* the tools link no platform layer */
+}
+static void unlock_folders(void)
+{
+    __atomic_clear(&folders_lock, __ATOMIC_RELEASE);
+}
+
+static gt4_vol *scan_new_folder(const char *path, const char **err, int movies);
 static gt4_vol *open_folder(const char *path, const char **err, int movies)
+{
+    gt4_vol *v;
+    lock_folders();
+    for (v = folders; v; v = v->next)
+        if (v->folder == movies + 1 && !strcmp(v->source, path))
+            break;
+    if (v)
+        v->users++;
+    else if ((v = scan_new_folder(path, err, movies))) {
+        v->users = 1;
+        v->next = folders;
+        folders = v;
+    }
+    unlock_folders();
+    return v;
+}
+
+static void free_volume(gt4_vol *v);
+static gt4_vol *scan_new_folder(const char *path, const char **err, int movies)
 {
     gt4_vol *v = calloc(1, sizeof *v);
     char dir[1400];
     snprintf(dir, sizeof dir, "%s/%s", path, movies ? "movies" : "vol");
     if (!v || !(v->source = malloc(strlen(path) + 1))) {
         *err = "out of memory";
-        gt4_vol_close(v);
+        free_volume(v);
         return NULL;
     }
     strcpy(v->source, path);
+    v->folder = movies + 1;
     vol_entry root = {0};
     root.parent = 0;
     root.node = 1;
-    root.name = malloc(2);
+    root.name = keep_name(v, ".");
     uint32_t next_node = 2;
-    if (!root.name || (strcpy(root.name, "."), !add(v, &root)) || !is_dir(dir) ||
+    if (!root.name || !add(v, &root) || !is_dir(dir) ||
         !scan_folder(v, dir, 1, &next_node)) {
         *err = "not an extracted disc folder (run make assets)";
-        gt4_vol_close(v);
+        free_volume(v);
         return NULL;
     }
+    vol_entry *fit = realloc(v->e, v->n * sizeof *fit);
+    if (fit)
+        v->e = fit, v->cap = v->n;
     return v;
 }
 
@@ -490,9 +549,30 @@ void gt4_vol_close(gt4_vol *v)
 {
     if (!v)
         return;
-    for (size_t i = 0; i < v->n; i++) {
+    if (v->folder) {
+        lock_folders();
+        int last = !--v->users;
+        for (gt4_vol **at = &folders; last && *at; at = &(*at)->next)
+            if (*at == v) {
+                *at = v->next;
+                break;
+            }
+        unlock_folders();
+        if (!last)
+            return;
+    }
+    free_volume(v);
+}
+
+static void free_volume(gt4_vol *v)
+{
+    if (!v)
+        return;
+    for (size_t i = 0; !v->folder && i < v->n; i++)
         free(v->e[i].name);
-        free(v->e[i].file);
+    for (name_block *b = v->names, *next; b; b = next) {
+        next = b->next;
+        free(b);
     }
     free(v->e);
     if (v->f)
@@ -612,8 +692,29 @@ uint8_t *gt4_overlay_read(const char *path, size_t *size)
 /* The disc's own copy. Unchanged from before the mod source existed. */
 static uint8_t *read_entry(gt4_vol *v, const vol_entry *e, size_t *size)
 {
-    if (e->type == 3)
-        return read_host_file(e->file, size);
+    if (e->type == 3) {
+        /* the path, written from its end: its name, then each folder's */
+        char full[1400], *at = full + sizeof full - 1;
+        const char *top = v->folder == 2 ? "movies" : "vol";
+        size_t n;
+        *at = 0;
+        for (const vol_entry *p = e; p != v->e; p = &v->e[p->page]) {
+            n = strlen(p->name);
+            if ((size_t)(at - full) < n + 1)
+                return NULL;
+            at -= n;
+            memcpy(at, p->name, n);
+            *--at = '/';
+        }
+        n = strlen(v->source) + 1 + strlen(top);
+        if ((size_t)(at - full) < n)
+            return NULL;
+        at -= n;
+        memcpy(at, v->source, strlen(v->source));
+        at[strlen(v->source)] = '/';
+        memcpy(at + strlen(v->source) + 1, top, strlen(top));
+        return read_host_file(at, size);
+    }
     uint8_t *out = malloc(e->size ? e->size : 1);
     if (!out)
         return NULL;

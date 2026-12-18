@@ -1,6 +1,7 @@
 /* The physics' sparse guest memory (guest_ram.h). */
 #include "guest_ram.h"
 #include "inflate.h"
+#include "platform/platform.h"
 #include "vol.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +28,8 @@ struct gt4_ram {
     uintptr_t page[GT4_PAGES]; /* biased (guest_ram.h); live in gt4_phys_tab while current */
     chunk *chunks;
     size_t bytes;
-    uint8_t *core;
+    uint8_t *core;     /* CORE.GT4 unpacked, or */
+    plat_file *source; /* <folder>/root/CORE.BIN, the same written by make assets */
     core_record *recs;
     int nrecs;
 };
@@ -76,8 +78,7 @@ void gt4_ram_free(gt4_ram *ram)
     if (gt4_phys_ram == ram)
         gt4_ram_use(NULL);
     drop_pages(ram);
-    free(ram->core);
-    free(ram->recs);
+    gt4_ram_drop_core(ram);
     free(ram);
 }
 
@@ -93,6 +94,9 @@ void gt4_ram_drop_core(gt4_ram *ram)
         return;
     free(ram->core);
     free(ram->recs);
+    if (ram->source)
+        plat_file_close(ram->source);
+    ram->source = NULL;
     ram->core = NULL;
     ram->recs = NULL;
     ram->nrecs = 0;
@@ -116,8 +120,52 @@ size_t gt4_ram_bytes(const gt4_ram *ram)
     return ram ? ram->bytes : 0;
 }
 
+/* The unpacked image beside the packed one: only its record list stays in
+   memory, pages are read as they are first touched. */
+static int open_core_file(gt4_ram *ram, const char *disc)
+{
+    char path[1400];
+    uint8_t h[8];
+    if ((size_t)snprintf(path, sizeof path, "%s/root/CORE.BIN", disc ? disc : "") >= sizeof path)
+        return 0;
+    plat_file *f = plat_file_open(path);
+    if (!f)
+        return 0;
+    uint64_t size = plat_file_size(f);
+    core_record *recs = NULL;
+    int n = 0, cap = 0, ok = plat_file_read_at(f, 0x100, h, 4) == 4 && le32(h) == CORE_MAGIC;
+    for (uint64_t at = CORE_RECORDS; ok && at + 8 <= size;) {
+        if (n == cap) {
+            core_record *grown = realloc(recs, (size_t)(cap = cap ? cap * 2 : 16) * sizeof *grown);
+            if (!grown) {
+                ok = 0;
+                break;
+            }
+            recs = grown;
+        }
+        ok = plat_file_read_at(f, at, h, 8) == 8;
+        core_record r = {le32(h), le32(h + 4), (uint32_t)at + 8};
+        ok = ok && r.size <= size - at - 8 && r.va <= GT4_RAM_SIZE && r.size <= GT4_RAM_SIZE - r.va;
+        recs[n++] = r;
+        at += 8 + (uint64_t)r.size;
+    }
+    if (!ok || !n) {
+        free(recs);
+        plat_file_close(f);
+        return 0;
+    }
+    gt4_ram_drop_core(ram);
+    ram->source = f;
+    ram->recs = recs;
+    ram->nrecs = n;
+    drop_pages(ram);
+    return 1;
+}
+
 int gt4_ram_load_core(gt4_ram *ram, const char *disc, char *msg, size_t len)
 {
+    if (open_core_file(ram, disc))
+        return 1;
     size_t n = 0;
     uint8_t *raw = gt4_disc_read_root(disc, "CORE.GT4", &n), *img;
     uint32_t size;
@@ -147,8 +195,7 @@ int gt4_ram_load_core(gt4_ram *ram, const char *disc, char *msg, size_t len)
         }
         at += sz;
     }
-    free(ram->core);
-    free(ram->recs);
+    gt4_ram_drop_core(ram);
     ram->recs = calloc((size_t)count + 1, sizeof *ram->recs);
     if (!ram->recs) {
         free(img);
@@ -177,8 +224,14 @@ static void fill_page(const gt4_ram *ram, uint32_t page, uint8_t *dst)
     for (int i = 0; i < ram->nrecs; i++) {
         const core_record *r = &ram->recs[i];
         uint32_t a = r->va > lo ? r->va : lo, b = r->va + r->size < hi ? r->va + r->size : hi;
-        if (a < b)
+        if (a >= b)
+            continue;
+        if (ram->core)
             memcpy(dst + (a - lo), ram->core + r->off + (a - r->va), b - a);
+        else if (plat_file_read_at(ram->source, r->off + (a - r->va), dst + (a - lo), b - a) != b - a) {
+            fprintf(stderr, "guest RAM: cannot read CORE.BIN\n");
+            abort();
+        }
     }
 }
 

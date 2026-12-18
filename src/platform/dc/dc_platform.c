@@ -30,11 +30,6 @@ int video_read_texture(const plat_texture *texture, uint8_t *rgba)
     (void)texture, (void)rgba;
     return 0;
 }
-void video_texture_dimensions(const plat_texture *texture, int *width, int *height)
-{
-    (void)texture;
-    *width = *height = 0;
-}
 float video_read_depth(int x, int y)
 {
     (void)x, (void)y;

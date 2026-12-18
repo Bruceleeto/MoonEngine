@@ -211,6 +211,7 @@ DC_SRC := $(DC_APP) $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) \
   src/platform/sdl/frame_profile.c src/platform/sdl/screen_setting.c \
   src/platform/sdl/license_scene.c src/platform/sdl/race_lights.c \
   src/platform/dc/dc_render.c \
+  src/platform/dc/dc_video.c src/platform/dc/dc_input.c \
   src/platform/dc/dc_platform.c src/platform/dc/dc_stubs.c \
   $(GEN)/moon_logo.c $(GEN)/wall_media_embedded.c
 # make dc-race: the drawn race test (main_dc.c, no menus) -> MoonEngine_race.elf
@@ -317,13 +318,19 @@ DISC ?= $(shell ls disc/*.iso 2>/dev/null | head -n 1)
 # (git-ignored): pc/vol, pc/movies, pc/root. The game runs from that folder;
 # later conversion steps write there too.
 PC ?= pc
+
+# the player's folders: dcload cannot make them
+MoonEngine.elf: | $(PC)/user/saves/replays
+$(PC)/user/saves/replays:
+	@mkdir -p $(PC)/user/saves/replays $(PC)/user/mods $(PC)/user/Music
+
 EXTRACT := $(BUILD)/gt4_extract
 $(EXTRACT): $(OBJ)/tools/assets/gt4_extract.o $(BENCH_LIB)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) -o $@ $< $(BENCH_LIB) -lm -pthread
 
 assets: $(PC)/.extracted
-$(PC)/.extracted: $(EXTRACT)
+$(PC)/.extracted: | $(EXTRACT) # not again for every change to the code
 	$(if $(DISC),,$(error no disc image: put the .iso in disc/ or pass DISC=<iso>))
 	$(EXTRACT) "$(DISC)" $(PC)
 	@touch $@
@@ -337,7 +344,10 @@ DCMESH := $(BUILD)/gt4_dcmesh
 $(DCMESH): $(OBJ)/tools/assets/gt4_dcmesh.o $(OBJ)/src/platform/sdl/car_model.o $(BENCH_LIB)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) -o $@ $(filter %.o,$^) $(BENCH_LIB) -lm -pthread
-assets: $(DC_COURSES:%=$(PC)/dc/crs/%.dcm) $(PC)/dc/car/.field
+assets: $(DC_COURSES:%=$(PC)/dc/crs/%.dcm) $(PC)/dc/car/.field $(PC)/root/CORE.BIN
+# CORE.GT4 unpacked: guest_ram.c reads it page by page instead of keeping 6 MB
+$(PC)/root/CORE.BIN: $(PC)/.extracted | $(DCMESH)
+	$(DCMESH) $(PC) --core $@
 # the default field's cars (src/core/race_default_field.h, the PC game's
 # --race-course field and the Dreamcast race): pc/dc/car/<label>.dcm
 $(PC)/dc/car/.field: $(DCMESH) $(PC)/.extracted src/core/race_default_field.h

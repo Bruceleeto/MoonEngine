@@ -111,6 +111,18 @@ uint8_t *gt4_glyph_sdf_presented(const uint8_t *rgba, int w, int h, int scale, i
 {
     if (!rgba || w <= 0 || h <= 0 || scale < 1)
         return NULL;
+#ifdef MOON_DC
+    /* No glyph shader: the disc's coverage as alpha, at its own size. */
+    (void)progress, (void)user;
+    uint8_t *plain = malloc((size_t)w * h * 4);
+    for (int i = 0; plain && i < w * h; i++) {
+        memset(plain + i * 4, 255, 3);
+        plain[i * 4 + 3] = (uint8_t)(coverage(rgba, w, h, i % w, i / w) * 255 + .5f);
+    }
+    *out_w = w;
+    *out_h = h;
+    return plain;
+#endif
     int ow = w * scale, oh = h * scale;
     size_t n = (size_t)ow * oh;
     uint8_t *out = malloc(n * 4), *inside = malloc(n), *outside = malloc(n);
