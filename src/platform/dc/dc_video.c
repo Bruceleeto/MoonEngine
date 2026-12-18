@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "dc_prof.h"
 #include "platform/platform.h"
 #include "plat_sdl.h"
 #include "video_gl.h"
@@ -106,6 +107,7 @@ int plat_video_init(const plat_video_desc *desc)
     compile(&solid_hdr, NULL, 0);
     ready = 1;
     layout_view();
+    dc_prof_init();
     printf("video: PVR, %u KB for textures\n", (unsigned)(pvr_mem_available() / 1024));
     return 0;
 }
@@ -121,7 +123,7 @@ void plat_video_begin_frame(void)
 {
     if (!ready || in_frame)
         return;
-    pvr_wait_ready();
+    SWP_VOID(SWP_GPU_FENCE, pvr_wait_ready());
     pvr_scene_begin();
     last_hdr = NULL;
     clip_on = 0;
@@ -159,7 +161,7 @@ void dc_video_scene(void)
    <keycode>", in order, from the first frame; shots go to
    /pc/shots/menu_<count>.ppm, "<ms> wait <page>" waits for a page and counts
    the times after it from there (ms only names it), "<ms> until <page>" also
-   presses Return every <ms> until then, "<ms> quit" leaves, "<ms> heap" lists the heap (MEMTRACE=1). No file, no effect. */
+   presses Return every <ms> until then, "<ms> quit" leaves, "<ms> heap" lists the heap (MEMTRACE=1), "<ms> prof" shows or hides the profiler. No file, no effect. */
 static char page[32];
 void dc_video_page(const char *name)
 {
@@ -211,6 +213,8 @@ static void run_script(void)
         plat_inject_key(key);
     else if (!strcmp(what, "quit"))
         exit(0);
+    else if (!strcmp(what, "prof"))
+        dc_prof_toggle();
     else if (!strcmp(what, "heap")) {
         if (dc_memtrace_dump)
             dc_memtrace_dump();
@@ -252,14 +256,16 @@ void plat_video_end_frame(void)
     if (!in_frame)
         return;
     open_2d();
+    dc_prof_draw();
     pvr_list_finish();
     vertex_bytes = dc_render_sent * 32;
     dc_render_sent = 0;
     if (vertex_bytes > vertex_most)
         vertex_most = vertex_bytes;
-    pvr_scene_finish();
+    SWP_VOID(SWP_SWAP, pvr_scene_finish());
     in_frame = 0;
     frames_presented++;
+    dc_prof_frame();
     run_script();
 }
 
@@ -575,6 +581,19 @@ static int evict(void)
     return oldest != NULL;
 }
 
+/* what the 2D's textures take, shared ones once */
+unsigned dc_video_vram(void)
+{
+    unsigned sum = 0;
+    for (const plat_texture *t = live; t; t = t->next) {
+        const plat_texture *o = live;
+        while (o != t && o->vram != t->vram)
+            o = o->next;
+        sum += t->vram && o == t ? (unsigned)t->bytes : 0;
+    }
+    return sum;
+}
+
 int dc_video_evict(void)
 {
     return evict();
@@ -584,7 +603,7 @@ static pvr_ptr_t find_vram(size_t bytes)
 {
     for (;;) {
         pvr_ptr_t at = pvr_mem_available() >= bytes ? pvr_mem_malloc(bytes) : NULL;
-        if (at || !evict())
+        if (at || (!evict() && !dc_render_evict())) /* the menus' own first */
             return at;
     }
 }
@@ -831,6 +850,7 @@ static void emit(const corner *p, int last)
     v.argb = c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2];
     v.oargb = 0;
     pvr_prim(&v, sizeof v);
+    dc_prof_count[DCP_VERTS_2D]++;
 }
 
 /* Cuts a convex polygon by one side of the clip rectangle. */

@@ -107,6 +107,13 @@ renderer, and an offline asset converter.
   on it, before Flycast. The Arcade menu is closed while a race runs
   (`menu_arcade_park`): race from the menus 21 MB of heap, 28 at worst on the
   way back.
+- Dreamcast profiler (`dc_prof.c`, from iortcw): d-pad down twice, quickly, or
+  a scripted `<ms> prof`. Frame graph, time by section, vertices and texture
+  loads, RAM (and how far over 16 MB) and VRAM. Sections are the `SWP_` marks
+  (`platform/switch_profile.h`, nothing on the PC); they nest, each counts only
+  its own time. The clock is KOS's timer: Flycast has no performance counters.
+  First look, Tsukuba in Flycast: drawing cars 65% of the frame, track 14-18%,
+  physics about 15%.
 - Menu tests without a hand on the pad: `pc/shots/menu.txt` with lines
   `<ms> shot`, `<ms> key <keycode>`, `<ms> quit`, `0 wait <page>` (a page as the log
   names it, or `race`; later times count from there), `<ms> until <page>`
@@ -180,9 +187,14 @@ speed, and audio last.
   is the game's course file without its models, for the HUD and the physics
   (`gt4_vol_read_course`). Leaving a race frees its course before the menu
   loads (`race_game_drop_view`). Tightest: nurburgring, 28.0 of 29.4 MB.
-- Textures that do not fit in VRAM: ss_shibuya 134, assisi 55, infineon 28,
-  hongkong 7, montecarlo 4. In any race the HUD's and pause menu's images may
-  not fit either (Tsukuba: 3 KB free).
+- Course textures stream (`tex_need`, `dc_render.c`): where they and the HUD do
+  not all fit, the course keeps copies in main RAM (Assisi +2.5 MB) and each
+  goes into VRAM when drawn, the longest undrawn out; `close_gaps` repacks them
+  as a frame begins when free VRAM is only in pieces. Nothing is shrunk (the
+  user's wish). `DCSIM_TOUR=3 build/dcsim/MoonEngine` flies a lap and counts
+  textures left out: 0 on 91 courses; the 4 testcourse_<n>m hang the tour.
+  KOS's "texture heap probably corrupted" only means that a malloc found no
+  room. ss_* are Photo Travel places, not races; ss_shibuya does not fit yet.
 - Menus: every project's Root page opened one by one without a crash, GT mode's
   too; setting and photo_shoot need a garage car (the PC refuses as well) and
   are untested, as is a whole career (buy, tune, race, save).
@@ -215,6 +227,18 @@ speed, and audio last.
   finds its two nearest by projecting onto the line and draws its reflection
   strips once per map, weighted, so they fade instead of popping. Wheels:
   nearest map only. Not the PC's way (six views a frame).
+- Dreamcast car textures look banded and blotchy (the user's find: the F-150
+  Lightning's blue paint in the arcade car select; the showroom's backdrop
+  too). Suspected, not confirmed: the format. `gt4_dcmesh` sends everything
+  through pvrtex as VQ over 16-bit colour (565, 1555 or 4444 as pvrtex picks;
+  that truck: 25/17/11 of 53), which is 4-6 bits a channel plus block
+  errors. Try palettes: 8-bit texels with ARGB8888 entries (the PVR is already
+  set to them, `dc_video.c`), close to what the PS2 used. Compare one car
+  first: VQ now, 16-bit without VQ, PAL8; that tells banding from VQ damage.
+  Limits: 1024 palette entries in all, shared with the fonts' 4-bit banks, so
+  four 256-colour palettes at most: share one per car, or keep PAL for paint
+  and smooth gradients. PAL8 is 1 byte a texel, about 4x VQ (256x256: 64 KB
+  against 18). Don't shrink textures to pay for it.
 - Dreamcast kerbs fade to grey in the distance: mipmaps chosen too early,
   suspected, not confirmed; `mipmap_bias` in `strip_header` is the knob. The road's sheen
   (`course_sheen`) and blurred wheel textures are not drawn.

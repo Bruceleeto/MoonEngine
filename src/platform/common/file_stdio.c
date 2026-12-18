@@ -138,9 +138,9 @@ size_t plat_file_read_at(plat_file *f, uint64_t offset, void *dst, size_t n)
     SWP_POP();
     return read;
 #else
-    if (offset > f->size || SEEK64(f->fp, offset))
+    if (offset > f->size)
         return 0;
-    return fread(dst, 1, n, f->fp);
+    return SWP_VALUE(SWP_DISC, SEEK64(f->fp, offset) ? (size_t)0 : fread(dst, 1, n, f->fp));
 #endif
 }
 

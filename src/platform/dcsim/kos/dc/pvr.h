@@ -51,6 +51,7 @@ pvr_ptr_t pvr_mem_malloc(size_t n);
 void pvr_mem_free(pvr_ptr_t p);
 size_t pvr_mem_available(void);
 int pvr_wait_ready(void);
+int pvr_wait_render_done(void);
 void pvr_scene_begin(void);
 int pvr_scene_finish(void);
 int pvr_get_stats(pvr_stats_t *s);

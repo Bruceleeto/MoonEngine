@@ -61,6 +61,9 @@ void dc_render_show_car(const dc_course *model, const r3d_lights *lit, const flo
                         const float rot[9], dc_course *const rooms[4], const float weight[4],
                         const float way[3], float cast, float contact);
 void dc_render_translucent(void);
+/* textures put into VRAM while drawing, their bytes, and those that found no room */
+extern unsigned dc_tex_swaps, dc_tex_bytes, dc_tex_fails, dc_tex_packs;
+int dc_render_evict(void); /* frees the VRAM of a course texture out of view; 0: none */
 void dc_video_scene(void); /* dc_video.c */
 /* vertices and headers sent since it was last set to 0 */
 extern unsigned dc_render_sent;

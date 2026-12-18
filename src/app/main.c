@@ -8940,7 +8940,7 @@ int main(int argc, char **argv)
             if (race_game_fail_active(game))
                 race_game_draw_fail(game, elapsed);
             else
-                race_game_draw_hud(game, elapsed);
+                SWP_VOID(SWP_HUD, race_game_draw_hud(game, elapsed));
         }
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
         if (race_graphics_swap && driving != 2) { /* the race is over: back to the player's */

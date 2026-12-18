@@ -29,6 +29,18 @@ enum swp_stage {
     SWP_GPU_ACQUIRE,
     SWP_GPU_COPY,
     SWP_GPU_DATE,
+    /* the Dreamcast's (dc_prof.c) */
+    SWP_RACE,
+    SWP_AI,
+    SWP_WALLS,
+    SWP_GROUND,
+    SWP_CHASSIS,
+    SWP_HUD,
+    SWP_COURSE,
+    SWP_CARS,
+    SWP_SHADOWS,
+    SWP_TEXTURES,
+    SWP_PROFILER,
     SWP_STAGE_COUNT
 };
 
@@ -72,6 +84,31 @@ void swp_asset_status(int ready);
 #define SWP_LOAD_BEGIN(name) swp_load_begin(name)
 #define SWP_LOAD_END() swp_load_end()
 #define SWP_READY(ready) swp_ready(ready)
+#elif defined(MOON_DC)
+/* the overlay's sections (src/platform/dc/dc_prof.h) */
+void swp_push(enum swp_stage stage);
+void swp_pop(void);
+#define SWP_PUSH(stage) swp_push(stage)
+#define SWP_POP() swp_pop()
+#define SWP_VOID(stage, expression)                                                                \
+    do {                                                                                           \
+        swp_push(stage);                                                                           \
+        expression;                                                                                \
+        swp_pop();                                                                                 \
+    } while (0)
+#define SWP_VALUE(stage, expression)                                                               \
+    ({                                                                                             \
+        swp_push(stage);                                                                           \
+        __auto_type swp_result = (expression);                                                     \
+        swp_pop();                                                                                 \
+        swp_result;                                                                                \
+    })
+#define SWP_CONTEXT(project, page, course, car, driving) ((void)0)
+#define SWP_FRAME(w, h) ((void)0)
+#define SWP_LOAD_BEGIN(name) swp_push(SWP_LOADING)
+#define SWP_LOAD_END() swp_pop()
+#define SWP_READY(ready) ((void)0)
+#define SWP_ASSET_DRAW(expression) (expression)
 #else
 #define SWP_PUSH(stage) ((void)0)
 #define SWP_POP() ((void)0)

@@ -7,6 +7,7 @@
 #include "car.h"
 #include "fields_conductor.h"
 #include "race_run.h"
+#include "platform/switch_profile.h"
 
 #define K(bits) gt4_f32(bits)
 
@@ -123,7 +124,9 @@ void gt4_step(uint32_t c, int replay, uint32_t buf)
         })
     }
     EACH(gt4_car_engine_update(car))
+    SWP_PUSH(SWP_AI);
     EACH(gt4_car_driver(car, buf))
+    SWP_POP();
     EACH(gt4_car_idle_count(car))
     EACH(gt4_car_steer_geometry(car))
     EACH(gt4_car_slip(car))
@@ -143,18 +146,24 @@ void gt4_step(uint32_t c, int replay, uint32_t buf)
                 GT4_U8(car + CAR_FIELD_UNK_734) ^= 2;
         }
     })
+    SWP_PUSH(SWP_WALLS);
     if (!replay)
         session_call(c, 0x68, (uint32_t)ncars(c), 0); /* walls */
     else
         gt4_walls(c, 1);
+    SWP_POP();
     if (!replay)
         gt4_cars_nearby(c);
         gt4_phantom_sight(c);
     EACH(gt4_car_active_aero(car))
     EACH(gt4_car_wheel_setup(car))
+    SWP_PUSH(SWP_GROUND);
     EACH(gt4_car_ground_query(car))
     EACH(gt4_car_ground_info(car))
+    SWP_POP();
+    SWP_PUSH(SWP_CHASSIS);
     EACH(gt4_car_chassis(car))
+    SWP_POP();
     EACH(gt4_car_tyre_wear(car))
     EACH(gt4_car_race_end(car))
     EACH(gt4_car_wheel_noise(car))

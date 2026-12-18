@@ -213,6 +213,16 @@ struct mallinfo __wrap_mallinfo(void)
     return out;
 }
 
+/* for the profiler (dc_prof.c) */
+void dcsim_memory(unsigned *all, unsigned *program, unsigned *spare)
+{
+    *all = (unsigned)env("DCSIM_MEGS", 32) << 20;
+    *program = DCSIM_HEAP_START - 0x8c000000u;
+    pthread_mutex_lock(&lock);
+    *spare = (unsigned)(mem_top - sbrk_at) + (unsigned)dl_mallinfo().fordblks;
+    pthread_mutex_unlock(&lock);
+}
+
 /* ---- texture memory: first fit, in 32-byte steps -------------------------- */
 
 static struct {
@@ -303,6 +313,10 @@ void thd_pass(void)
     sched_yield();
 }
 int pvr_wait_ready(void)
+{
+    return 0;
+}
+int pvr_wait_render_done(void)
 {
     return 0;
 }

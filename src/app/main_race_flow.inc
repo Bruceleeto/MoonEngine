@@ -345,7 +345,7 @@ static int update_and_draw_race(app_race_flow *flow, double elapsed, int *car_re
     }
     if (!bench_freeze) {
         uint64_t cpu_update_start = moon_cpu_profile_on ? plat_time_ns() : 0;
-        race_game_update(flow->game, elapsed);
+        SWP_VOID(SWP_RACE, race_game_update(flow->game, elapsed));
         if (cpu_update_start)
             moon_cpu_update_ns_total += plat_time_ns() - cpu_update_start;
     }

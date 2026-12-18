@@ -7,6 +7,7 @@
  * pixel); the frame's sets are queued and each list drawn once.
  */
 #include "../sdl/race_lights.h"
+#include "dc_prof.h"
 #include "dc_render.h"
 #include "dcm.h"
 #include "course.h"
@@ -30,6 +31,12 @@ typedef struct {
     uint16_t w, h;
     uint8_t mip, nvar, clamp;
     uint32_t mode2_size, mode3; /* the .dt's size bits and format word */
+    /* Its texels in main RAM, for a course whose textures come and go in
+       VRAM; own: the first texture of the file with the same texels, which
+       holds them (and the VRAM) for all of them. */
+    uint8_t *data;
+    uint32_t bytes, early, hash;
+    int own, used; /* used: the frame it was last drawn in, the owner's */
     struct {
         uint16_t key;    /* pass | src << 2 | dst << 5 | cull << 8, + 1 */
         pvr_poly_hdr_t hdr;
@@ -161,7 +168,123 @@ static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst,
     return h;
 }
 
+/* ---- textures in and out of VRAM ------------------------------------------- */
+
+static dc_course *streamed; /* the course with copies of its textures */
+static int frame_no;
+unsigned dc_tex_swaps, dc_tex_bytes, dc_tex_fails, dc_tex_packs;
+static int gaps;      /* 1: a texture found only gaps too small, 2: and had to be left out */
+static int packed_at; /* the frame they were last closed up in */
+
+static void tex_at(dc_course *c, dc_tex *o, pvr_ptr_t vram)
+{
+    for (int i = o->own; i < c->ntex; i++) {
+        dc_tex *x = &c->tex[i];
+        if (x->own != o->own)
+            continue;
+        x->vram = vram;
+        x->nvar = 0; /* its headers name the old place */
+        x->mode3 = (x->mode3 & 0xFC000000u) |
+                   (0x1ffffffu & (uint32_t)(((uintptr_t)vram - x->early) >> 3));
+    }
+}
+
+/* Takes the course texture longest undrawn out of VRAM; the PVR may still
+   read those of the last frames. */
+int dc_render_evict(void)
+{
+    dc_tex *oldest = NULL;
+    for (int i = 0; streamed && i < streamed->ntex; i++) {
+        dc_tex *x = &streamed->tex[i];
+        if (x->own == i && x->vram && x->data && x->used < frame_no - 3 &&
+            (!oldest || x->used < oldest->used))
+            oldest = x;
+    }
+    if (!oldest)
+        return 0;
+    pvr_mem_free(oldest->vram);
+    tex_at(streamed, oldest, NULL);
+    return 1;
+}
+
+/* Closes the gaps between the course's textures: all out, then those of the
+   last frames back in, the large ones first. Only as a frame begins; the PVR
+   must be done with the frame before. */
+static void close_gaps(void)
+{
+    dc_course *c = streamed;
+    if (!c || !gaps || frame_no - packed_at < (gaps == 2 ? 10 : 60))
+        return;
+    gaps = 0;
+    packed_at = frame_no;
+    dc_tex_packs++;
+    pvr_wait_render_done();
+    for (int i = 0; i < c->ntex; i++)
+        if (c->tex[i].own == i && c->tex[i].vram && c->tex[i].data) {
+            pvr_mem_free(c->tex[i].vram);
+            tex_at(c, &c->tex[i], NULL);
+        }
+    for (uint32_t below = UINT32_MAX; below;) {
+        uint32_t size = 0;
+        for (int i = 0; i < c->ntex; i++)
+            if (c->tex[i].own == i && c->tex[i].data && c->tex[i].bytes < below &&
+                c->tex[i].bytes > size)
+                size = c->tex[i].bytes;
+        for (int i = 0; size && i < c->ntex; i++) {
+            dc_tex *x = &c->tex[i];
+            if (x->own != i || !x->data || x->bytes != size || x->used < frame_no - 2)
+                continue;
+            pvr_ptr_t at = pvr_mem_available() >= size ? pvr_mem_malloc(size) : NULL;
+            if (at) {
+                pvr_txr_load(x->data, at, size);
+                tex_at(c, x, at);
+            }
+        }
+        below = size;
+    }
+}
+
+/* about to be drawn: 1 if it is in VRAM, put there now if need be */
+static int tex_need(const dc_course *c, dc_tex *t)
+{
+    dc_tex *o = &c->tex[t->own];
+    o->used = frame_no;
+    if (t->vram || !o->data || c != streamed)
+        return t->vram != NULL;
+    for (;;) {
+        pvr_ptr_t at = pvr_mem_available() >= o->bytes ? pvr_mem_malloc(o->bytes) : NULL;
+        if (at) {
+            SWP_VOID(SWP_TEXTURES, pvr_txr_load(o->data, at, o->bytes));
+            tex_at(streamed, o, at);
+            dc_prof_count[DCP_TEX_LOADS]++;
+            dc_prof_count[DCP_TEX_KB] += o->bytes;
+            dc_tex_swaps++;
+            dc_tex_bytes += o->bytes;
+            return 1;
+        }
+        int split = pvr_mem_available() >= o->bytes;
+        if (split && !gaps)
+            gaps = 1;
+        if (!(dc_video_evict && dc_video_evict()) && !dc_render_evict()) {
+            if (split)
+                gaps = 2;
+            dc_tex_fails++;
+            dc_prof_count[DCP_TEX_LEFT_OUT]++;
+            return 0;
+        }
+    }
+}
+
 /* ---- loading -------------------------------------------------------------- */
+
+/* newlib reads 1 KB at a time, each a trip to the PC or the disc */
+static FILE *open_file(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (f)
+        setvbuf(f, NULL, _IOFBF, 32 * 1024);
+    return f;
+}
 
 static int read_all(FILE *f, void *p, size_t n)
 {
@@ -172,9 +295,14 @@ void dc_course_free(dc_course *c)
 {
     if (!c)
         return;
+    if (streamed == c)
+        streamed = NULL, gaps = 0;
     for (int i = 0; i < c->ntex; i++)
-        if (c->tex[i].vram)
-            pvr_mem_free(c->tex[i].vram);
+        if (c->tex[i].own == i) {
+            if (c->tex[i].vram)
+                pvr_mem_free(c->tex[i].vram);
+            free(c->tex[i].data);
+        }
     free(c->tex);
     gt4_course_surface_free(c->surface);
     free(c->lamps);
@@ -197,7 +325,7 @@ void dc_course_free(dc_course *c)
 int dc_course_time_zone(const char *path)
 {
     dcm_header h;
-    FILE *f = fopen(path, "rb");
+    FILE *f = open_file(path);
     int ok = f && read_all(f, &h, sizeof h) && (h.magic == DCM_MAGIC || h.magic == DCM_PACKED);
     if (f)
         fclose(f);
@@ -218,7 +346,7 @@ static void paint_open(paint_file *p, const char *path, int zone, int colour)
     dcm_paints h;
     uint32_t at = 0;
     memset(p, 0, sizeof *p);
-    FILE *f = fopen(path, "rb");
+    FILE *f = open_file(path);
     if (!f)
         return; /* one colour */
     if (!read_all(f, &h, sizeof h) || h.magic != DCM_PAINT_MAGIC || !h.colours || h.colours > 128 ||
@@ -301,7 +429,7 @@ static dc_course *load(const char *path, const paint_file *paint)
 {
     long paint_at = paint ? ftell(paint->f) : 0; /* past its texture list */
     unsigned next = 0;
-    FILE *f = fopen(path, "rb");
+    FILE *f = open_file(path);
     dc_course *c = f ? calloc(1, sizeof *c) : NULL;
     dcm_header h;
     if (!c || !read_all(f, &h, sizeof h) || (h.magic != DCM_MAGIC && h.magic != DCM_PACKED) || h.ntex > 65535 ||
@@ -322,6 +450,8 @@ static dc_course *load(const char *path, const paint_file *paint)
     size_t dt_cap = 0;
     if (!c->tex)
         goto fail;
+    for (int i = 0; i < c->ntex; i++)
+        c->tex[i].own = i;
     for (int i = 0; i < c->ntex; i++) {
         dcm_texture t;
         FILE *from = f;
@@ -357,28 +487,56 @@ static dc_course *load(const char *path, const paint_file *paint)
         /* keep some VRAM back: the HUD's fonts load after the course */
         if (head >= t.size)
             continue;
-        for (;;) {
-            if (pvr_mem_available() > bytes + 576 * 1024 && (x->vram = pvr_mem_malloc(bytes)))
-                break;
-            if (!dc_video_evict || !dc_video_evict())
-                break;
+        x->bytes = (uint32_t)bytes;
+        x->used = frame_no - 10;
+        x->hash = 2166136261u;
+        for (size_t k = 0; k < bytes; k++)
+            x->hash = (x->hash ^ dt[head + k]) * 16777619u;
+        if (h.magic == DCM_PACKED) { /* kept until it is known whether all fit */
+            for (int k = 0; k < i && x->own == i; k++)
+                if (c->tex[k].own == k && c->tex[k].hash == x->hash && c->tex[k].bytes == bytes &&
+                    c->tex[k].data && !memcmp(c->tex[k].data, dt + head, bytes))
+                    x->own = k;
+            if (x->own == i && (x->data = malloc(bytes)))
+                memcpy(x->data, dt + head, bytes);
         }
-        if (!x->vram)
-            continue;
-        pvr_txr_load(dt + head, x->vram, bytes);
         /* size and format from the .dt (fDtSetTAParameters); a VQ codebook
            smaller than 256 entries starts the texture early */
-        uintptr_t addr = (uintptr_t)x->vram;
-        if (vq)
-            addr = addr - 2048 + ((size_t)dt[10] + 1) * 8;
+        x->early = vq ? (uint32_t)(2048 - ((size_t)dt[10] + 1) * 8) : 0;
         x->w = t.w;
         x->h = t.h;
         x->mip = (uint8_t)mip;
         x->clamp = (uint8_t)t.clamp;
         x->mode2_size = pvr_type & 0x3Fu;
-        x->mode3 = (pvr_type & 0xFC000000u) | (0x1ffffffu & (uint32_t)(addr >> 3));
+        x->mode3 = pvr_type & 0xFC000000u;
+        if (x->own != i) {
+            x->vram = c->tex[x->own].vram;
+        } else {
+            for (;;) {
+                if (pvr_mem_available() > bytes + 576 * 1024 && (x->vram = pvr_mem_malloc(bytes)))
+                    break;
+                if (!dc_video_evict || !dc_video_evict())
+                    break;
+            }
+            if (x->vram)
+                pvr_txr_load(dt + head, x->vram, bytes);
+        }
+        if (x->vram)
+            x->mode3 |= 0x1ffffffu & (uint32_t)(((uintptr_t)x->vram - x->early) >> 3);
     }
     free(dt);
+    if (h.magic == DCM_PACKED) {
+        /* all in, and room for the HUD and the pause menu: no copies needed */
+        int fits = pvr_mem_available() > 1200 * 1024;
+        for (int i = 0; i < c->ntex; i++)
+            fits = fits && c->tex[i].vram;
+        for (int i = 0; fits && i < c->ntex; i++) {
+            free(c->tex[i].data);
+            c->tex[i].data = NULL;
+        }
+        if (!fits)
+            streamed = c;
+    }
     c->ncam = (int)h.ncam;
     memcpy(c->cam_point, h.cam_point, sizeof c->cam_point);
     c->light = h.light;
@@ -473,6 +631,7 @@ unsigned dc_render_sent;
 static void flush(void)
 {
     dc_render_sent += (unsigned)nbatch;
+    dc_prof_count[DCP_VERTS_3D] += (unsigned)nbatch;
     if (nbatch)
         pvr_prim(batch, (size_t)nbatch * sizeof *batch);
     nbatch = 0;
@@ -750,6 +909,8 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                     else
                         light_vertex(&sv[j], d->nrm[g->first_vert + at + j], k, light);
             }
+            if (t && !env)
+                tex_need(c, t);
             if (t && !t->vram) /* not in VRAM: its average colour, modulated */
                 for (int j = 0; j < n; j++) {
                     uint32_t a = sv[j].argb, b = t->tint;
@@ -865,6 +1026,8 @@ void dc_render_begin(const dc_cam *cam, dc_stats *stats)
         sky_m[k * 4 + 3] = 0;
     }
     nqueue = nlights = 0;
+    frame_no++;
+    SWP_VOID(SWP_TEXTURES, close_gaps());
     fog_near = 0;
     dc_render_viewport(320, 240);
 }
@@ -895,7 +1058,7 @@ void dc_render_course(const dc_course *c)
     if (!c)
         return;
     for (int i = 0; i < c->ntex; i++)
-        st->tex_missing += !c->tex[i].vram;
+        st->tex_missing += !c->tex[i].vram && !c->tex[c->tex[i].own].data;
     /* the sky dome (40 m) behind everything, then the rest with its depth
        scaled up past it (the GL renderer clears depth) */
     if (c->sight.data) { /* the models authored for where the eye is */
@@ -926,7 +1089,7 @@ static int road_under(const dc_course *crs, const float pos[3])
 static void add_env(model_light *l, const dc_course *crs, float weight)
 {
     int env = crs ? crs->light.env_tex : -1;
-    if (env < 0 || env >= crs->ntex || !crs->tex[env].vram || l->nenv == 4 || weight <= 0)
+    if (env < 0 || env >= crs->ntex || !tex_need(crs, &crs->tex[env]) || l->nenv == 4 || weight <= 0)
         return;
     memcpy(l->env_color, crs->light.env_color, sizeof l->env_color);
     l->env[l->nenv] = &crs->tex[env];
@@ -1113,7 +1276,7 @@ int dc_course_missing(const dc_course *c)
 {
     int n = 0;
     for (int i = 0; c && i < c->ntex; i++)
-        n += !c->tex[i].vram;
+        n += !c->tex[i].vram && !c->tex[c->tex[i].own].data;
     return n;
 }
 
@@ -1137,9 +1300,11 @@ static void draw_pass(int pass)
         if (flat != flat_z)
             header_again();
         flat_z = flat;
+        swp_push(queue[i].is_shadow ? SWP_SHADOWS : queue[i].light >= 0 ? SWP_CARS : SWP_COURSE);
         draw_set(queue[i].c, queue[i].d, queue[i].m, pass,
                  queue[i].light >= 0 ? &lights[queue[i].light] : NULL,
                  queue[i].is_shadow ? queue[i].shadow : NULL);
+        swp_pop();
     }
     flush();
     flat_z = 0;

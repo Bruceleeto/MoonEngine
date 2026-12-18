@@ -347,6 +347,54 @@ int race_view_car_draws(void)
 
 /* ---- drawing -------------------------------------------------------------- */
 
+#ifdef MOON_DCSIM
+/* DCSIM_TOUR=<metres a frame>: the camera goes once round the driving line and
+   the program ends with what the lap took. */
+static int tour(const gt4_course *road, dc_cam *cam, float step)
+{
+    static int at;
+    static float along;
+    static const float ahead = 12;
+    float p[2][3];
+    for (int k = 0; k < 2; k++) {
+        float left = along + (k ? ahead : 0);
+        int i = at;
+        for (;; i++) {
+            float a[3], b[3], d = 0;
+            if (i + 1 >= road->path_count)
+                return 0;
+            memcpy(a, road->data + road->path + (size_t)i * 16, 12);
+            memcpy(b, road->data + road->path + (size_t)(i + 1) * 16, 12);
+            for (int j = 0; j < 3; j++)
+                d += (b[j] - a[j]) * (b[j] - a[j]);
+            d = sqrtf(d);
+            if (left < d) {
+                for (int j = 0; j < 3; j++)
+                    p[k][j] = a[j] + (b[j] - a[j]) * left / d;
+                break;
+            }
+            left -= d;
+            if (!k) {
+                at = i + 1;
+                along = left;
+            }
+        }
+    }
+    along += step;
+    float f[3] = {p[1][0] - p[0][0], 0, p[1][2] - p[0][2]}, n = sqrtf(f[0] * f[0] + f[2] * f[2]);
+    if (n < .01f)
+        return 1;
+    /* the chase view's height and lens, level */
+    memset(cam, 0, sizeof *cam);
+    cam->eye[0] = p[0][0], cam->eye[1] = p[0][1] + 1.6f, cam->eye[2] = p[0][2];
+    cam->f[0] = f[0] / n, cam->f[2] = f[2] / n;
+    cam->u[1] = 1;
+    cam->r[0] = -cam->f[2], cam->r[2] = cam->f[0];
+    cam->focal = cam->focal_y = 520;
+    return 1;
+}
+#endif
+
 static int draw_scene(race_view *v, int cars)
 {
     if (!v || !v->course)
@@ -374,6 +422,19 @@ static int draw_scene(race_view *v, int cars)
         return 0;
     }
     dc_stats stats;
+#ifdef MOON_DCSIM
+    static float step = -1;
+    static unsigned frames, most, most_bytes, bad, verts, swaps;
+    if (step < 0)
+        step = getenv("DCSIM_TOUR") ? (float)atof(getenv("DCSIM_TOUR")) : 0;
+    if (step > 0 && road && !tour(road, &cam, step)) {
+        printf("TOUR %s: %u frames, %u textures swapped in, at most %u (%u KB) in a frame; "
+               "%u frames short of a texture; gaps closed %u times; at most %u vertices\n",
+               v->course_name, frames, swaps, most, most_bytes >> 10, bad, dc_tex_packs, verts);
+        exit(0);
+    }
+    dc_tex_swaps = dc_tex_bytes = dc_tex_fails = 0;
+#endif
     dc_render_begin(&cam, &stats);
     dc_render_course(v->course);
     last_draws = 0;
@@ -389,6 +450,15 @@ static int draw_scene(race_view *v, int cars)
         last_draws++;
     }
     dc_render_lists();
+#ifdef MOON_DCSIM
+    if (frames++ > 2) { /* the first ones fill it */
+        swaps += dc_tex_swaps;
+        most = dc_tex_swaps > most ? dc_tex_swaps : most;
+        most_bytes = dc_tex_bytes > most_bytes ? dc_tex_bytes : most_bytes;
+        bad += dc_tex_fails > 0;
+        verts = stats.verts > verts ? stats.verts : verts;
+    }
+#endif
     return 1;
 }
 

@@ -11,6 +11,7 @@
 #include "pad_config.h"
 #include "plat_sdl.h"
 #include "platform/platform.h"
+#include "platform/switch_profile.h"
 
 uint64_t plat_time_ns(void)
 {
@@ -18,10 +19,12 @@ uint64_t plat_time_ns(void)
 }
 void plat_sleep_ms(uint32_t ms)
 {
+    SWP_PUSH(SWP_IDLE);
     if (ms)
         thd_sleep(ms);
     else
         thd_pass();
+    SWP_POP();
 }
 
 static const cont_state_t *controller(int port)
