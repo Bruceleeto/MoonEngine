@@ -473,7 +473,7 @@ Mods go in `%APPDATA%\MoonEngine\MoonEngine\mods\` (Linux: `~/.local/share/MoonE
 
 ## Building from source
 
-One Makefile, no CMake, nothing downloaded. Linux only for now; the goal is a Dreamcast port (see `CLAUDE.md`).
+One Makefile, no CMake, nothing downloaded. Linux only for now.
 
 Needs GCC or Clang, GNU make, SDL2, libcurl and OpenGL development files, and Python 3 with pycparser 3.0:
 
