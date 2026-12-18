@@ -390,7 +390,7 @@ static int use_material(set_out *o, const gt4_vertex *v, float scale)
     return (int)o->nm;
 }
 
-enum { SET_COURSE, SET_CAR, SET_SHADOW };
+enum { SET_COURSE, SET_CAR, SET_SHADOW, SET_GLOW /* a shadow's frame, its own blend */ };
 static void build_set(const gt4_model *m, int what, set_out *o)
 {
     int lit = what == SET_CAR;
@@ -422,7 +422,7 @@ static void build_set(const gt4_model *m, int what, set_out *o)
         const tex1_image *im = textured ? &m->textures[tri->texture] : NULL;
         key.tex = -1;
         /* layers that only write the frame's alpha: reflectivity() reads them */
-        if ((tri->state.color_mask & 0xffffff) == 0xffffff && what != SET_SHADOW)
+        if ((tri->state.color_mask & 0xffffff) == 0xffffff && what < SET_SHADOW)
             continue;
         if (lit && tri->lamp)
             key.flags |= tri->lamp == 2 ? DCM_STRIP_LAMP_ON : DCM_STRIP_LAMP_OFF;
@@ -441,20 +441,20 @@ static void build_set(const gt4_model *m, int what, set_out *o)
            goes to the OP list */
         int tex_alpha = textured && cls ? cls[tri->texture] : 0;
         int vert_alpha = tri->v[0].alpha < .999f || tri->v[1].alpha < .999f || tri->v[2].alpha < .999f;
-        int blend = tri->blend_enabled || what == SET_SHADOW;
+        int blend = tri->blend_enabled || what >= SET_SHADOW;
         uint8_t ga = what == SET_SHADOW ? 0x44 : tri->state.blend;
         if (env)
             key.flags |= DCM_STRIP_ENV;
         else if (blend && (ga >> 4 & 3) == 1)
             key.flags |= DCM_STRIP_DEST_ALPHA;
-        else if (blend && ga == 0x44 && !tex_alpha && !vert_alpha && what != SET_SHADOW)
+        else if (blend && ga == 0x44 && !tex_alpha && !vert_alpha && what < SET_SHADOW)
             blend = 0; /* Cs As + Cd (1 - As) with As = 1 */
         else if (blend && (ga >> 4 & 3) == 2 && tri->state.fixed_alpha >= 128 && ga == 0x64)
             blend = 0; /* the same with FIX = 1 */
         int cut = !blend && textured && tri->state.alpha_test &&
                   tex_cuts(im, tri->state.alpha_func, tri->state.alpha_ref);
         key.flags |= (uint8_t)((blend ? DCM_STRIP_BLEND : 0) | (cut ? DCM_STRIP_ALPHA_TEST : 0));
-        if (tri->state.cull && what != SET_SHADOW)
+        if (tri->state.cull && what < SET_SHADOW)
             key.flags |= DCM_STRIP_CULL;
         key.blend = ga;
         key.fixed_alpha = tri->state.fixed_alpha;
@@ -589,28 +589,15 @@ static void read_light(const uint8_t *data, size_t size, dcm_light *l, float tur
 {
     memset(l, 0, sizeof *l);
     l->env_tex = -1;
-    l->limit = 2;
     uint32_t env = size >= 0x84 ? rd32(data + 0x80) : 0;
     if (!env || env > size || size - env < 0xAD0 || memcmp(data + env, "Env0", 4))
         return;
     const uint8_t *e = data + env;
     float k[8], scale[2], c[3];
     memcpy(scale, e + 0x38, 8);
-    for (int i = 0; i < 4; i++) {
-        const uint8_t *b = e + 0xD0 + i * 0x80;
-        if (!(rd32(e + 0x10) >> i & 1))
-            continue;
-        memcpy(l->dir[l->nlights], b, 12);
-        memcpy(l->ambient[l->nlights], b + 0x10, 12);
-        memcpy(l->diffuse[l->nlights], b + 0x20, 12);
-        memcpy(l->specular[l->nlights], b + 0x30, 12);
-        l->nlights++;
-    }
-    memcpy(k, e + 0xAB0, sizeof k);
-    l->fade[0][0] = 1 - k[6], l->fade[0][1] = 1 - k[7];
-    l->fade[1][0] = 1 - k[1], l->fade[1][1] = 1 - k[3];
-    l->fade[2][0] = 1 - k[4], l->fade[2][1] = 1 - k[5];
-    l->limit = (scale[0] > 0 ? scale[0] : 1) * 255 / 128;
+    uint32_t flags = rd32(e + 0x10);
+    l->time_zone = flags & 0x80000 ? 2 : flags & 0x8000 ? 1 : 0;
+    memcpy(&l->glow_alpha, e + 0x58, 4);
     memcpy(k, e + 0x30, 12);
     float fix = k[2] * 128;
     fix = fix < 0 ? 0 : fix > 255 ? 255 : (float)(int)fix;
@@ -839,10 +826,11 @@ static void print_stats(const gt4_model *m, const char *what)
 
 static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const char *name,
                      const car_model *car, const dcm_light *light, const tex1_image *env,
-                     const uint8_t *vision, size_t vision_size)
+                     const uint8_t *lamps, size_t lamp_size, const uint8_t *vision,
+                     size_t vision_size)
 {
     {
-        static const char *what[DCM_SETS] = {"world", "far", "sky"};
+        static const char *what[DCM_SETS] = {"world", "far", "sky", "glow"};
         for (int s = 0; s < DCM_SETS; s++)
             print_stats(sets[s], what[s]);
     }
@@ -860,7 +848,8 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
     nuses = 0;
     set_out o[DCM_SETS];
     for (int s = 0; s < DCM_SETS; s++)
-        build_set(sets[s], !car ? SET_COURSE : s == DCM_WORLD ? SET_CAR : SET_SHADOW, &o[s]);
+        build_set(sets[s], !car ? SET_COURSE : s == DCM_WORLD ? SET_CAR
+                          : s == DCM_GLOW ? SET_GLOW : SET_SHADOW, &o[s]);
     h.light.env_tex = -1;
     if (light)
         h.light = *light;
@@ -871,11 +860,13 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
         h.light.env_color[1] /= g;
     }
     h.ntex = (uint32_t)nuses;
+    h.lamp_size = (uint32_t)lamp_size;
     h.vision_size = (uint32_t)vision_size;
     h.nmodels = sets[DCM_WORLD] ? sets[DCM_WORLD]->source_models : 0;
     tex_bytes = 0;
     tex_job *jobs = calloc(h.ntex + 1, sizeof *jobs);
     int ok = jobs && fwrite(&h, sizeof h, 1, f) == 1 &&
+             (!lamp_size || fwrite(lamps, lamp_size, 1, f) == 1) &&
              (!vision_size || fwrite(vision, vision_size, 1, f) == 1);
     tex_failed = 0;
     for (int i = 0; ok && i < nuses; i++)
@@ -888,7 +879,7 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
     for (unsigned i = 0; ok && i < h.ntex; i++)
         ok = write_texture(f, &jobs[i]);
     free(jobs);
-    static const char *names[DCM_SETS] = {"world", "far", "sky"};
+    static const char *names[DCM_SETS] = {"world", "far", "sky", "glow"};
     for (int s = 0; s < DCM_SETS && ok; s++) {
         set_out *q = &o[s];
         dcm_set ds = {q->ng, q->ns, q->nv, q->nm};
@@ -961,7 +952,7 @@ static int join_parts(const car_model *car, gt4_model *m)
 
 /* The race model of a car (GENERIC_CAR label, or "demo": the demo
    replay's car) to <dir>/<label>.dcm. */
-static int convert_car(gt4_vol *vol, const char *label, const char *dir)
+static int convert_car(gt4_vol *vol, const char *label, const char *dir, int zone)
 {
     char code[64];
     if (!strcmp(label, "demo")) {
@@ -987,21 +978,56 @@ static int convert_car(gt4_vol *vol, const char *label, const char *dir)
         snprintf(code, sizeof code, "%s", label);
     }
     car_model_tables *tables = car_model_tables_open(vol);
+    if (zone)
+        car_model_tables_time_zone(tables, zone);
     car_model *car = tables ? car_model_load_race(vol, tables, code, 0, 6, 0) : NULL;
     if (!car || !car->car) {
         fprintf(stderr, "dcmesh: car %s does not load\n", code);
         return 0;
     }
     char out[512];
-    snprintf(out, sizeof out, "%s/%s.dcm", dir, code);
+    char tag[8] = ""; /* a night course's cars have their lamps on */
+    if (zone)
+        snprintf(tag, sizeof tag, "_z%d", zone);
+    snprintf(out, sizeof out, "%s/%s%s.dcm", dir, code, tag);
     gt4_model parts;
-    gt4_model *sets[DCM_SETS] = {&parts, car->shadow, car->cast};
-    int ok = join_parts(car, &parts) && write_dcm(out, sets, code, car, NULL, NULL, NULL, 0);
+    gt4_model *sets[DCM_SETS] = {&parts, car->shadow, car->cast, car->glow};
+    int ok = join_parts(car, &parts) && write_dcm(out, sets, code, car, NULL, NULL, NULL, 0, NULL, 0);
     free(parts.triangles);
     free(parts.textures);
     car_model_free(car);
     car_model_tables_close(tables);
     return ok;
+}
+
+/* The course file cut down to what race_lights.c reads: its header, an
+   empty world set, Env0 and the runway (road triangles, lamps). */
+static uint8_t *lamp_block(const uint8_t *data, size_t size, const gt4_course *c, size_t *n)
+{
+    enum { WORLD = 0x100, ENV = 0x180 };
+    uint32_t env = rd32(data + 0x80), env_end = (uint32_t)size, rw = (uint32_t)c->runway;
+    uint32_t rw_size = rd32(data + rw + 8);
+    *n = 0;
+    if (!env || env >= size || rw_size > size - rw)
+        return NULL;
+    for (int i = 0; i < 64; i++) { /* to the next block */
+        uint32_t at = rd32(data + i * 4);
+        if (at > env && at < env_end)
+            env_end = at;
+    }
+    uint32_t env_size = env_end - env, rw_at = (ENV + env_size + 31) & ~31u;
+    uint8_t *b = calloc(1, rw_at + ((rw_size + 3) & ~3u));
+    if (!b)
+        return NULL;
+    uint32_t world = WORLD, env_at = ENV;
+    memcpy(b + 0x04, &world, 4);
+    memcpy(b + 0x80, &env_at, 4);
+    memcpy(b + 0xdc, &rw_at, 4);
+    memcpy(b + WORLD, "MDLS", 4);
+    memcpy(b + ENV, data + env, env_size);
+    memcpy(b + rw_at, data + rw, rw_size);
+    *n = rw_at + ((rw_size + 3) & ~3u);
+    return b;
 }
 
 int main(int argc, char **argv)
@@ -1043,12 +1069,15 @@ int main(int argc, char **argv)
     if (car && !strcmp(argv[3], "field")) { /* every car of the default field */
         int ok = 1;
         for (int i = 0; i < MOON_DEFAULT_FIELD_CARS; i++)
-            ok &= convert_car(vol, moon_default_field[i], argv[4]);
+            for (int zone = 0; zone < 3; zone++)
+                ok &= convert_car(vol, moon_default_field[i], argv[4], zone);
         gt4_vol_close(vol);
         return ok ? 0 : 1;
     }
     if (car) {
-        int ok = convert_car(vol, argv[3], argv[4]);
+        int ok = 1;
+        for (int zone = 0; zone < 3; zone++)
+            ok &= convert_car(vol, argv[3], argv[4], zone);
         gt4_vol_close(vol);
         return ok ? 0 : 1;
     }
@@ -1093,14 +1122,15 @@ int main(int argc, char **argv)
         from[1] = ground;
     from[1] += 0.8f;
     bake_env(data, size, from, turn, &env);
-    for (unsigned i = 0; i < light.nlights; i++)
-        fprintf(stderr, "dcmesh: light %u to %.2f %.2f %.2f ambient %.2f diffuse %.2f specular %.2f\n", i,
-                light.dir[i][0], light.dir[i][1], light.dir[i][2], light.ambient[i][1],
-                light.diffuse[i][1], light.specular[i][1]);
-    fprintf(stderr, "dcmesh: limit %.2f, reflection %.2f %+.2f, fog %.0f m floor %.2f rgb %.2f %.2f %.2f\n",
-            light.limit, light.env_color[0], light.env_color[1], light.fog_distance, light.fog_max,
+    fprintf(stderr, "dcmesh: time zone %u, glow %.2f, reflection %.2f %+.2f, fog %.0f m floor %.2f rgb %.2f %.2f %.2f\n",
+            light.time_zone, light.glow_alpha, light.env_color[0], light.env_color[1], light.fog_distance, light.fog_max,
             light.fog_rgb[0], light.fog_rgb[1], light.fog_rgb[2]);
-    int ok = write_dcm(argv[3], sets, argv[2], NULL, &light, &env, vision_size ? data + vision_at : NULL, vision_size);
+    size_t lamp_size = 0;
+    uint8_t *lamps = lamp_block(data, size, &course, &lamp_size);
+    fprintf(stderr, "dcmesh: lamp block %lu bytes\n", (unsigned long)lamp_size);
+    int ok = write_dcm(argv[3], sets, argv[2], NULL, &light, &env, lamps, lamp_size,
+                       vision_size ? data + vision_at : NULL, vision_size);
+    free(lamps);
     free(env.rgba);
     for (int s = 0; s < DCM_SETS; s++)
         gt4_model_free(sets[s]);

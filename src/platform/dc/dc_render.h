@@ -22,6 +22,8 @@ int dc_render_init(void);
    (pc/dc/car/<label>.dcm); textures go to VRAM while there is room, so
    load what matters most first. NULL on failure. */
 dc_course *dc_course_load(const char *path);
+/* a course file's time of day: 0 day, else its cars are <label>_z<n>.dcm */
+int dc_course_time_zone(const char *path);
 void dc_course_free(dc_course *c);
 /* One frame: begin, the course (sky, far set, world), models, end. A
    model is a converted car (its world set), placed by gt4_race_run_pose's

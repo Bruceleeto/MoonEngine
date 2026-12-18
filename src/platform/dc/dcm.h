@@ -3,7 +3,7 @@
  * (tools/assets/gt4_dcmesh.c) and drawn by src/platform/dc/dc_render.c.
  * Little-endian, as the SH4. One file per course, pc/dc/crs/<course>.dcm:
  *
- *   dcm_header, then vision_size bytes: the course's Vls0 block, which world
+ *   dcm_header, then the lamp block (lamp_size), then vision_size bytes: the course's Vls0 block, which world
  *                    models to draw by where the eye is (course.h)
  *   textures[ntex]:  dcm_texture, then size bytes: a pvrtex .dt file (its
  *                    32-byte header gives the PVR format: VQ, mipmaps)
@@ -23,9 +23,9 @@
 #define MOON_DCM_H
 #include <stdint.h>
 
-#define DCM_MAGIC 0x374d4344u /* "DCM7" */
+#define DCM_MAGIC 0x384d4344u /* "DCM8" */
 #define DCM_CAM_POINTS 7 /* views 0 (bumper), 1 (chase) .. 6 (roof) */
-enum { DCM_WORLD, DCM_FAR, DCM_SKY, DCM_SETS };
+enum { DCM_WORLD, DCM_FAR, DCM_SKY, DCM_GLOW, DCM_SETS }; /* glow: a car's lamps on the road */
 /* a car's other sets: the dark patch under it, and the shape that is laid
    flat along the sun for its shadow */
 enum { DCM_CONTACT = DCM_FAR, DCM_CAST = DCM_SKY };
@@ -33,12 +33,12 @@ enum { DCM_CONTACT = DCM_FAR, DCM_CAST = DCM_SKY };
    wheel's brake and wheel about its hub (front, rear; +x side first) */
 enum { DCM_BODY, DCM_BRAKE, DCM_WHEEL = DCM_BRAKE + 4, DCM_PARTS = DCM_WHEEL + 4 };
 
-/* A course's light on the cars (Env0, as race_view.c's course_lights,
-   car_light, course_env_colour and course_fog read it). */
+/* A course's light (Env0, as race_view.c's course_env_colour and course_fog
+   read it). The lights on the cars come from the lamp block: a course file
+   with only its Env0 and runway, for race_lights.c. */
 typedef struct {
-    uint32_t nlights;
-    float dir[4][3], ambient[4][3], diffuse[4][3], specular[4][3];
-    float fade[3][2], limit; /* limit: where the PS2's vertex colour stops */
+    uint32_t time_zone; /* 0 day, else the cars' <label>_z<n>.dcm */
+    float glow_alpha;   /* the cars' lamps' light on the road, 0 by day */
     float env_color[2];      /* reflection: x + y * min(view . normal, 0) */
     int32_t env_tex;         /* the reflection map's texture, -1 none */
     float fog_distance, fog_max, fog_rgb[3]; /* distance 0: no fog */
@@ -55,6 +55,7 @@ typedef struct {
     float cam_point[DCM_CAM_POINTS][8];
     float hub[4][3]; /* a car's */
     dcm_light light; /* a course's */
+    uint32_t lamp_size;
     uint32_t vision_size, nmodels; /* 0: draw everything */
 } dcm_header;
 

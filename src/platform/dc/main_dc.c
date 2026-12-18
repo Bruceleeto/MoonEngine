@@ -106,7 +106,16 @@ static int braking(const gt4_race_run *run, int i)
 int main(int argc, char **argv)
 {
     const char *data = argc > 1 ? argv[1] : "/pc";
-    const char *course = argc > 2 ? argv[2] : "tsukuba";
+    /* the track: argument, else the name in <data>/dc/course.txt */
+    char picked[32] = "tsukuba", pick_path[256];
+    snprintf(pick_path, sizeof pick_path, "%s/dc/course.txt", data);
+    FILE *pick = fopen(pick_path, "r");
+    if (pick) {
+        if (fscanf(pick, "%31s", picked) != 1)
+            snprintf(picked, sizeof picked, "tsukuba");
+        fclose(pick);
+    }
+    const char *course = argc > 2 ? argv[2] : picked;
     int cars = argc > 3 ? atoi(argv[3]) : 6;
     int frames = argc > 4 ? atoi(argv[4]) : 0;
     if (cars < 1 || cars > 6 || frames < 0)
@@ -133,13 +142,18 @@ int main(int argc, char **argv)
     char path[256];
     dc_course *car_mesh[MOON_DEFAULT_FIELD_CARS] = {0};
     uint64_t t0 = timer_us_gettime64();
+    char tag[8] = "";
+    snprintf(path, sizeof path, "%s/dc/crs/%s.dcm", data, course);
+    int zone = dc_course_time_zone(path);
+    if (zone)
+        snprintf(tag, sizeof tag, "_z%d", zone);
     for (int i = 0; i < cars; i++) {
         const char *label = moon_default_field[i];
         if (!idi || !gt4_specdb_label(idi, idi_size, label, &desc.car[i])) {
             printf("no GENERIC_CAR id for %s\n", label);
             return 1;
         }
-        snprintf(path, sizeof path, "%s/dc/car/%s.dcm", data, label);
+        snprintf(path, sizeof path, "%s/dc/car/%s%s.dcm", data, label, tag);
         if (!(car_mesh[i] = dc_course_load(path)))
             printf("no car model %s (make assets): it is not drawn\n", path);
     }

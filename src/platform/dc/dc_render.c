@@ -6,6 +6,7 @@
  * alpha-tested ones to PT, blended ones to TR (the PVR sorts those per
  * pixel); the frame's sets are queued and each list drawn once.
  */
+#include "../sdl/race_lights.h"
 #include "dc_render.h"
 #include "dcm.h"
 #include "course.h"
@@ -49,6 +50,9 @@ struct dc_course {
     int ntex, ncam;
     float cam_point[DCM_CAM_POINTS][8], hub[4][3];
     dcm_light light;
+    uint8_t *lamps; /* the lamp block: road and lights on the cars */
+    gt4_course road;
+    gt4_course_surface *surface;
     uint8_t *vision; /* Vls0 */
     gt4_course_vision sight;
     uint8_t *shown; /* this frame's world models */
@@ -169,6 +173,8 @@ void dc_course_free(dc_course *c)
         if (c->tex[i].vram)
             pvr_mem_free(c->tex[i].vram);
     free(c->tex);
+    gt4_course_surface_free(c->surface);
+    free(c->lamps);
     free(c->vision);
     free(c->shown);
     for (int s = 0; s < DCM_SETS; s++) {
@@ -182,6 +188,16 @@ void dc_course_free(dc_course *c)
     free(c);
 }
 
+int dc_course_time_zone(const char *path)
+{
+    dcm_header h;
+    FILE *f = fopen(path, "rb");
+    int ok = f && read_all(f, &h, sizeof h) && h.magic == DCM_MAGIC;
+    if (f)
+        fclose(f);
+    return ok ? (int)h.light.time_zone : 0;
+}
+
 dc_course *dc_course_load(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -190,6 +206,11 @@ dc_course *dc_course_load(const char *path)
     if (!c || !read_all(f, &h, sizeof h) || h.magic != DCM_MAGIC || h.ntex > 65535 ||
         h.ncam > DCM_CAM_POINTS)
         goto fail;
+    c->lamps = h.lamp_size ? malloc(h.lamp_size) : NULL;
+    if (h.lamp_size && (!c->lamps || !read_all(f, c->lamps, h.lamp_size)))
+        goto fail;
+    if (c->lamps && gt4_course_open(&c->road, c->lamps, h.lamp_size))
+        c->surface = gt4_course_surface_create(&c->road);
     uint8_t *vision = h.vision_size ? malloc(h.vision_size) : NULL;
     c->vision = vision;
     if (h.vision_size && (!vision || !read_all(f, vision, h.vision_size)))
@@ -623,7 +644,7 @@ typedef struct {
 } queued;
 static model_light lights[64];
 static int nlights;
-static queued queue[96];
+static queued queue[128];
 static int nqueue;
 
 static void enqueue(const dc_course *c, const dc_set *d, const float m[12], float scale)
@@ -684,16 +705,20 @@ void dc_render_course(const dc_course *c)
     enqueue(c, &c->set[DCM_WORLD], cam_m, 256.0f);
 }
 
-/* The course's lights on a car over ground of this sun and level
-   (race_view.c's car_light, func_00397FF8), turned into its space. */
-static void light_model(const dc_course *crs, const float pos[3], const float rot[9], float sun,
-                        float level, model_light *l)
+/* The lights race_lights.c found for a car, turned into its space. */
+static int road_under(const dc_course *crs, const float pos[3])
 {
-    const dcm_light *in = &crs->light;
-    float f[3], view[3], d[3];
+    int triangle = -1;
+    float y;
+    gt4_course_surface_triangle(crs->surface, pos[0], pos[2], pos[1] + 5, &y, NULL, &triangle);
+    return triangle;
+}
+
+static void light_model(const dc_course *crs, const r3d_lights *in, const float pos[3],
+                        const float rot[9], model_light *l)
+{
+    float view[3], d[3];
     memset(l, 0, sizeof *l);
-    for (int i = 0; i < 3; i++)
-        f[i] = (1 - (1 - sun) * in->fade[i][0]) * in->fade[i][1] * level + (1 - in->fade[i][1]);
     for (int k = 0; k < 3; k++)
         d[k] = cur_cam.eye[k] - pos[k];
     for (int k = 0; k < 3; k++) { /* world to model: the transpose */
@@ -701,33 +726,33 @@ static void light_model(const dc_course *crs, const float pos[3], const float ro
         view[k] = -(rot[k] * cur_cam.f[0] + rot[3 + k] * cur_cam.f[1] + rot[6 + k] * cur_cam.f[2]);
     }
     memcpy(l->rot, rot, sizeof l->rot);
-    for (unsigned i = 0; i < in->nlights && i < 4; i++) {
-        const float *w = in->dir[i];
+    for (unsigned i = 0; i < (unsigned)in->count; i++) {
+        const float *w = in->direction[i];
         float len = sqrtf(dot(w, w));
         for (int k = 0; k < 3; k++)
-            l->ambient[k] += in->ambient[i][k] * f[0];
+            l->ambient[k] += in->ambient[i][k];
         if (len < 1e-6f)
             continue;
         int n = l->n++;
         for (int k = 0; k < 3; k++) {
             l->dir[n][k] = (rot[k] * w[0] + rot[3 + k] * w[1] + rot[6 + k] * w[2]) / len;
             l->half[n][k] = l->dir[n][k] + view[k];
-            l->diffuse[n][k] = in->diffuse[i][k] * f[1];
-            l->specular[n][k] = in->specular[i][k] * f[2];
+            l->diffuse[n][k] = in->diffuse[i][k];
+            l->specular[n][k] = in->specular[i][k];
         }
         len = sqrtf(dot(l->half[n], l->half[n]));
         for (int k = 0; k < 3; k++)
             l->half[n][k] = len > 1e-6f ? l->half[n][k] / len : 0;
     }
-    l->limit = in->limit;
-    l->env_color[0] = in->env_color[0];
-    l->env_color[1] = in->env_color[1];
-    if (in->env_tex >= 0 && in->env_tex < crs->ntex && crs->tex[in->env_tex].vram)
-        l->env = &crs->tex[in->env_tex];
+    l->limit = in->vertex_limit;
+    memcpy(l->env_color, crs->light.env_color, sizeof l->env_color);
+    int env = crs->light.env_tex;
+    if (env >= 0 && env < crs->ntex && crs->tex[env].vram)
+        l->env = &crs->tex[env];
 }
 
-static void enqueue_part(const dc_course *mdl, const dc_course *crs, int part, const float pos[3],
-                         const float rot[9], float sun, float level, int brake)
+static void enqueue_part(const dc_course *mdl, const dc_course *crs, const r3d_lights *lit, int part,
+                         const float pos[3], const float rot[9], int brake)
 {
     /* camera = A (rot p + pos - eye): rows A rot, translation A (pos - eye) */
     float m[12], d[3] = {pos[0] - cur_cam.eye[0], pos[1] - cur_cam.eye[1], pos[2] - cur_cam.eye[2]};
@@ -743,8 +768,8 @@ static void enqueue_part(const dc_course *mdl, const dc_course *crs, int part, c
         return;
     queue[before].part = part;
     queue[before].lamps = brake ? DCM_STRIP_LAMP_OFF : DCM_STRIP_LAMP_ON;
-    if (crs && nlights < (int)(sizeof lights / sizeof lights[0])) {
-        light_model(crs, pos, rot, sun, level, &lights[nlights]);
+    if (lit && nlights < (int)(sizeof lights / sizeof lights[0])) {
+        light_model(crs, lit, pos, rot, &lights[nlights]);
         queue[before].light = nlights++;
     }
 }
@@ -754,7 +779,11 @@ void dc_render_model(const dc_course *mdl, const dc_course *crs, const float pos
 {
     if (!mdl)
         return;
-    enqueue_part(mdl, crs, DCM_BODY, pos, rot, sun, level, brake);
+    /* the lights by the road under the car: the sun, or the nearest lamps */
+    r3d_lights found, *lit = NULL;
+    if (crs && race_lights_sample(&crs->road, road_under(crs, pos), pos, sun, level, &found))
+        lit = &found;
+    enqueue_part(mdl, crs, lit, DCM_BODY, pos, rot, brake);
     /* race_view.c's wheel_place: about the hub, lifted; the brake before
        its wheel, steered but not turning */
     for (int i = 0; i < 4; i++)
@@ -772,47 +801,64 @@ void dc_render_model(const dc_course *mdl, const dc_course *crs, const float pos
                     p[a] += rot[a * 3 + b] * hub[b];
                 }
             }
-            enqueue_part(mdl, crs, (turning ? DCM_WHEEL : DCM_BRAKE) + i, p, r, sun, level, brake);
+            enqueue_part(mdl, crs, lit, (turning ? DCM_WHEEL : DCM_BRAKE) + i, p, r, brake);
         }
 }
 
 /* The car's shadow on the ground (race_view.c's draw_shadow): pos and rot
    the ground's frame under the car; its shape laid flat along the sun, then
    the dark patch under it. */
+static void enqueue_shadow(const dc_course *mdl, int set, const float pos[3], const float rot[9],
+                           const float *way, const float rgb[3], float alpha)
+{
+    float r[9], m[12], d[3], flat[3] = {0, 0, 0};
+    if (!(alpha > 0))
+        return;
+    memcpy(r, rot, sizeof r);
+    if (way) { /* laid flat along the light */
+        for (int c = 0; c < 3; c++)
+            for (int k = 0; k < 3; k++)
+                flat[c] += rot[k * 3 + c] * way[k];
+        for (int k = 0; k < 3; k++)
+            r[k * 3 + 1] = rot[k * 3] * flat[0] + rot[k * 3 + 2] * flat[2];
+    }
+    for (int k = 0; k < 3; k++)
+        d[k] = pos[k] + rot[k * 3 + 1] * 0.02f - cur_cam.eye[k];
+    for (int k = 0; k < 3; k++) {
+        const float *a = &cam_m[k * 4];
+        for (int j = 0; j < 3; j++)
+            m[k * 4 + j] = a[0] * r[j] + a[1] * r[3 + j] + a[2] * r[6 + j];
+        m[k * 4 + 3] = a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
+    }
+    int before = nqueue;
+    /* a little nearer, so the road's own triangles do not cut it */
+    enqueue(mdl, &mdl->set[set], m, 256.0f * 1.003f);
+    if (nqueue == before)
+        return;
+    queue[before].is_shadow = 1;
+    memcpy(queue[before].shadow, rgb, 3 * sizeof *rgb);
+    queue[before].shadow[3] = alpha;
+}
+
 void dc_render_shadow(const dc_course *mdl, const dc_course *crs, const float pos[3],
                       const float rot[9], float sun, float level)
 {
-    if (!mdl || !crs || !(crs->light.shadow_alpha > 0))
+    if (!mdl || !crs)
         return;
     const dcm_light *l = &crs->light;
-    float way[3] = {0, 0, 0};
-    for (int c = 0; c < 3; c++)
-        for (int k = 0; k < 3; k++)
-            way[c] += rot[k * 3 + c] * l->shadow_way[k];
-    for (int pass = 0; pass < 2; pass++) {
-        float r[9], m[12], d[3];
-        memcpy(r, rot, sizeof r);
-        if (!pass)
-            for (int k = 0; k < 3; k++)
-                r[k * 3 + 1] = rot[k * 3] * way[0] + rot[k * 3 + 2] * way[2];
-        for (int k = 0; k < 3; k++)
-            d[k] = pos[k] + rot[k * 3 + 1] * 0.02f - cur_cam.eye[k];
-        for (int k = 0; k < 3; k++) {
-            const float *a = &cam_m[k * 4];
-            for (int j = 0; j < 3; j++)
-                m[k * 4 + j] = a[0] * r[j] + a[1] * r[3 + j] + a[2] * r[6 + j];
-            m[k * 4 + 3] = a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
-        }
-        int before = nqueue;
-        /* a little nearer, so the road's own triangles do not cut it */
-        enqueue(mdl, &mdl->set[pass ? DCM_CONTACT : DCM_CAST], m, 256.0f * 1.003f);
-        if (nqueue == before)
-            continue;
-        queue[before].is_shadow = 1;
-        memcpy(queue[before].shadow, l->shadow_rgb, sizeof l->shadow_rgb);
-        queue[before].shadow[3] = pass ? l->shadow_alpha
-            : l->shadow_alpha * (sun * (l->shadow_sun - l->shadow_shade) + l->shadow_shade) * level;
-    }
+    race_lamp_shadows lamps;
+    /* one volume for each of the two nearest lamps, else the sun's */
+    race_lights_shadows(&crs->road, road_under(crs, pos), pos, NULL, 0, &lamps);
+    for (int i = 0; lamps.count >= 2 && i < 2; i++)
+        enqueue_shadow(mdl, DCM_CAST, pos, rot, lamps.lamp[i].way, lamps.lamp[i].rgb,
+                       lamps.lamp[i].alpha);
+    if (!lamps.count)
+        enqueue_shadow(mdl, DCM_CAST, pos, rot, l->shadow_way, l->shadow_rgb,
+                       l->shadow_alpha * (sun * (l->shadow_sun - l->shadow_shade) + l->shadow_shade) *
+                           level);
+    enqueue_shadow(mdl, DCM_CONTACT, pos, rot, NULL, l->shadow_rgb, l->shadow_alpha);
+    static const float none[3];
+    enqueue_shadow(mdl, DCM_GLOW, pos, rot, NULL, none, l->glow_alpha);
 }
 
 void dc_render_end(void)
