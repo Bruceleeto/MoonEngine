@@ -62,7 +62,7 @@ gt4_disc_replay *gt4_disc_replay_open(gt4_vol *vol)
     int found = 0;
     if (!vol)
         return NULL;
-    raw = gt4_disc_read_root(gt4_vol_source(vol), "CORE.GT4", &n);
+    raw = gt4_disc_read_root(gt4_vol_source(vol), GT4_CORE_TABLES, &n);
     if (!raw || n < 6 || raw[0] != 1 || raw[1] != 1)
         goto done;
     uint32_t size = word(raw + 2);

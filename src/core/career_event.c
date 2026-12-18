@@ -26,7 +26,7 @@ static uint64_t key(const uint8_t *p)
 int gt4_career_event_rng_load(const char *iso, uint32_t *rng)
 {
     size_t size = 0;
-    uint8_t *raw = gt4_disc_read_root(iso, "CORE.GT4", &size), *data = NULL;
+    uint8_t *raw = gt4_disc_read_root(iso, GT4_CORE_TABLES, &size), *data = NULL;
     int ok = 0;
     if (!rng || !raw || size < 6 || raw[0] != 1 || raw[1] != 1)
         goto done;

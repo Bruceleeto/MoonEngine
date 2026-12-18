@@ -41,7 +41,7 @@ void loading_screen_open(gt4_vol *vol, const char *disc)
     /* func_00103B80 loads the embedded Tex1 at D_0068C080. CORE.GT4 is
        unpacked only to read this image; none of its code is executed. The
        native load records identify its location (NTSC-U v2.00). */
-    data = gt4_disc_read_root(disc, "CORE.GT4", &size);
+    data = gt4_disc_read_root(disc, GT4_CORE_TABLES, &size);
     if (data && size > 6 && data[0] == 1 && data[1] == 1) {
         size_t cap = u32(data + 2);
         uint8_t *raw = cap >= 0x12c && cap < 32u * 1024 * 1024 ? malloc(cap) : NULL;

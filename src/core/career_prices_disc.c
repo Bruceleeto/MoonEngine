@@ -11,7 +11,7 @@ int gt4_career_price_data_load(const char *iso, gt4_career_price_data *out)
     if (!iso || !out)
         return 0;
     size_t size = 0;
-    uint8_t *raw = gt4_disc_read_root(iso, "CORE.GT4", &size), *data = NULL;
+    uint8_t *raw = gt4_disc_read_root(iso, GT4_CORE_TABLES, &size), *data = NULL;
     int ok = 0, code_matches = 0;
     gt4_career_price_data candidate;
     if (!raw || size < 6 || raw[0] != 1 || raw[1] != 1)

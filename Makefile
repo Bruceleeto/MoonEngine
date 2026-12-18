@@ -344,10 +344,13 @@ DCMESH := $(BUILD)/gt4_dcmesh
 $(DCMESH): $(OBJ)/tools/assets/gt4_dcmesh.o $(OBJ)/src/platform/sdl/car_model.o $(BENCH_LIB)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) -o $@ $(filter %.o,$^) $(BENCH_LIB) -lm -pthread
-assets: $(DC_COURSES:%=$(PC)/dc/crs/%.dcm) $(PC)/dc/car/.field $(PC)/root/CORE.BIN
+assets: $(DC_COURSES:%=$(PC)/dc/crs/%.dcm) $(PC)/dc/car/.field $(PC)/root/CORE.BIN $(PC)/root/CORE.TAB
 # CORE.GT4 unpacked: guest_ram.c reads it page by page instead of keeping 6 MB
 $(PC)/root/CORE.BIN: $(PC)/.extracted | $(DCMESH)
 	$(DCMESH) $(PC) --core $@
+# its tables, for the loaders that unpack it all to copy a few (vol.h)
+$(PC)/root/CORE.TAB: $(PC)/.extracted | $(DCMESH)
+	$(DCMESH) $(PC) --tables $@
 # the default field's cars (src/core/race_default_field.h, the PC game's
 # --race-course field and the Dreamcast race): pc/dc/car/<label>.dcm
 $(PC)/dc/car/.field: $(DCMESH) $(PC)/.extracted src/core/race_default_field.h

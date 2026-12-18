@@ -11,7 +11,7 @@ static uint32_t u32(const uint8_t *p)
 int gt4_career_calendar_data_load(const char *iso, gt4_career_calendar_data *out)
 {
     size_t size = 0;
-    uint8_t *raw = gt4_disc_read_root(iso, "CORE.GT4", &size), *decoded = NULL;
+    uint8_t *raw = gt4_disc_read_root(iso, GT4_CORE_TABLES, &size), *decoded = NULL;
     int table = 0, code = 0, inverse = 0, ok = 0;
     gt4_career_calendar_data candidate;
     if (!raw || size < 6 || raw[0] != 1 || raw[1] != 1)

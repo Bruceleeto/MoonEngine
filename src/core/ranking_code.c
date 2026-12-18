@@ -126,7 +126,7 @@ static void bits(uint8_t *p, unsigned offset, uint32_t value, unsigned n)
 int gt4_ranking_code_key(gt4_vol *vol, uint8_t key[16])
 {
     size_t n;
-    uint8_t *raw = gt4_disc_read_root(gt4_vol_source(vol), "CORE.GT4", &n), *p = NULL;
+    uint8_t *raw = gt4_disc_read_root(gt4_vol_source(vol), GT4_CORE_TABLES, &n), *p = NULL;
     int ok = 0;
     if (!raw || n < 6 || raw[0] != 1 || raw[1] != 1)
         goto done;

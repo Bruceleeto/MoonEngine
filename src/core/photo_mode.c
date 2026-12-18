@@ -136,7 +136,7 @@ float gt4_photo_aperture(const uint8_t *core, size_t size, int index)
 int gt4_photo_tables_load(const char *disc, float out[17], int32_t shutters[19])
 {
     size_t size = 0;
-    uint8_t *raw = gt4_disc_read_root(disc, "CORE.GT4", &size), *decoded = NULL;
+    uint8_t *raw = gt4_disc_read_root(disc, GT4_CORE_TABLES, &size), *decoded = NULL;
     int ok = 0;
     if (!raw || size < 6 || raw[0] != 1 || raw[1] != 1)
         goto done;
@@ -175,7 +175,7 @@ done:
 int gt4_photo_drive_tables_load(const char *disc, float ev[21], float kelvin[11])
 {
     size_t size = 0;
-    uint8_t *raw = gt4_disc_read_root(disc, "CORE.GT4", &size), *decoded = NULL;
+    uint8_t *raw = gt4_disc_read_root(disc, GT4_CORE_TABLES, &size), *decoded = NULL;
     int ok = 0;
     if (!raw || size < 6 || raw[0] != 1 || raw[1] != 1)
         goto done;

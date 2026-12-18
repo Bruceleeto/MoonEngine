@@ -39,7 +39,7 @@ static const uint8_t *mapped(const uint8_t *data, size_t n, uint32_t address, si
 int gt4_career_home_data_load(const char *iso, gt4_career_home_data *out)
 {
     size_t size;
-    uint8_t *raw = gt4_disc_read_root(iso, "CORE.GT4", &size), *decoded = NULL;
+    uint8_t *raw = gt4_disc_read_root(iso, GT4_CORE_TABLES, &size), *decoded = NULL;
     int ok = 0;
     if (!raw || size < 6 || raw[0] != 1 || raw[1] != 1)
         goto done;

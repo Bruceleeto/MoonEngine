@@ -23,6 +23,7 @@
 #include "course.h"
 #include "disc_replay.h"
 #include "inflate.h"
+#include "miniz.h"
 #include "model.h"
 #include "race_default_field.h"
 #include "specdb.h"
@@ -1059,15 +1060,61 @@ static uint8_t *lamp_block(const uint8_t *data, size_t size, const gt4_course *c
     return b;
 }
 
-/* CORE.GT4 (01 01, u32 size, raw deflate) as it is in memory */
-static int unpack_core(const char *data_dir, const char *out)
+static void put32(uint8_t *p, uint32_t v)
+{
+    for (int i = 0; i < 4; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
+}
+
+/* CORE.TAB (GT4_CORE_TABLES): the records above the code whole, and the code
+   only around what the table loaders check in it. Packed as CORE.GT4 is. */
+static int write_tables(const uint8_t *img, uint32_t size, const char *out)
+{
+    enum { HEAD = 0x12c, DATA = 0x617a80, PAGE = 0x1000 };
+    static const uint32_t code[] = {0x342ebc, 0x42febc, 0x43eebc, 0x440ebc, 0x449ebc, 0x578ebc};
+    uint8_t *tab = malloc(size);
+    size_t n = HEAD, packed = 0;
+    if (!tab || size < HEAD)
+        return 0;
+    memcpy(tab, img, HEAD);
+    for (uint32_t at = HEAD; at + 8 <= size;) {
+        uint32_t va = rd32(img + at), len = rd32(img + at + 4);
+        at += 8;
+        if (len > size - at)
+            break;
+        if (va >= DATA) {
+            memcpy(tab + n, img + at - 8, len + 8);
+            n += len + 8;
+        } else
+            for (unsigned i = 0; i < sizeof code / sizeof *code; i++)
+                if (code[i] >= va && code[i] + PAGE <= va + len) {
+                    put32(tab + n, code[i]);
+                    put32(tab + n + 4, PAGE);
+                    memcpy(tab + n + 8, img + at + code[i] - va, PAGE);
+                    n += 8 + PAGE;
+                }
+        at += len;
+    }
+    uint8_t head[6] = {1, 1}, *z = tdefl_compress_mem_to_heap(tab, n, &packed, 512);
+    put32(head + 2, (uint32_t)n);
+    FILE *f = z ? fopen(out, "wb") : NULL;
+    int ok = f && fwrite(head, 6, 1, f) == 1 && fwrite(z, packed, 1, f) == 1;
+    if (f && fclose(f))
+        ok = 0;
+    free(z);
+    free(tab);
+    return ok;
+}
+
+/* CORE.GT4 (01 01, u32 size, raw deflate) as it is in memory, or its tables */
+static int unpack_core(const char *data_dir, const char *out, int tables)
 {
     size_t n = 0;
     uint8_t *raw = gt4_disc_read_root(data_dir, "CORE.GT4", &n), *img = NULL;
     uint32_t size = raw && n > 6 && raw[0] == 1 && raw[1] == 1 ? rd32(raw + 2) : 0;
     int ok = size && (img = malloc(size)) && core_inflate_raw(raw + 6, n - 6, img, size) == size;
-    FILE *f = ok ? fopen(out, "wb") : NULL;
-    ok = f && fwrite(img, size, 1, f) == 1;
+    FILE *f = ok && !tables ? fopen(out, "wb") : NULL;
+    ok = ok && (tables ? write_tables(img, size, out) : f && fwrite(img, size, 1, f) == 1);
     if (f && fclose(f))
         ok = 0;
     if (!ok)
@@ -1079,8 +1126,8 @@ static int unpack_core(const char *data_dir, const char *out)
 
 int main(int argc, char **argv)
 {
-    if (argc == 4 && !strcmp(argv[2], "--core"))
-        return unpack_core(argv[1], argv[3]) ? 0 : 1;
+    if (argc == 4 && (!strcmp(argv[2], "--core") || !strcmp(argv[2], "--tables")))
+        return unpack_core(argv[1], argv[3], !strcmp(argv[2], "--tables")) ? 0 : 1;
     if (argc < 4 || argc > 6) {
         fprintf(stderr,
                 "usage: %s <data dir or disc> <course> <out.dcm> [max texture size]\n"

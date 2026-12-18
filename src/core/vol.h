@@ -26,6 +26,14 @@ size_t gt4_vol_count(const gt4_vol *v);
 uint8_t *gt4_vol_read(gt4_vol *v, const char *path, size_t *size);
 /* The volume's own copy, no mod overlay (make assets). */
 uint8_t *gt4_vol_read_disc(gt4_vol *v, const char *path, size_t *size);
+/* The file the loaders of CORE.GT4's tables unpack. The Dreamcast has not the
+   8 MB for that: CORE.TAB, from make assets (unpack_tables, gt4_dcmesh.c), is
+   the same format with the code left out but for the pages those loaders read. */
+#ifdef MOON_DC
+#define GT4_CORE_TABLES "CORE.TAB"
+#else
+#define GT4_CORE_TABLES "CORE.GT4"
+#endif
 /* Where a folder copy's file is on the host, to read parts of it; 0 when the
    volume is a disc image. */
 int gt4_vol_host_path(gt4_vol *v, const char *path, char *out, size_t cap);

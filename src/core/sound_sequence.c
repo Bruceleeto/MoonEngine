@@ -191,7 +191,7 @@ fail:
 int gt4_se_tables_load(gt4_vol *vol, gt4_se_tables *out)
 {
     size_t n = 0;
-    uint8_t *raw = gt4_disc_read_root(gt4_vol_source(vol), "CORE.GT4", &n), *data = NULL;
+    uint8_t *raw = gt4_disc_read_root(gt4_vol_source(vol), GT4_CORE_TABLES, &n), *data = NULL;
     int pan = 0, octave = 0, ok = 0;
     gt4_se_tables tables = {0};
     if (!raw || n < 6 || raw[0] != 1 || raw[1] != 1)
