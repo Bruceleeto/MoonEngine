@@ -11,6 +11,9 @@
 #ifndef MOON_PLATFORM_H
 #define MOON_PLATFORM_H
 
+#ifndef MOON_DC_NO_OPT
+#define MOON_DC_NO_OPT /* the Dreamcast only (dc_compat.h) */
+#endif
 #include <stddef.h>
 #include <stdint.h>
 

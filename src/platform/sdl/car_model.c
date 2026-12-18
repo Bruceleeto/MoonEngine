@@ -399,7 +399,7 @@ int car_model_race_driver(gt4_vol *v, const car_model_tables *t, const char *cod
        LicenseConcourse needs seat/shift points, never a second mesh. */
     if (!v || !t || !code || !out || cars < 1)
         return 0;
-    unsigned id;
+    uint32_t id;
     uint8_t r[256], generic[256];
     if (!gt4_specdb_label(t->labels.data, t->labels.size, code, &id) || row(t->links, id, r) != 8 ||
         row(t->variants, u32(r), r) != 52 || disc_row(v, "GENERIC_CAR.dbt", id, generic) != 24)

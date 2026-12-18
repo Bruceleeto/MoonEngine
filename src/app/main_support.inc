@@ -198,6 +198,7 @@ static void ui_mesh_destroy(void *opaque)
         free(mesh);
     }
 }
+MOON_DC_NO_OPT
 static void ui_mesh_draw(void *mesh, const mp_node *node, const float angles[3], float x, float y,
                          float w, float h, const tex1_image *environment)
 {

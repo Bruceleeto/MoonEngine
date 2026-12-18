@@ -1,5 +1,6 @@
 /* LicenseConcourse 00408490: the three people share /pit/license_001.
    Native meshes/textures remain resident; only poses/palettes change. */
+#include "platform/platform.h"
 #include "license_scene.h"
 #include "driver_model.h"
 #include "license_image.h"
@@ -433,6 +434,7 @@ void license_scene_draw(license_scene *s, const r3d_view *view, const float plac
     r3d_end();
     fesetenv(&saved);
 }
+MOON_DC_NO_OPT
 void license_scene_draw_pit(license_scene *s, const r3d_view *view, const gt4_pit_crew *c,
                             uint32_t course, const gt4_course *asset, int watched)
 {

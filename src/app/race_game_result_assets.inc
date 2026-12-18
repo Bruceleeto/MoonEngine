@@ -1,3 +1,4 @@
+MOON_DC_NO_OPT
 static void draw_license_trophy(void *user, const race_result_trophy_pose *pose)
 {
     race_game *g = user;

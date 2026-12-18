@@ -98,8 +98,8 @@ ifeq ($(CURL_LIBS),)
   CPPFLAGS += -DMOON_NO_CURL
 endif
 ifeq ($(PLATFORM),dc)
-  CPPFLAGS := $(filter-out -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64,$(CPPFLAGS)) -DMOON_DC -Isrc/platform/dc -include src/platform/dc/dc_compat.h
-  LDLIBS := -lm
+  CPPFLAGS := $(filter-out -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64,$(CPPFLAGS)) -DMOON_DC -DMOON_NO_CURL -Isrc/platform/dc -include src/platform/dc/dc_compat.h
+  LDLIBS := -lpthread -lm
 endif
 
 # ---- sources -----------------------------------------------------------------
@@ -196,15 +196,22 @@ SH4ZAM := third_party/sh4zam/source/shz_version.c \
   third_party/sh4zam/source/sw/shz_matrix_sw.c \
   third_party/sh4zam/source/sw/shz_xmtrx_sw.c
 
-# Dreamcast: the engine's core and physics with a KOS entry point (no
-# renderer yet: src/platform/dc/main_dc.c runs a headless race from /pc).
+# Dreamcast: the game (src/app without the PC's launcher, updater and
+# downloader), the core and physics, and src/platform/dc. dc_stubs.c holds
+# do-nothing stand-ins for the PC platform layer until each is written.
 DC_SH4ZAM := third_party/sh4zam/source/shz_version.c \
   third_party/sh4zam/source/sh4/shz_complex_sh4.c \
   third_party/sh4zam/source/sh4/shz_matrix_sh4.c
 DC_ASM := third_party/sh4zam/source/sh4/shz_mem_sh4.s \
   third_party/sh4zam/source/sh4/shz_xmtrx_sh4.s
-DC_SRC := $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) src/platform/common/file_stdio.c \
-  src/platform/dc/main_dc.c src/platform/dc/dc_render.c
+DC_APP := $(filter-out src/app/launcher%.c src/app/moon_http.c src/app/app_update.c,$(APP))
+DC_SRC := $(DC_APP) $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) \
+  src/platform/common/file_stdio.c src/platform/common/album_storage.c \
+  src/platform/common/renderer_backend.c src/platform/sdl/car_model.c \
+  src/platform/sdl/frame_profile.c src/platform/sdl/screen_setting.c \
+  src/platform/sdl/license_scene.c src/platform/dc/dc_render.c \
+  src/platform/dc/dc_platform.c src/platform/dc/dc_stubs.c \
+  $(GEN)/moon_logo.c $(GEN)/wall_media_embedded.c
 DC_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
 DC_ELF := $(BUILD)/MoonEngine.elf
 

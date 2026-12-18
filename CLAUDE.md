@@ -57,7 +57,14 @@ renderer, and an offline asset converter.
   VRAM full (textures fall back to average colour until VQ). Physics 2.6 ms. LTO is off (sh-elf GCC 15 dies in
   reload on the physics), `ai_decision.c` is built at -O1 for the same reason,
   `dc_compat.h` gives `fesetround` via FPSCR. KOS's `-ffast-math` is still on.
-- Next: the user is working on the renderer.
+- `make dc` builds the real game now (src/app's game files on `platform.h`;
+  launcher/studio/wizard/updater left out with `#ifndef MOON_DC`). It boots
+  to the first menu in Flycast with nothing drawn: the PC platform layer is
+  `src/platform/dc/dc_stubs.c`, generated do-nothing stand-ins.
+  `dc_platform.c` runs main on a 1 MB-stack thread, data `/pc`, prefs
+  `/pc/user/`. Memory already runs out (menu music 3.7 MB). sh-elf GCC ICE:
+  `MOON_DC_NO_OPT` on the functions that hit it. `main_dc.c` (the drawn race
+  stand-in) is no longer built.
 
 ## Build layout (Makefile)
 

@@ -23,4 +23,8 @@ static inline int moon_dc_fesetround(int mode)
 }
 #define fegetround moon_dc_fegetround
 #define fesetround moon_dc_fesetround
+/* sh-elf GCC 15 dies (gen_reg_rtx) on a few functions at -O1 and up;
+   those build unoptimised on the Dreamcast. */
+#define MOON_DC_NO_OPT __attribute__((optimize("O0")))
+
 #endif

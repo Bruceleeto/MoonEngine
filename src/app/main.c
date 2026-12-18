@@ -3586,6 +3586,17 @@ static int music_download_active(void) { return 0; }
 static int music_download_event(plat_key_event *ev) { (void)ev; return 0; }
 static void music_download_draw(void) {}
 void app_music_download_open(void) {}
+static void md_wall_media_begin(void) {}
+static int md_wall_media_poll(char *out, size_t size, char *reason, size_t rsize)
+{
+    (void)out, (void)size, (void)reason, (void)rsize;
+    return 0;
+}
+static int md_wall_media_cached(char *out, size_t size)
+{
+    (void)out, (void)size;
+    return 0;
+}
 #endif
 #ifndef MOON_DC
 #include "launcher_scene.inc"
@@ -5319,6 +5330,11 @@ static int lab_key_named(const char *name)
     return 0;
 }
 
+#ifdef MOON_DC
+/* dc_platform.c's main runs this on a thread with room for its stack */
+#define main moon_main
+int moon_main(int argc, char **argv);
+#endif
 int main(int argc, char **argv)
 {
     /* --seed-car can arrive before any mode is chosen: read it here so the game
@@ -5372,9 +5388,20 @@ int main(int argc, char **argv)
 #endif
     adopt_saves_from_old_names();
     launcher_startup startup = {0};
+#ifdef MOON_DC
+    /* dcload starts the ELF without arguments: the game data is /pc, the
+       PC's pc/ folder (make assets), and there is no launcher */
+    static char *dc_argv[] = {"MoonEngine", "/pc", NULL};
+    if (argc < 2) {
+        argc = 2;
+        argv = dc_argv;
+    }
+    int prepared = 1;
+#else
     int prepared = launcher_bootstrap(&argc, &argv, &startup);
     if (prepared <= 0)
         return prepared < 0 ? 1 : 0;
+#endif
     int front_end = (prepared == 2); /* no-argument launch: the studio front-end */
     fprintf(stderr, "launcher: %s (arguments %d)\n",
             front_end ? "studio front-end" : "game", argc); /* the Android no-arg proof */
