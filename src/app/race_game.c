@@ -769,6 +769,19 @@ unsigned race_game_frames(const race_game *g)
 {
     return g && g->run ? gt4_race_run_frames(g->run) : 0;
 }
+void race_game_print_state(const race_game *g)
+{
+    float pos[3], rot[9], wheels[4][3], eye[3], rows[9], proj[3];
+    if (!g || !g->run || !gt4_race_run_pose(g->run, 0, pos, rot, wheels) ||
+        !race_view_get_camera(g->view, eye, rows, proj))
+        return;
+    printf("state %u: car %.4f %.4f %.4f eye %.4f %.4f %.4f proj %.4f %.4f\n",
+           gt4_race_run_frames(g->run), pos[0], pos[1], pos[2], eye[0], eye[1], eye[2], proj[0],
+           proj[1]);
+    printf("desc: laps %d tire %d bspec %d asm %d tcs %d ai %d start_cam %d tv %d\n", g->laps,
+           g->tire, g->bspec, g->assist_asm, g->assist_tcs, g->ai_difficulty, g->start_cam_on,
+           g->tv_on);
+}
 
 int race_game_field_count(const race_game *g)
 {
@@ -4071,7 +4084,8 @@ static void race_camera_audio_update(race_game *g, double dt)
             g->tv_on =
                 !g->start_cam_on &&
                 (rolling_phase(g) || (g->replaying && !g->car_cam) || getenv("MOON_RACE_TV") ||
-                 (g->bspec_ui && race_bspec_view(g->bspec_ui) == 2)) &&
+                 (g->bspec_ui && race_bspec_view(g->bspec_ui) == 2 &&
+                  !getenv("MOON_RACE_VIEW"))) /* tests: the car view asked for */ &&
                 tv_camera(g);
         if (!g->tv_on && g->tvcam)
             gt4_tvcam_reset(g->tvcam);

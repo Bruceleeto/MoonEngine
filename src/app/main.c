@@ -9169,6 +9169,7 @@ int main(int argc, char **argv)
                     if (++sim_frame_shot_hold >= 120) {
                         sim_frame_shot_done = 1;
                         printf("race sim frame shot: frame %llu\n", now);
+                        race_game_print_state(game);
                         screenshot(sfshot);
                         goto done;
                     }

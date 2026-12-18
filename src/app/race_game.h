@@ -37,6 +37,8 @@ int race_game_ai_lab_hero(void);
 int race_game_ai_lab_panel_open(const race_game *g);
 /* the simulation frame of the live race (0 before a race exists); read only */
 unsigned race_game_frames(const race_game *g);
+/* dev: the player's place and the camera, for tools/compare_frames.sh */
+void race_game_print_state(const race_game *g);
 /* the field the live race runs (player plus every official and phantom) */
 int race_game_field_count(const race_game *g);
 /* --bench-freeze: copy every opponent's car now and put it back after each

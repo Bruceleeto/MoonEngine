@@ -8,6 +8,7 @@
  */
 #include "dc_render.h"
 #include "dcm.h"
+#include "course.h"
 #include "race_camera.h"
 
 #include <dc/pvr.h>
@@ -20,7 +21,7 @@
 #define FAR_CLIP 4000.0f /* metres: groups wholly beyond are skipped */
 
 enum { PASS_OP, PASS_PT, PASS_TR, PASSES };
-#define HDR_VARIANTS 4
+#define HDR_VARIANTS 6
 
 typedef struct {
     pvr_ptr_t vram;      /* NULL: not in VRAM, the tint stands in */
@@ -29,7 +30,7 @@ typedef struct {
     uint8_t mip, nvar;
     uint32_t mode2_size, mode3; /* the .dt's size bits and format word */
     struct {
-        uint16_t key;    /* pass | src << 2 | dst << 5, + 1 */
+        uint16_t key;    /* pass | src << 2 | dst << 5 | cull << 8, + 1 */
         pvr_poly_hdr_t hdr;
     } var[HDR_VARIANTS]; /* compiled headers, made on first use */
 } dc_tex;
@@ -40,10 +41,18 @@ typedef struct {
     dcm_group *g;
     dcm_strip *s;
     dcm_vert *v;
+    int8_t (*nrm)[4]; /* a car's normals and materials */
+    dcm_mat *mat;
 } dc_set;
 
 struct dc_course {
-    int ntex;
+    int ntex, ncam;
+    float cam_point[DCM_CAM_POINTS][8];
+    dcm_light light;
+    uint8_t *vision; /* Vls0 */
+    gt4_course_vision sight;
+    uint8_t *shown; /* this frame's world models */
+    int nmodels;
     dc_tex *tex;
     dc_set set[DCM_SETS];
 };
@@ -96,9 +105,9 @@ static void gs_blend(uint8_t alpha, int *src, int *dst)
     *dst = blend_factor(d == 1, (a == 1) - (b == 1));
 }
 
-static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst)
+static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst, int cull)
 {
-    uint16_t key = (uint16_t)((pass | src << 2 | dst << 5) + 1);
+    uint16_t key = (uint16_t)((pass | src << 2 | dst << 5 | cull << 8) + 1);
     for (int i = 0; i < t->nvar; i++)
         if (t->var[i].key == key)
             return &t->var[i].hdr;
@@ -116,9 +125,15 @@ static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst)
             cxt.txr.alpha = PVR_TXRALPHA_ENABLE;
             cxt.txr.env = PVR_TXRENV_MODULATEALPHA;
         }
+        /* the haze is the offset colour's alpha; what is added to the
+           picture fades out instead (emit) */
+        if (!(pass == PASS_TR && dst == PVR_BLEND_ONE)) {
+            cxt.gen.fog_type = PVR_FOG_VERTEX;
+            cxt.gen.specular = PVR_SPECULAR_ENABLE;
+        }
     } else
         pvr_poly_cxt_col(&cxt, lists[pass]);
-    cxt.gen.culling = PVR_CULLING_NONE;
+    cxt.gen.culling = cull ? PVR_CULLING_CW : PVR_CULLING_NONE;
     /* layers lie on the surfaces they decorate: equal depth passes */
     cxt.depth.comparison = PVR_DEPTHCMP_GEQUAL;
     if (pass == PASS_TR) {
@@ -151,11 +166,15 @@ void dc_course_free(dc_course *c)
         if (c->tex[i].vram)
             pvr_mem_free(c->tex[i].vram);
     free(c->tex);
+    free(c->vision);
+    free(c->shown);
     for (int s = 0; s < DCM_SETS; s++) {
         free(c->set[s].pass);
         free(c->set[s].g);
         free(c->set[s].s);
         free(c->set[s].v);
+        free(c->set[s].nrm);
+        free(c->set[s].mat);
     }
     free(c);
 }
@@ -165,7 +184,12 @@ dc_course *dc_course_load(const char *path)
     FILE *f = fopen(path, "rb");
     dc_course *c = f ? calloc(1, sizeof *c) : NULL;
     dcm_header h;
-    if (!c || !read_all(f, &h, sizeof h) || h.magic != DCM_MAGIC || h.ntex > 65535)
+    if (!c || !read_all(f, &h, sizeof h) || h.magic != DCM_MAGIC || h.ntex > 65535 ||
+        h.ncam > DCM_CAM_POINTS)
+        goto fail;
+    uint8_t *vision = h.vision_size ? malloc(h.vision_size) : NULL;
+    c->vision = vision;
+    if (h.vision_size && (!vision || !read_all(f, vision, h.vision_size)))
         goto fail;
     c->ntex = (int)h.ntex;
     c->tex = calloc(h.ntex + 1, sizeof *c->tex);
@@ -213,6 +237,13 @@ dc_course *dc_course_load(const char *path)
         x->mode3 = (pvr_type & 0xFC000000u) | (0x1ffffffu & (uint32_t)(addr >> 3));
     }
     free(dt);
+    c->ncam = (int)h.ncam;
+    memcpy(c->cam_point, h.cam_point, sizeof c->cam_point);
+    c->light = h.light;
+    if (vision && h.nmodels && (c->shown = malloc(h.nmodels))) {
+        c->nmodels = (int)h.nmodels;
+        gt4_course_vision_open(&c->sight, vision, h.vision_size, h.nmodels);
+    }
     for (int s = 0; s < DCM_SETS; s++) {
         dc_set *d = &c->set[s];
         if (!read_all(f, &d->n, sizeof d->n))
@@ -226,6 +257,13 @@ dc_course *dc_course_load(const char *path)
             !read_all(f, d->s, sizeof *d->s * d->n.nstrips) ||
             !read_all(f, d->v, sizeof *d->v * d->n.nverts))
             goto fail;
+        if (d->n.nmats) {
+            d->nrm = malloc(sizeof *d->nrm * d->n.nverts + 1);
+            d->mat = malloc(sizeof *d->mat * d->n.nmats);
+            if (!d->nrm || !d->mat || !read_all(f, d->nrm, sizeof *d->nrm * d->n.nverts) ||
+                !read_all(f, d->mat, sizeof *d->mat * d->n.nmats))
+                goto fail;
+        }
         for (unsigned gi = 0; gi < d->n.ngroups; gi++)
             for (unsigned si = 0; si < d->g[gi].nstrips; si++)
                 d->pass[gi] |= (uint8_t)(1u << strip_pass(&d->s[d->g[gi].first_strip + si]) & 7u);
@@ -249,9 +287,22 @@ typedef struct {
     uint32_t oc; /* outcodes: 1 left, 2 right, 4 top, 8 bottom, 16 near, 32 guard band */
 } cv;
 
-static float depth_scale, focal;
+static float depth_scale, focal, focal_y;
 static dc_stats *st;
 static const pvr_poly_hdr_t *last_hdr;
+
+/* The course's haze: the share of fog_col at a distance is
+   (1 - fog_floor) * (1 - fog_near / z), none nearer than fog_near. */
+static float fog_near, fog_floor, fog_col[3];
+static enum { FOG_OFF, FOG_OFFSET, FOG_MIX, FOG_FADE } fog_mode;
+
+/* What lights a model, in its own space. */
+typedef struct {
+    int n;
+    float dir[4][3], half[4][3], ambient[3], diffuse[4][3], specular[4][3], limit;
+    float eye[3], rot[9], env_color[2];
+    dc_tex *env;
+} model_light;
 
 #define BATCH 64
 static pvr_vertex_t batch[BATCH];
@@ -279,12 +330,27 @@ static void emit(const cv *c, int eol)
     float iz = 1.0f / c->z;
     o->flags = eol ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
     o->x = 320.0f + focal * c->x * iz;
-    o->y = 240.0f - focal * c->y * iz;
+    o->y = 240.0f - focal_y * c->y * iz;
     o->z = iz * depth_scale;
     o->u = c->u;
     o->v = c->v;
     o->argb = c->argb;
     o->oargb = 0;
+    if (fog_mode != FOG_OFF && c->z > fog_near) {
+        float a = (1.0f - fog_floor) * (1.0f - fog_near * iz);
+        if (fog_mode == FOG_OFFSET)
+            o->oargb = (uint32_t)(a * 255.0f) << 24;
+        else {
+            uint32_t p = c->argb & 0xff000000u;
+            for (int k = 0; k < 3; k++) {
+                float v = (float)(c->argb >> (16 - 8 * k) & 255) * (1.0f - a);
+                if (fog_mode == FOG_MIX)
+                    v += fog_col[k] * 255.0f * a;
+                p |= (uint32_t)(v > 255.0f ? 255.0f : v) << (16 - 8 * k);
+            }
+            o->argb = p;
+        }
+    }
     st->verts++;
     if (nbatch == BATCH)
         flush();
@@ -298,9 +364,11 @@ static cv lerp(const cv *a, const cv *b)
     return o;
 }
 
-/* A triangle clipped against the near plane, as a 3 or 4 vertex strip. */
-static void triangle(const cv *in)
+/* A triangle clipped against the near plane, as a 3 or 4 vertex strip;
+   odd: a strip's odd one, which winds the other way. */
+static void triangle(const cv *tri, int odd)
 {
+    const cv in[3] = {tri[odd], tri[!odd], tri[2]};
     cv poly[4];
     int n = 0;
     for (int i = 0; i < 3; i++) {
@@ -332,20 +400,100 @@ static int box_visible(const dcm_group *g, const float m[12])
         float x = m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3];
         float y = m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7];
         float z = m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11];
-        float sx = focal * x, sy = focal * y;
+        float sx = focal * x, sy = focal_y * y;
         all &= (uint32_t)((sx < -320 * z) | (sx > 320 * z) << 1 | (sy > 240 * z) << 2 |
                           (sy < -240 * z) << 3 | (z < NEAR_CLIP) << 4 | (z > FAR_CLIP) << 6);
     }
     return !all;
 }
 
-static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int pass)
+static int set_fog; /* the set being drawn stands in the haze (not the sky) */
+
+static float dot(const float *a, const float *b)
+{
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+static uint32_t pack(const float c[3], uint32_t argb)
+{
+    uint32_t o = argb & 0xff000000u;
+    for (int k = 0; k < 3; k++) {
+        float v = c[k] * 255.0f;
+        o |= (uint32_t)(v < 0 ? 0 : v > 255.0f ? 255.0f : v) << (16 - 8 * k);
+    }
+    return o;
+}
+
+/* The PS2's vertex lighting (VU1 0x23 / 0x52 / 0x83, as render3d.c's
+   u_lvertex): ambient, diffuse and N.H to the 4th, 8th or 16th power by
+   the shine, summed and stopped at the limit. */
+static void light_vertex(cv *o, const int8_t nb[4], const dcm_mat *k, const model_light *l)
+{
+    float n[3] = {nb[0] / 127.0f, nb[1] / 127.0f, nb[2] / 127.0f}, c[3];
+    for (int j = 0; j < 3; j++)
+        c[j] = k->ambient[j] * l->ambient[j];
+    for (int i = 0; i < l->n; i++) {
+        float d = dot(n, l->dir[i]), e = dot(n, l->half[i]);
+        d = d < 0 ? 0 : d;
+        e = e < 0 ? 0 : e;
+        e *= e;
+        e *= e;
+        if (k->shine >= 6)
+            e *= e;
+        if (k->shine >= 12)
+            e *= e;
+        for (int j = 0; j < 3; j++)
+            c[j] += k->diffuse[j] * l->diffuse[i][j] * d + k->specular[j] * l->specular[i][j] * e;
+    }
+    for (int j = 0; j < 3; j++)
+        c[j] = (c[j] > l->limit ? l->limit : c[j]) * k->scale;
+    o->argb = pack(c, o->argb);
+}
+
+/* The reflection layer (VU1 0x215): the view ray mirrored on the normal
+   looks the surroundings up; brighter toward the outline. */
+static void reflect_vertex(cv *o, const dcm_vert *v, const int8_t nb[4], const dcm_mat *k,
+                           const model_light *l)
+{
+    float n[3] = {nb[0] / 127.0f, nb[1] / 127.0f, nb[2] / 127.0f};
+    float i[3] = {v->x - l->eye[0], v->y - l->eye[1], v->z - l->eye[2]}, r[3], w[3], c[3];
+    float len = sqrtf(dot(i, i)), s;
+    if (len < 1e-6f)
+        len = 1e-6f;
+    for (int j = 0; j < 3; j++)
+        i[j] /= len;
+    s = dot(i, n);
+    for (int j = 0; j < 3; j++)
+        r[j] = i[j] - 2 * s * n[j];
+    for (int j = 0; j < 3; j++)
+        w[j] = dot(&l->rot[j * 3], r);
+    float q = 1 + w[1], p[2];
+    if (q < 0.05f)
+        q = 0.05f;
+    p[0] = w[0] / q * DCM_ENV_SCALE;
+    p[1] = w[2] / q * DCM_ENV_SCALE;
+    float far = sqrtf(p[0] * p[0] + p[1] * p[1]); /* below the map: its rim */
+    if (far > 0.98f) {
+        p[0] *= 0.98f / far;
+        p[1] *= 0.98f / far;
+    }
+    o->u = 0.5f + 0.5f * p[0];
+    o->v = 0.5f + 0.5f * p[1];
+    float b = l->env_color[0] + l->env_color[1] * (s < 0 ? s : 0);
+    for (int j = 0; j < 3; j++)
+        c[j] = k->diffuse[j] * b;
+    o->argb = pack(c, o->argb);
+}
+
+static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int pass,
+                     const model_light *light, const float *shadow)
 {
     static cv *buf;
     static unsigned cap;
     for (unsigned gi = 0; gi < d->n.ngroups; gi++) {
         const dcm_group *g = &d->g[gi];
-        if (!(d->pass[gi] & 1u << pass) || !box_visible(g, m))
+        if (!(d->pass[gi] & 1u << pass) ||
+            (c->sight.data && d == &c->set[DCM_WORLD] && !c->shown[g->model]) || !box_visible(g, m))
             continue;
         st->groups += pass == PASS_OP;
         if (g->nverts > cap) {
@@ -365,7 +513,13 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
             o->u = v[i].u;
             o->v = v[i].v;
             o->argb = v[i].argb;
-            float sx = focal * o->x, sy = focal * o->y, z = o->z;
+            if (shadow) { /* its colour added, its alpha scaled (r3d's shadow mode) */
+                float col[3], a = (float)(v[i].argb >> 24) * shadow[3];
+                for (int k = 0; k < 3; k++)
+                    col[k] = (float)(v[i].argb >> (16 - 8 * k) & 255) / 255.0f + shadow[k];
+                o->argb = pack(col, (uint32_t)(a > 255.0f ? 255.0f : a) << 24);
+            }
+            float sx = focal * o->x, sy = focal_y * o->y, z = o->z;
             o->oc = (uint32_t)((sx < -320 * z) | (sx > 320 * z) << 1 | (sy > 240 * z) << 2 |
                                (sy < -240 * z) << 3 | (z < NEAR_CLIP) << 4 |
                                (fabsf(sx) > 4096 * z || fabsf(sy) > 4096 * z) << 5);
@@ -379,6 +533,23 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                 continue;
             }
             dc_tex *t = s->tex >= 0 && s->tex < c->ntex ? &c->tex[s->tex] : NULL;
+            int env = s->flags & DCM_STRIP_ENV, cull = (s->flags & DCM_STRIP_CULL) != 0;
+            if (env) {
+                t = light ? light->env : NULL;
+                if (!t || !s->mat) {
+                    sv += n;
+                    continue;
+                }
+            }
+            if (light && s->mat && d->nrm) {
+                const dcm_mat *k = &d->mat[s->mat - 1];
+                unsigned at = (unsigned)(sv - buf);
+                for (int j = 0; j < n; j++)
+                    if (env)
+                        reflect_vertex(&sv[j], &v[at + j], d->nrm[g->first_vert + at + j], k, light);
+                    else
+                        light_vertex(&sv[j], d->nrm[g->first_vert + at + j], k, light);
+            }
             if (t && !t->vram) /* not in VRAM: its average colour, modulated */
                 for (int j = 0; j < n; j++) {
                     uint32_t a = sv[j].argb, b = t->tint;
@@ -390,13 +561,19 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
             int src = PVR_BLEND_SRCALPHA, dst = PVR_BLEND_INVSRCALPHA;
             if (pass == PASS_TR) {
                 gs_blend(s->blend, &src, &dst);
-                if ((s->blend >> 4 & 3) == 2) { /* C = FIX: the strip's alpha */
+                if (env) {
+                    src = PVR_BLEND_SRCALPHA;
+                    dst = PVR_BLEND_ONE;
+                } else if ((s->blend >> 4 & 3) == 2) { /* C = FIX: the strip's alpha */
                     uint32_t a = s->fixed_alpha >= 128 ? 255u : (uint32_t)s->fixed_alpha * 2u;
                     for (int j = 0; j < n; j++)
                         sv[j].argb = (sv[j].argb & 0xffffffu) | a << 24;
                 }
             }
-            header(strip_header(t && t->vram ? t : &untextured, pass, src, dst));
+            header(strip_header(t && t->vram ? t : &untextured, pass, src, dst, cull));
+            fog_mode = !set_fog || fog_near <= 0 ? FOG_OFF
+                       : pass == PASS_TR && dst == PVR_BLEND_ONE ? FOG_FADE
+                       : t && t->vram ? FOG_OFFSET : FOG_MIX;
             for (int j = 0; j + 2 < n;) {
                 uint32_t and3 = sv[j].oc & sv[j + 1].oc & sv[j + 2].oc,
                          or3 = sv[j].oc | sv[j + 1].oc | sv[j + 2].oc;
@@ -405,7 +582,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                     continue;
                 }
                 if (or3 & 48) {
-                    triangle(&sv[j]);
+                    triangle(&sv[j], j & 1);
                     j++;
                     continue;
                 }
@@ -415,6 +592,8 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                     k++;
                 int count = k - j + 3;
                 st->strips++;
+                if (cull && j & 1) /* keep the winding of a run from an odd triangle */
+                    emit(&sv[j], 0);
                 for (int i = 0; i < count; i++)
                     emit(&sv[j + i], i == count - 1);
                 j = k + 1;
@@ -432,7 +611,12 @@ typedef struct {
     const dc_course *c;
     const dc_set *d;
     float m[12], depth_scale;
+    int light; /* lights[]'s index, -1 unlit */
+    int is_shadow;
+    float shadow[4];
 } queued;
+static model_light lights[16];
+static int nlights;
 static queued queue[64];
 static int nqueue;
 
@@ -445,6 +629,8 @@ static void enqueue(const dc_course *c, const dc_set *d, const float m[12], floa
     q->d = d;
     memcpy(q->m, m, sizeof q->m);
     q->depth_scale = scale;
+    q->light = -1;
+    q->is_shadow = 0;
 }
 
 void dc_render_begin(const dc_cam *cam, dc_stats *stats)
@@ -453,6 +639,7 @@ void dc_render_begin(const dc_cam *cam, dc_stats *stats)
     st = stats ? stats : &dummy;
     memset(st, 0, sizeof *st);
     focal = cam->focal;
+    focal_y = cam->focal_y;
     cur_cam = *cam;
     /* world -> camera rows; the sky is centred on the eye */
     for (int k = 0; k < 3; k++) {
@@ -462,7 +649,8 @@ void dc_render_begin(const dc_cam *cam, dc_stats *stats)
         cam_m[k * 4 + 3] = -(a[0] * cam->eye[0] + a[1] * cam->eye[1] + a[2] * cam->eye[2]);
         sky_m[k * 4 + 3] = 0;
     }
-    nqueue = 0;
+    nqueue = nlights = 0;
+    fog_near = 0;
 }
 
 void dc_render_course(const dc_course *c)
@@ -473,12 +661,66 @@ void dc_render_course(const dc_course *c)
         st->tex_missing += !c->tex[i].vram;
     /* the sky dome (40 m) behind everything, then the rest with its depth
        scaled up past it (the GL renderer clears depth) */
+    if (c->sight.data) { /* the models authored for where the eye is */
+        const uint8_t *list = gt4_course_vision_select(&c->sight, cur_cam.eye, NULL);
+        memset(c->shown, list == NULL, (size_t)c->nmodels);
+        for (int i = 0, n = list ? list[0] | list[1] << 8 : 0; i < n; i++)
+            c->shown[list[2 + i * 2] | list[3 + i * 2] << 8] = 1;
+    }
+    fog_near = c->light.fog_distance;
+    fog_floor = c->light.fog_max < 0 ? 0 : c->light.fog_max > 1 ? 1 : c->light.fog_max;
+    for (int k = 0; k < 3; k++)
+        fog_col[k] = c->light.fog_rgb[k] > 1 ? 1 : c->light.fog_rgb[k];
+    pvr_fog_vertex_color(fog_col[0], fog_col[1], fog_col[2]);
     enqueue(c, &c->set[DCM_SKY], sky_m, 1.0f);
     enqueue(c, &c->set[DCM_FAR], cam_m, 256.0f);
     enqueue(c, &c->set[DCM_WORLD], cam_m, 256.0f);
 }
 
-void dc_render_model(const dc_course *mdl, const float pos[3], const float rot[9])
+/* The course's lights on a car over ground of this sun and level
+   (race_view.c's car_light, func_00397FF8), turned into its space. */
+static void light_model(const dc_course *crs, const float pos[3], const float rot[9], float sun,
+                        float level, model_light *l)
+{
+    const dcm_light *in = &crs->light;
+    float f[3], view[3], d[3];
+    memset(l, 0, sizeof *l);
+    for (int i = 0; i < 3; i++)
+        f[i] = (1 - (1 - sun) * in->fade[i][0]) * in->fade[i][1] * level + (1 - in->fade[i][1]);
+    for (int k = 0; k < 3; k++)
+        d[k] = cur_cam.eye[k] - pos[k];
+    for (int k = 0; k < 3; k++) { /* world to model: the transpose */
+        l->eye[k] = rot[k] * d[0] + rot[3 + k] * d[1] + rot[6 + k] * d[2];
+        view[k] = -(rot[k] * cur_cam.f[0] + rot[3 + k] * cur_cam.f[1] + rot[6 + k] * cur_cam.f[2]);
+    }
+    memcpy(l->rot, rot, sizeof l->rot);
+    for (unsigned i = 0; i < in->nlights && i < 4; i++) {
+        const float *w = in->dir[i];
+        float len = sqrtf(dot(w, w));
+        for (int k = 0; k < 3; k++)
+            l->ambient[k] += in->ambient[i][k] * f[0];
+        if (len < 1e-6f)
+            continue;
+        int n = l->n++;
+        for (int k = 0; k < 3; k++) {
+            l->dir[n][k] = (rot[k] * w[0] + rot[3 + k] * w[1] + rot[6 + k] * w[2]) / len;
+            l->half[n][k] = l->dir[n][k] + view[k];
+            l->diffuse[n][k] = in->diffuse[i][k] * f[1];
+            l->specular[n][k] = in->specular[i][k] * f[2];
+        }
+        len = sqrtf(dot(l->half[n], l->half[n]));
+        for (int k = 0; k < 3; k++)
+            l->half[n][k] = len > 1e-6f ? l->half[n][k] / len : 0;
+    }
+    l->limit = in->limit;
+    l->env_color[0] = in->env_color[0];
+    l->env_color[1] = in->env_color[1];
+    if (in->env_tex >= 0 && in->env_tex < crs->ntex && crs->tex[in->env_tex].vram)
+        l->env = &crs->tex[in->env_tex];
+}
+
+void dc_render_model(const dc_course *mdl, const dc_course *crs, const float pos[3],
+                     const float rot[9], float sun, float level)
 {
     if (!mdl)
         return;
@@ -490,7 +732,51 @@ void dc_render_model(const dc_course *mdl, const float pos[3], const float rot[9
             m[k * 4 + j] = a[0] * rot[j] + a[1] * rot[3 + j] + a[2] * rot[6 + j];
         m[k * 4 + 3] = a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
     }
+    int before = nqueue;
     enqueue(mdl, &mdl->set[DCM_WORLD], m, 256.0f);
+    if (nqueue > before && crs && nlights < (int)(sizeof lights / sizeof lights[0])) {
+        light_model(crs, pos, rot, sun, level, &lights[nlights]);
+        queue[before].light = nlights++;
+    }
+}
+
+/* The car's shadow on the ground (race_view.c's draw_shadow): pos and rot
+   the ground's frame under the car; its shape laid flat along the sun, then
+   the dark patch under it. */
+void dc_render_shadow(const dc_course *mdl, const dc_course *crs, const float pos[3],
+                      const float rot[9], float sun, float level)
+{
+    if (!mdl || !crs || !(crs->light.shadow_alpha > 0))
+        return;
+    const dcm_light *l = &crs->light;
+    float way[3] = {0, 0, 0};
+    for (int c = 0; c < 3; c++)
+        for (int k = 0; k < 3; k++)
+            way[c] += rot[k * 3 + c] * l->shadow_way[k];
+    for (int pass = 0; pass < 2; pass++) {
+        float r[9], m[12], d[3];
+        memcpy(r, rot, sizeof r);
+        if (!pass)
+            for (int k = 0; k < 3; k++)
+                r[k * 3 + 1] = rot[k * 3] * way[0] + rot[k * 3 + 2] * way[2];
+        for (int k = 0; k < 3; k++)
+            d[k] = pos[k] + rot[k * 3 + 1] * 0.02f - cur_cam.eye[k];
+        for (int k = 0; k < 3; k++) {
+            const float *a = &cam_m[k * 4];
+            for (int j = 0; j < 3; j++)
+                m[k * 4 + j] = a[0] * r[j] + a[1] * r[3 + j] + a[2] * r[6 + j];
+            m[k * 4 + 3] = a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
+        }
+        int before = nqueue;
+        /* a little nearer, so the road's own triangles do not cut it */
+        enqueue(mdl, &mdl->set[pass ? DCM_CONTACT : DCM_CAST], m, 256.0f * 1.003f);
+        if (nqueue == before)
+            continue;
+        queue[before].is_shadow = 1;
+        memcpy(queue[before].shadow, l->shadow_rgb, sizeof l->shadow_rgb);
+        queue[before].shadow[3] = pass ? l->shadow_alpha
+            : l->shadow_alpha * (sun * (l->shadow_sun - l->shadow_shade) + l->shadow_shade) * level;
+    }
 }
 
 void dc_render_end(void)
@@ -503,7 +789,10 @@ void dc_render_end(void)
         last_hdr = NULL;
         for (int i = 0; i < nqueue; i++) {
             depth_scale = queue[i].depth_scale;
-            draw_set(queue[i].c, queue[i].d, queue[i].m, pass);
+            set_fog = queue[i].depth_scale != 1.0f;
+            draw_set(queue[i].c, queue[i].d, queue[i].m, pass,
+                     queue[i].light >= 0 ? &lights[queue[i].light] : NULL,
+                     queue[i].is_shadow ? queue[i].shadow : NULL);
         }
         flush();
         pvr_list_finish();
@@ -517,5 +806,28 @@ void dc_chase_cam(const float pos[3], const float rot[9], dc_cam *cam)
     float target[3];
     race_chase_camera(pos, rot, 0, RACE_CAMERA_DISTANCE, cam->eye, target);
     race_look_at(cam->eye, target, cam->r, cam->u, cam->f);
-    cam->focal = 240.0f / tanf(RACE_CAMERA_FOV_Y / 2 * 3.14159265f / 180.0f);
+    cam->focal = cam->focal_y = 240.0f / tanf(RACE_CAMERA_FOV_Y / 2 * 3.14159265f / 180.0f);
+}
+
+int dc_course_cam_point(const dc_course *c, int view, float point[8])
+{
+    if (!c || view < 0 || view >= c->ncam)
+        return 0;
+    memcpy(point, c->cam_point[view], 8 * sizeof *point);
+    return 1;
+}
+
+void dc_game_cam(const float eye[3], const float rows[9], dc_cam *cam)
+{
+    for (int k = 0; k < 3; k++) {
+        cam->eye[k] = eye[k];
+        cam->r[k] = rows[k];
+        cam->u[k] = rows[3 + k];
+        cam->f[k] = -rows[6 + k];
+    }
+    /* race_game.c's lens behind the car: sx 1.73205, sy sx * 1.30122, on
+       a 4:3 frame 448 lines high (race_view.c), here 640x480 */
+    const float sx = 1.73205f;
+    cam->focal = sx * (448.0f * 4 / 3) / 2;
+    cam->focal_y = sx * 1.30122f * 240.0f;
 }

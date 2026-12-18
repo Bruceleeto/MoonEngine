@@ -9,7 +9,7 @@ typedef struct dc_course dc_course;
    length in pixels of the 640x480 screen. */
 typedef struct {
     float eye[3], r[3], u[3], f[3];
-    float focal;
+    float focal, focal_y;
 } dc_cam;
 
 typedef struct {
@@ -25,12 +25,23 @@ dc_course *dc_course_load(const char *path);
 void dc_course_free(dc_course *c);
 /* One frame: begin, the course (sky, far set, world), models, end. A
    model is a converted car (its world set), placed by gt4_race_run_pose's
-   pos and rot (row-major, world = rot * model + pos). */
+   pos and rot (row-major, world = rot * model + pos), lit by the course's
+   lights over ground of this sun and level (gt4_race_run_shadow). */
 void dc_render_begin(const dc_cam *cam, dc_stats *stats);
 void dc_render_course(const dc_course *c);
-void dc_render_model(const dc_course *model, const float pos[3], const float rot[9]);
+void dc_render_model(const dc_course *model, const dc_course *crs, const float pos[3],
+                     const float rot[9], float sun, float level);
+/* its shadow: gt4_race_run_shadow's pos, rot, sun and level */
+void dc_render_shadow(const dc_course *model, const dc_course *crs, const float pos[3],
+                      const float rot[9], float sun, float level);
 void dc_render_end(void);
-/* A chase camera behind a car (gt4_race_run_pose's pos and rot). */
+/* A car's camera point (its model's, for gt4_race_run_camera); 0 if none. */
+int dc_course_cam_point(const dc_course *c, int view, float point[8]);
+/* The game's race camera: gt4_race_run_camera's eye and rows (right, up,
+   back), with the lens the PC gives the chase view. */
+void dc_game_cam(const float eye[3], const float rows[9], dc_cam *cam);
+/* The PC race view's fallback camera, for a car without camera points
+   (gt4_race_run_pose's pos and rot). */
 void dc_chase_cam(const float pos[3], const float rot[9], dc_cam *cam);
 
 #endif

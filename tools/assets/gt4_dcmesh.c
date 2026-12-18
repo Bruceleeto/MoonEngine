@@ -97,7 +97,44 @@ static int write_tga(const char *path, const uint8_t *rgba, int w, int h)
 }
 
 /* Resample to powers of two, find the tint, start pvrtex unless cached. */
-static int tex_start(const tex1_image *im, tex_job *j)
+enum { TEX_SOLID, TEX_CUT, TEX_BLEND };
+
+/* How much brighter the texture can be stored: up to 2 (GT4 authors course
+   textures at half intensity), letting one texel in 200 clip. */
+static float tex_gain(const tex1_image *im)
+{
+    unsigned hist[256] = {0}, n = 0, over = 0;
+    for (int i = 0; im->rgba && i < im->width * im->height; i++) {
+        const uint8_t *c = im->rgba + i * 4;
+        uint8_t m = c[0] > c[1] ? c[0] : c[1];
+        if (!c[3])
+            continue;
+        hist[m > c[2] ? m : c[2]]++;
+        n++;
+    }
+    int top = 255;
+    while (top > 1 && (over += hist[top]) <= n / 200)
+        top--;
+    float g = 255.0f / (float)top;
+    return g > 2 ? 2 : g;
+}
+
+static int alpha_passes(const tex1_image *im, int i, int func, int ref)
+{
+    int a = im->native_alpha ? im->native_alpha[i] : (im->rgba[i * 4 + 3] + 1) / 2;
+    switch (func) {
+    case 0: return 0;
+    case 2: return a < ref;
+    case 3: return a <= ref;
+    case 4: return a == ref;
+    case 5: return a >= ref;
+    case 6: return a > ref;
+    case 7: return a != ref;
+    }
+    return 1;
+}
+
+static int tex_start(const tex1_image *im, int mode, int func, int ref, float gain, tex_job *j)
 {
     int have = im->rgba && im->width > 0 && im->height > 0;
     int w = have ? pow2_size(im->width) : 8, h = have ? pow2_size(im->height) : 8;
@@ -115,10 +152,16 @@ static int tex_start(const tex1_image *im, tex_job *j)
             }
             const uint8_t *c =
                 im->rgba + ((size_t)(y * im->height / h) * im->width + x * im->width / w) * 4;
-            memcpy(o, c, 4);
+            for (int k = 0; k < 3; k++) {
+                float v = c[k] * gain + 0.5f;
+                o[k] = (uint8_t)(v > 255 ? 255 : v);
+            }
+            o[3] = mode == TEX_BLEND ? c[3]
+                   : mode == TEX_CUT && !alpha_passes(im, (int)((c - im->rgba) / 4), func, ref)
+                       ? 0 : 255;
             if (((x ^ y) & 3) == 0)
                 for (int k = 0; k < 3; k++, n += k == 3)
-                    sum[k] += c[k];
+                    sum[k] += o[k];
         }
     j->t.w = (uint16_t)w;
     j->t.h = (uint16_t)h;
@@ -205,73 +248,224 @@ typedef struct {
     dcm_group *g;
     dcm_strip *s;
     dcm_vert *v;
-    unsigned ng, ns, nv;
+    int8_t (*n)[4]; /* normals and materials: cars only */
+    dcm_mat *m;
+    unsigned ng, ns, nv, nm;
 } set_out;
+
+/* The textures the strips use: one per image, alpha treatment and test. */
+typedef struct {
+    const tex1_image *im;
+    int mode, func, ref;
+    float gain;
+} tex_use;
+static tex_use *uses;
+static int nuses;
+
+static int use_texture(const tex1_image *im, int mode, int func, int ref)
+{
+    if (mode != TEX_CUT)
+        func = ref = 0;
+    for (int i = 0; i < nuses; i++)
+        if (uses[i].im == im && uses[i].mode == mode && uses[i].func == func && uses[i].ref == ref)
+            return i;
+    tex_use *q = realloc(uses, sizeof *uses * (size_t)(nuses + 1));
+    if (!q || nuses > 32000)
+        return -1;
+    uses = q;
+    uses[nuses] = (tex_use){im, mode, func, ref, tex_gain(im)};
+    return nuses++;
+}
 
 static int same(const dcm_vert *a, const dcm_vert *b)
 {
     return !memcmp(a, b, sizeof *a);
 }
 
-/* 0: opaque, 1: alpha only on or off, 2: partial alpha */
-static int tex_alpha_class(const tex1_image *im) /* 0 opaque, 1 on/off, 2 partial */
+/* 0: opaque (254 is a palette's 127 of 128), 1: alpha only on or off, 2: partial */
+static int tex_alpha_class(const tex1_image *im)
 {
     int cls = 0;
-    for (int i = 0; im->rgba && i < im->width * im->height; i++) {
+    for (int i = 0; im->rgba && i < im->width * im->height && cls < 2; i++) {
         uint8_t a = im->rgba[i * 4 + 3];
-        if (a != 255)
-            cls = a == 0 && cls < 2 ? 1 : 2;
-        if (cls == 2)
-            break;
+        if (a < 250)
+            cls = a == 0 ? 1 : 2;
     }
     return cls;
 }
 
-static void build_set(const gt4_model *m, const int *remap, set_out *o)
+/* Does the alpha test drop any texel? */
+static int tex_cuts(const tex1_image *im, int func, int ref)
 {
+    for (int i = 0; im->rgba && i < im->width * im->height; i++)
+        if (!alpha_passes(im, i, func, ref))
+            return 1;
+    return 0;
+}
+
+/* The frame's alpha, as a share, where triangle t is reflected on: what
+   the last earlier triangle in the same place that writes alpha left there
+   (sampled a little inside each corner), and nothing where the destination
+   test (pass on bit 7) turns the reflection away: 128 is matte, 127 the
+   fullest shine. 0 when no corner reflects. */
+static int reflectivity(const gt4_model *m, int t, float out[3])
+{
+    const gt4_triangle *r = &m->triangles[t];
+    for (int e = t - 1; e >= 0; e--) {
+        const gt4_triangle *q = &m->triangles[e];
+        int at[3] = {-1, -1, -1};
+        if ((q->state.color_mask >> 24) == 0xff || q->texture < 0 || q->texture >= m->ntextures ||
+            q->kind == 2)
+            continue;
+        for (int j = 0; j < 3; j++)
+            for (int k = 0; k < 3 && at[j] < 0; k++)
+                if (!memcmp(r->v[j].p, q->v[k].p, sizeof q->v[k].p))
+                    at[j] = k;
+        if (at[0] < 0 || at[1] < 0 || at[2] < 0)
+            continue;
+        const tex1_image *im = &m->textures[q->texture];
+        float cu = (q->v[0].uv[0] + q->v[1].uv[0] + q->v[2].uv[0]) / 3,
+              cv = (q->v[0].uv[1] + q->v[1].uv[1] + q->v[2].uv[1]) / 3, any = 0;
+        for (int j = 0; j < 3; j++) {
+            float sum = 0;
+            for (int step = 1; step <= 4; step++) { /* from near the corner toward the middle */
+                float w = step * 0.12f;
+                float u = q->v[at[j]].uv[0] * (1 - w) + cu * w, v = q->v[at[j]].uv[1] * (1 - w) + cv * w;
+                int x = (int)((u - floorf(u)) * (float)im->width), y = (int)((v - floorf(v)) * (float)im->height);
+                x = x >= im->width ? im->width - 1 : x;
+                y = y >= im->height ? im->height - 1 : y;
+                int i = y * im->width + x;
+                int a = im->native_alpha ? im->native_alpha[i] : (im->rgba[i * 4 + 3] + 1) / 2;
+                if (r->state.destination_test && (a >> 7) != r->state.destination_bit)
+                    a = 0;
+                sum += a > 128 ? 128 : a;
+            }
+            out[j] = sum / (4 * 128);
+            any += out[j];
+        }
+        return any > 0.01f;
+    }
+    out[0] = out[1] = out[2] = 1; /* nothing under it: as the layer has it */
+    return -1;
+}
+
+static int use_material(set_out *o, const gt4_vertex *v, float scale)
+{
+    dcm_mat k = {.shine = v->shine, .scale = scale};
+    memcpy(k.diffuse, v->rgb, sizeof k.diffuse);
+    memcpy(k.ambient, v->ambient, sizeof k.ambient);
+    memcpy(k.specular, v->specular, sizeof k.specular);
+    for (unsigned i = 0; i < o->nm; i++)
+        if (!memcmp(&o->m[i], &k, sizeof k))
+            return (int)i + 1;
+    if (o->nm == 255)
+        return 255;
+    o->m[o->nm++] = k;
+    return (int)o->nm;
+}
+
+enum { SET_COURSE, SET_CAR, SET_SHADOW };
+static void build_set(const gt4_model *m, int what, set_out *o)
+{
+    int lit = what == SET_CAR;
     memset(o, 0, sizeof *o);
     if (!m || m->count <= 0)
         return;
     o->g = calloc((size_t)m->count, sizeof *o->g);
     o->s = calloc((size_t)m->count, sizeof *o->s);
     o->v = calloc((size_t)m->count * 3, sizeof *o->v);
-    if (!o->g || !o->s || !o->v)
+    if (lit) {
+        o->n = calloc((size_t)m->count * 3, sizeof *o->n);
+        o->m = calloc(255, sizeof *o->m);
+    }
+    if (!o->g || !o->s || !o->v || (lit && (!o->n || !o->m)))
         return;
+    int env_tris = 0, env_dull = 0, env_lost = 0;
     /* which textures have alpha: 0 none, 1 on/off, 2 partial */
     int *cls = malloc(sizeof(int) * (size_t)(m->ntextures + 1));
     for (int i = 0; cls && i < m->ntextures; i++)
         cls[i] = tex_alpha_class(&m->textures[i]);
     dcm_vert a = {0}, b = {0};
+    int8_t na[4] = {0}, nb[4] = {0};
     int model = -1;
     for (int t = 0; t < m->count; t++) {
         const gt4_triangle *tri = &m->triangles[t];
         dcm_strip key = {0};
         int textured = tri->texture >= 0 && tri->texture < m->ntextures;
-        key.tex = (int16_t)(textured ? remap[tri->texture] : -1);
+        float shine[3] = {1, 1, 1};
+        const tex1_image *im = textured ? &m->textures[tri->texture] : NULL;
+        key.tex = -1;
+        /* layers that only write the frame's alpha: reflectivity() reads them */
+        if ((tri->state.color_mask & 0xffffff) == 0xffffff && what != SET_SHADOW)
+            continue;
+        /* the pressed brake lamps, and the hot brake discs' glow */
+        if (lit && (tri->lamp == 2 || (tri->kind == 5 && tri->blend_enabled)))
+            continue;
+        int env = lit && tri->kind == 2 && tri->texture == -2;
+        if (env) {
+            env_tris++;
+            int hit = reflectivity(m, t, shine);
+            env_lost += hit < 0;
+            if (!hit) {
+                env_dull++;
+                continue;
+            }
+        }
         /* GT4 tests and blends almost everything; what is opaque in
            effect (an opaque texture, vertex alpha 1, the ordinary blend)
            goes to the OP list */
         int tex_alpha = textured && cls ? cls[tri->texture] : 0;
         int vert_alpha = tri->v[0].alpha < .999f || tri->v[1].alpha < .999f || tri->v[2].alpha < .999f;
-        int blend = tri->blend_enabled;
-        uint8_t ga = tri->state.blend;
-        if (blend && (ga >> 4 & 3) == 1)
+        int blend = tri->blend_enabled || what == SET_SHADOW;
+        uint8_t ga = what == SET_SHADOW ? 0x44 : tri->state.blend;
+        if (env)
+            key.flags |= DCM_STRIP_ENV;
+        else if (blend && (ga >> 4 & 3) == 1)
             key.flags |= DCM_STRIP_DEST_ALPHA;
-        else if (blend && ga == 0x44 && !tex_alpha && !vert_alpha)
+        else if (blend && ga == 0x44 && !tex_alpha && !vert_alpha && what != SET_SHADOW)
             blend = 0; /* Cs As + Cd (1 - As) with As = 1 */
         else if (blend && (ga >> 4 & 3) == 2 && tri->state.fixed_alpha >= 128 && ga == 0x64)
             blend = 0; /* the same with FIX = 1 */
-        key.flags |= (uint8_t)((blend ? DCM_STRIP_BLEND : 0) |
-                               (tri->state.alpha_test && tex_alpha ? DCM_STRIP_ALPHA_TEST : 0));
-        key.blend = (uint8_t)tri->state.blend;
+        int cut = !blend && textured && tri->state.alpha_test &&
+                  tex_cuts(im, tri->state.alpha_func, tri->state.alpha_ref);
+        key.flags |= (uint8_t)((blend ? DCM_STRIP_BLEND : 0) | (cut ? DCM_STRIP_ALPHA_TEST : 0));
+        if (tri->state.cull && what != SET_SHADOW)
+            key.flags |= DCM_STRIP_CULL;
+        key.blend = ga;
         key.fixed_alpha = tri->state.fixed_alpha;
+        float gain = 1;
+        if (textured && !(key.flags & DCM_STRIP_DEST_ALPHA)) {
+            key.tex = (int16_t)use_texture(im, blend ? TEX_BLEND : cut ? TEX_CUT : TEX_SOLID,
+                                           tri->state.alpha_func, tri->state.alpha_ref);
+            if (key.tex >= 0)
+                gain = uses[key.tex].gain;
+        }
+        if (lit && (tri->kind == 1 || env))
+            key.mat = (uint8_t)use_material(o, &tri->v[0], 1 / gain);
         dcm_vert in[3];
+        int8_t nrm[3][4] = {{0}};
         for (int j = 0; j < 3; j++) {
             const gt4_vertex *v = &tri->v[j];
-            float s = textured ? 2.0f : 1.0f; /* untextured: the PS2 vertex colour as is */
+            /* the course's colours come out doubled (world.color_scale);
+               untextured: the PS2 vertex colour as is; a car's flat ones
+               are the colour itself */
+            float s = what != SET_COURSE ? 1 / gain : textured ? 2.0f / gain : 1.0f;
             in[j] = (dcm_vert){v->p[0], v->p[1], v->p[2], v->uv[0], v->uv[1],
                                argb(v->rgb[0] * s, v->rgb[1] * s, v->rgb[2] * s,
-                                    v->alpha > 1 ? 1 : v->alpha)};
+                                    env ? shine[j] : v->alpha > 1 ? 1 : v->alpha)};
+            float len = sqrtf(v->normal[0] * v->normal[0] + v->normal[1] * v->normal[1] +
+                              v->normal[2] * v->normal[2]);
+            for (int k = 0; lit && len > 1e-6f && k < 3; k++)
+                nrm[j][k] = (int8_t)lrintf(v->normal[k] / len * 127);
+        }
+        if (tri->state.cull == 2) { /* its front face is the one dropped */
+            dcm_vert sv = in[1];
+            int8_t sn[4];
+            in[1] = in[2];
+            in[2] = sv;
+            memcpy(sn, nrm[1], 4);
+            memcpy(nrm[1], nrm[2], 4);
+            memcpy(nrm[2], sn, 4);
         }
         /* a new group where the source model changes */
         if (tri->source_model != model || !o->ng) {
@@ -279,6 +473,7 @@ static void build_set(const gt4_model *m, const int *remap, set_out *o)
             dcm_group *g = &o->g[o->ng++];
             g->first_strip = o->ns;
             g->first_vert = o->nv;
+            g->model = (uint32_t)model;
             for (int k = 0; k < 3; k++) {
                 g->lo[k] = INFINITY;
                 g->hi[k] = -INFINITY;
@@ -295,40 +490,54 @@ static void build_set(const gt4_model *m, const int *remap, set_out *o)
         if (o->ns > g->first_strip) {
             const dcm_strip *s = &o->s[o->ns - 1];
             if (s->tex == key.tex && s->flags == key.flags && s->blend == key.blend &&
-                s->fixed_alpha == key.fixed_alpha && s->len < 0xfff0) {
+                s->fixed_alpha == key.fixed_alpha && s->mat == key.mat && s->len < 0xfff0) {
                 int has_a = 0, has_b = 0;
                 for (int j = 0; j < 3; j++) {
-                    if (!has_a && same(&in[j], &a))
+                    if (!has_a && same(&in[j], &a) && !memcmp(nrm[j], na, 4))
                         has_a = 1;
-                    else if (!has_b && same(&in[j], &b))
+                    else if (!has_b && same(&in[j], &b) && !memcmp(nrm[j], nb, 4))
                         has_b = 1;
                     else
                         fresh = j;
                 }
                 if (!has_a || !has_b)
                     fresh = -1;
+                /* a one-sided strip's triangles must alternate */
+                if (fresh >= 0 && key.flags & DCM_STRIP_CULL &&
+                    !same(&in[(fresh + 1) % 3], s->len & 1 ? &b : &a))
+                    fresh = -1;
             }
         }
         if (fresh >= 0) {
+            if (lit)
+                memcpy(o->n[o->nv], nrm[fresh], 4);
             o->v[o->nv++] = in[fresh];
             o->s[o->ns - 1].len++;
             a = b;
             b = in[fresh];
+            memcpy(na, nb, 4);
+            memcpy(nb, nrm[fresh], 4);
         } else {
-            for (int j = 0; j < 3; j++)
+            for (int j = 0; j < 3; j++) {
+                if (lit)
+                    memcpy(o->n[o->nv], nrm[j], 4);
                 o->v[o->nv++] = in[j];
+            }
             key.len = 3;
             o->s[o->ns++] = key;
             a = in[1];
             b = in[2];
+            memcpy(na, nrm[1], 4);
+            memcpy(nb, nrm[2], 4);
         }
         g->nstrips = o->ns - g->first_strip;
         g->nverts = o->nv - g->first_vert;
     }
     free(cls);
+    if (env_tris)
+        fprintf(stderr, "dcmesh: reflections: %d triangles, %d matte, %d with nothing under them\n",
+                env_tris, env_dull, env_lost);
 }
-
-/* ---- the course ----------------------------------------------------------- */
 
 static gt4_model *course_set(const uint8_t *data, size_t size, int field)
 {
@@ -338,6 +547,211 @@ static gt4_model *course_set(const uint8_t *data, size_t size, int field)
         return NULL;
     return gt4_model_decode_world(data + at, size - at, NULL);
 }
+
+/* ---- a course's light ----------------------------------------------------- */
+
+static uint32_t rd32(const uint8_t *p)
+{
+    uint32_t v;
+    memcpy(&v, p, 4);
+    return v;
+}
+
+/* Env0's lights, reflection colour and fog (race_view.c: course_lights,
+   course_env_colour, course_fog). turn: the reflected sky's, degrees. */
+static void read_light(const uint8_t *data, size_t size, dcm_light *l, float turn[2])
+{
+    memset(l, 0, sizeof *l);
+    l->env_tex = -1;
+    l->limit = 2;
+    uint32_t env = size >= 0x84 ? rd32(data + 0x80) : 0;
+    if (!env || env > size || size - env < 0xAD0 || memcmp(data + env, "Env0", 4))
+        return;
+    const uint8_t *e = data + env;
+    float k[8], scale[2], c[3];
+    memcpy(scale, e + 0x38, 8);
+    for (int i = 0; i < 4; i++) {
+        const uint8_t *b = e + 0xD0 + i * 0x80;
+        if (!(rd32(e + 0x10) >> i & 1))
+            continue;
+        memcpy(l->dir[l->nlights], b, 12);
+        memcpy(l->ambient[l->nlights], b + 0x10, 12);
+        memcpy(l->diffuse[l->nlights], b + 0x20, 12);
+        memcpy(l->specular[l->nlights], b + 0x30, 12);
+        l->nlights++;
+    }
+    memcpy(k, e + 0xAB0, sizeof k);
+    l->fade[0][0] = 1 - k[6], l->fade[0][1] = 1 - k[7];
+    l->fade[1][0] = 1 - k[1], l->fade[1][1] = 1 - k[3];
+    l->fade[2][0] = 1 - k[4], l->fade[2][1] = 1 - k[5];
+    l->limit = (scale[0] > 0 ? scale[0] : 1) * 255 / 128;
+    memcpy(k, e + 0x30, 12);
+    float fix = k[2] * 128;
+    fix = fix < 0 ? 0 : fix > 255 ? 255 : (float)(int)fix;
+    l->env_color[0] = k[1] * fix / 128;
+    l->env_color[1] = k[1] * k[0] * fix / 128;
+    memcpy(&turn[0], e + 0x48, 4);
+    memcpy(&turn[1], e + 0x28, 4);
+    memcpy(c, e + 0x60, 12);
+    memcpy(&l->fog_distance, e + 0x70, 4);
+    memcpy(&l->fog_max, e + 0x74, 4);
+    float q = scale[0] * scale[1];
+    for (int i = 0; i < 3; i++) {
+        float v = c[i] / (q > 0 ? q : 1);
+        l->fog_rgb[i] = (float)(int)((v < 0 ? 0 : v > 1 ? 1 : v) * 255) / 255 * 2;
+    }
+}
+
+/* Env0's car shadow (race_view.c: course_shadow). */
+static void read_shadow(const uint8_t *data, size_t size, dcm_light *l)
+{
+    uint32_t env = size >= 0x84 ? rd32(data + 0x80) : 0;
+    if (!env || env > size || size - env < 0xABC || memcmp(data + env, "Env0", 4))
+        return;
+    float c[4], t[3], f[3], scale;
+    const float d = 3.14159265f / 180;
+    memcpy(c, data + env + 0xA60, 16);
+    memcpy(t, data + env + 0xA70, 12);
+    memcpy(f, data + env + 0xAB0, 12);
+    memcpy(&scale, data + env + 0x38, 4);
+    if (!(scale > 0))
+        return;
+    float fix = scale * 128;
+    fix = fix > 255 ? 255 : (float)(int)fix;
+    for (int i = 0; i < 3; i++)
+        l->shadow_rgb[i] = c[i] / scale * fix / 128;
+    l->shadow_alpha = c[3];
+    l->shadow_sun = f[0];
+    l->shadow_shade = f[2];
+    float a = -t[0] * d, b = -t[1] * d;
+    l->shadow_way[0] = sinf(b) * cosf(a) * t[2];
+    l->shadow_way[1] = -sinf(a) * t[2];
+    l->shadow_way[2] = cosf(b) * cosf(a) * t[2];
+}
+
+/* The bytes a checked Vls0 block reaches: its tables and lists. */
+static size_t vision_extent(const uint8_t *d)
+{
+    unsigned cells = (unsigned)(d[0x10] | d[0x11] << 8) * (unsigned)(d[0x12] | d[0x13] << 8);
+    size_t grid = rd32(d + 0x14), count = rd32(d + 0x30), nodes = rd32(d + 0x34);
+    size_t end = grid + cells * 4;
+    if (nodes + count * 16 > end)
+        end = nodes + count * 16;
+    for (size_t i = 0; i < count; i++) {
+        size_t list = rd32(d + nodes + i * 16);
+        size_t e = list + 2 + (size_t)(d[list] | d[list + 1] << 8) * 2;
+        end = e > end ? e : end;
+    }
+    for (unsigned i = 0; i < cells; i++) {
+        size_t at = rd32(d + grid + i * 4);
+        while (rd32(d + at))
+            at += 4;
+        end = at + 4 > end ? at + 4 : end;
+    }
+    return end;
+}
+
+/* Where the ray from o along d meets the triangle: distance or -1. */
+static float ray_triangle(const gt4_triangle *t, const float o[3], const float d[3], float *u, float *v)
+{
+    float a[3], b[3], p[3], s[3], q[3];
+    for (int k = 0; k < 3; k++) {
+        a[k] = t->v[1].p[k] - t->v[0].p[k];
+        b[k] = t->v[2].p[k] - t->v[0].p[k];
+        s[k] = o[k] - t->v[0].p[k];
+    }
+    p[0] = d[1] * b[2] - d[2] * b[1], p[1] = d[2] * b[0] - d[0] * b[2], p[2] = d[0] * b[1] - d[1] * b[0];
+    float det = a[0] * p[0] + a[1] * p[1] + a[2] * p[2];
+    if (fabsf(det) < 1e-12f)
+        return -1;
+    *u = (s[0] * p[0] + s[1] * p[1] + s[2] * p[2]) / det;
+    if (*u < 0 || *u > 1)
+        return -1;
+    q[0] = s[1] * a[2] - s[2] * a[1], q[1] = s[2] * a[0] - s[0] * a[2], q[2] = s[0] * a[1] - s[1] * a[0];
+    *v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det;
+    if (*v < 0 || *u + *v > 1)
+        return -1;
+    return (b[0] * q[0] + b[1] * q[1] + b[2] * q[2]) / det;
+}
+
+/* The triangle's colour at a hit, 0..1 and alpha, not doubled (as the PS2
+   has the reflection picture in memory). */
+static void shade(const gt4_model *m, const gt4_triangle *t, float u, float v, float out[4])
+{
+    const gt4_vertex *a = &t->v[0], *b = &t->v[1], *c = &t->v[2];
+    float w = 1 - u - v;
+    const tex1_image *im = t->texture >= 0 && t->texture < m->ntextures ? &m->textures[t->texture] : NULL;
+    for (int k = 0; k < 3; k++)
+        out[k] = (a->rgb[k] * w + b->rgb[k] * u + c->rgb[k] * v) * (im ? 1 : 0.5f);
+    out[3] = a->alpha * w + b->alpha * u + c->alpha * v;
+    if (im && im->rgba) {
+        float s = a->uv[0] * w + b->uv[0] * u + c->uv[0] * v, r = a->uv[1] * w + b->uv[1] * u + c->uv[1] * v;
+        int x = (int)((s - floorf(s)) * (float)im->width), y = (int)((r - floorf(r)) * (float)im->height);
+        const uint8_t *p = im->rgba + ((y < im->height ? y : im->height - 1) * im->width +
+                                       (x < im->width ? x : im->width - 1)) * 4;
+        for (int k = 0; k < 4; k++)
+            out[k] *= p[k] / 255.0f;
+    }
+    for (int k = 0; k < 4; k++)
+        out[k] = out[k] < 0 ? 0 : out[k] > 1 ? 1 : out[k];
+}
+
+/* The surroundings the cars reflect, seen from `from`: the course's
+   reflection scenery (+0x14) before its reflected sky (+0x5C). The PC draws
+   them around each car every frame; here one picture serves the course. */
+enum { ENV_SIZE = 128 };
+static int bake_env(const uint8_t *data, size_t size, const float from[3], const float turn[2], tex1_image *im)
+{
+    gt4_model *scenery = course_set(data, size, 0x14), *sky = course_set(data, size, 0x5C);
+    memset(im, 0, sizeof *im);
+    if ((!scenery && !sky) || !(im->rgba = malloc(ENV_SIZE * ENV_SIZE * 4)))
+        return 0;
+    im->width = im->height = im->tex_w = im->tex_h = ENV_SIZE;
+    const float deg = 3.14159265f / 180, zero[3] = {0, 0, 0};
+    float cx = cosf(turn[0] * deg), sx = sinf(turn[0] * deg), cy = cosf(turn[1] * deg), sy = sinf(turn[1] * deg);
+    const float r[9] = {cy, 0, sy, sx * sy, cx, -sx * cy, -cx * sy, sx, cx * cy}; /* Rx * Ry */
+    for (int y = 0; y < ENV_SIZE; y++)
+        for (int x = 0; x < ENV_SIZE; x++) {
+            float px = ((x + .5f) / ENV_SIZE * 2 - 1) / DCM_ENV_SCALE, pz = ((y + .5f) / ENV_SIZE * 2 - 1) / DCM_ENV_SCALE;
+            float q = px * px + pz * pz, d[3] = {2 * px / (1 + q), (1 - q) / (1 + q), 2 * pz / (1 + q)};
+            float c[3] = {0, 0, 0}, best = 1e30f, u, v, hit[4];
+            for (int t = 0; scenery && t < scenery->count; t++) {
+                float at = ray_triangle(&scenery->triangles[t], from, d, &u, &v);
+                if (at <= 0.05f || at >= best)
+                    continue;
+                shade(scenery, &scenery->triangles[t], u, v, hit);
+                if (hit[3] < 0.5f)
+                    continue;
+                best = at;
+                memcpy(c, hit, sizeof c);
+            }
+            if (best > 1e29f && sky) { /* its layers in their order */
+                float s[3];
+                for (int k = 0; k < 3; k++) /* into the turned sky: the transpose */
+                    s[k] = r[k] * d[0] + r[3 + k] * d[1] + r[6 + k] * d[2];
+                for (int t = 0; t < sky->count; t++) {
+                    if (ray_triangle(&sky->triangles[t], zero, s, &u, &v) <= 0)
+                        continue;
+                    shade(sky, &sky->triangles[t], u, v, hit);
+                    float a = sky->triangles[t].blend_enabled ? hit[3] : 1;
+                    for (int k = 0; k < 3; k++)
+                        c[k] = c[k] * (1 - a) + hit[k] * a;
+                }
+            }
+            uint8_t *o = im->rgba + (y * ENV_SIZE + x) * 4;
+            for (int k = 0; k < 3; k++)
+                o[k] = (uint8_t)(c[k] * 255 + 0.5f);
+            o[3] = 255;
+        }
+    fprintf(stderr, "dcmesh: reflection map from %d scenery and %d sky triangles\n",
+            scenery ? scenery->count : 0, sky ? sky->count : 0);
+    gt4_model_free(scenery);
+    gt4_model_free(sky);
+    return 1;
+}
+
+/* ---- the course ----------------------------------------------------------- */
+
 
 /* Writes the sets, keeping the textures some triangle uses. */
 /* DCMESH_STATS=1: triangles by draw state (blend on, GS ALPHA, alpha test,
@@ -398,7 +812,9 @@ static void print_stats(const gt4_model *m, const char *what)
     free(cls);
 }
 
-static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const char *name)
+static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const char *name,
+                     const car_model *car, const dcm_light *light, const tex1_image *env,
+                     const uint8_t *vision, size_t vision_size)
 {
     {
         static const char *what[DCM_SETS] = {"world", "far", "sky"};
@@ -410,32 +826,34 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
         fprintf(stderr, "dcmesh: cannot write %s\n", out);
         return 0;
     }
-    int *remap[DCM_SETS] = {0};
-    dcm_header h = {DCM_MAGIC, 0};
-    for (int s = 0; s < DCM_SETS; s++) {
-        const gt4_model *m = sets[s];
-        if (!m)
-            continue;
-        remap[s] = malloc(sizeof(int) * (size_t)(m->ntextures + 1));
-        for (int i = 0; i < m->ntextures; i++)
-            remap[s][i] = -1;
-        for (int t = 0; t < m->count; t++) {
-            int x = m->triangles[t].texture;
-            if (x >= 0 && x < m->ntextures && remap[s][x] < 0)
-                remap[s][x] = 0; /* used; numbered below */
-        }
-        for (int i = 0; i < m->ntextures; i++)
-            if (!remap[s][i])
-                remap[s][i] = (int)h.ntex++;
+    dcm_header h = {.magic = DCM_MAGIC};
+    if (car) {
+        h.ncam = (uint32_t)(car->cam_points < DCM_CAM_POINTS ? car->cam_points : DCM_CAM_POINTS);
+        memcpy(h.cam_point, car->cam_point, h.ncam * sizeof h.cam_point[0]);
     }
+    nuses = 0;
+    set_out o[DCM_SETS];
+    for (int s = 0; s < DCM_SETS; s++)
+        build_set(sets[s], !car ? SET_COURSE : s == DCM_WORLD ? SET_CAR : SET_SHADOW, &o[s]);
+    h.light.env_tex = -1;
+    if (light)
+        h.light = *light;
+    if (env && env->rgba) {
+        h.light.env_tex = use_texture(env, TEX_SOLID, 0, 0);
+        float g = h.light.env_tex >= 0 ? uses[h.light.env_tex].gain : 1;
+        h.light.env_color[0] /= g;
+        h.light.env_color[1] /= g;
+    }
+    h.ntex = (uint32_t)nuses;
+    h.vision_size = (uint32_t)vision_size;
+    h.nmodels = sets[DCM_WORLD] ? sets[DCM_WORLD]->source_models : 0;
     tex_bytes = 0;
     tex_job *jobs = calloc(h.ntex + 1, sizeof *jobs);
-    int ok = jobs && fwrite(&h, sizeof h, 1, f) == 1;
+    int ok = jobs && fwrite(&h, sizeof h, 1, f) == 1 &&
+             (!vision_size || fwrite(vision, vision_size, 1, f) == 1);
     tex_failed = 0;
-    for (int s = 0; s < DCM_SETS; s++)
-        for (int i = 0; ok && sets[s] && i < sets[s]->ntextures; i++)
-            if (remap[s][i] >= 0)
-                ok = tex_start(&sets[s]->textures[i], &jobs[remap[s][i]]);
+    for (int i = 0; ok && i < nuses; i++)
+        ok = tex_start(uses[i].im, uses[i].mode, uses[i].func, uses[i].ref, uses[i].gain, &jobs[i]);
     while (tex_running > 0)
         tex_wait_one();
     if (tex_failed)
@@ -446,18 +864,20 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
     free(jobs);
     static const char *names[DCM_SETS] = {"world", "far", "sky"};
     for (int s = 0; s < DCM_SETS && ok; s++) {
-        set_out o;
-        build_set(sets[s], remap[s], &o);
-        dcm_set ds = {o.ng, o.ns, o.nv};
-        ok = fwrite(&ds, sizeof ds, 1, f) == 1 && fwrite(o.g, sizeof *o.g, o.ng, f) == o.ng &&
-             fwrite(o.s, sizeof *o.s, o.ns, f) == o.ns && fwrite(o.v, sizeof *o.v, o.nv, f) == o.nv;
+        set_out *q = &o[s];
+        dcm_set ds = {q->ng, q->ns, q->nv, q->nm};
+        ok = fwrite(&ds, sizeof ds, 1, f) == 1 && fwrite(q->g, sizeof *q->g, q->ng, f) == q->ng &&
+             fwrite(q->s, sizeof *q->s, q->ns, f) == q->ns && fwrite(q->v, sizeof *q->v, q->nv, f) == q->nv;
+        if (ok && q->nm)
+            ok = fwrite(q->n, sizeof *q->n, q->nv, f) == q->nv && fwrite(q->m, sizeof *q->m, q->nm, f) == q->nm;
         if (sets[s])
             fprintf(stderr, "dcmesh: %s %s: %d triangles -> %u strips, %u vertices, %u groups\n",
-                    name, names[s], sets[s]->count, o.ns, o.nv, o.ng);
-        free(o.g);
-        free(o.s);
-        free(o.v);
-        free(remap[s]);
+                    name, names[s], sets[s]->count, q->ns, q->nv, q->ng);
+        free(q->g);
+        free(q->s);
+        free(q->v);
+        free(q->n);
+        free(q->m);
     }
     long bytes = ftell(f);
     if (fclose(f))
@@ -502,8 +922,8 @@ static int convert_car(gt4_vol *vol, const char *label, const char *dir)
     }
     char out[512];
     snprintf(out, sizeof out, "%s/%s.dcm", dir, code);
-    gt4_model *sets[DCM_SETS] = {car->car, NULL, NULL};
-    int ok = write_dcm(out, sets, code);
+    gt4_model *sets[DCM_SETS] = {car->car, car->shadow, car->cast};
+    int ok = write_dcm(out, sets, code, car, NULL, NULL, NULL, 0);
     car_model_free(car);
     car_model_tables_close(tables);
     return ok;
@@ -575,7 +995,38 @@ int main(int argc, char **argv)
         fprintf(stderr, "dcmesh: %s: the world model does not decode\n", argv[2]);
         return 1;
     }
-    int ok = write_dcm(argv[3], sets, argv[2]);
+    dcm_light light;
+    float turn[2] = {0, 0};
+    tex1_image env;
+    read_light(data, size, &light, turn);
+    read_shadow(data, size, &light);
+    gt4_course_vision vision;
+    uint32_t vision_at = rd32(data + 8);
+    size_t vision_size = 0;
+    if (vision_at && vision_at < size &&
+        gt4_course_vision_open(&vision, data + vision_at, size - vision_at, sets[DCM_WORLD]->source_models)) {
+        vision_size = (vision_extent(data + vision_at) + 3) & ~(size_t)3;
+        if (vision_size > size - vision_at)
+            vision_size = size - vision_at;
+    }
+    fprintf(stderr, "dcmesh: shadow %.2f %.2f %.2f alpha %.2f, %u models, vision lists %lu bytes\n",
+            light.shadow_rgb[0], light.shadow_rgb[1], light.shadow_rgb[2], light.shadow_alpha,
+            sets[DCM_WORLD]->source_models, (unsigned long)vision_size);
+    gt4_grid grid = gt4_course_grid(&course, 0);
+    float from[3] = {grid.pos[0], grid.pos[1], grid.pos[2]}, ground;
+    if (gt4_course_height(&course, from[0], from[2], from[1] + 5, &ground))
+        from[1] = ground;
+    from[1] += 0.8f;
+    bake_env(data, size, from, turn, &env);
+    for (unsigned i = 0; i < light.nlights; i++)
+        fprintf(stderr, "dcmesh: light %u to %.2f %.2f %.2f ambient %.2f diffuse %.2f specular %.2f\n", i,
+                light.dir[i][0], light.dir[i][1], light.dir[i][2], light.ambient[i][1],
+                light.diffuse[i][1], light.specular[i][1]);
+    fprintf(stderr, "dcmesh: limit %.2f, reflection %.2f %+.2f, fog %.0f m floor %.2f rgb %.2f %.2f %.2f\n",
+            light.limit, light.env_color[0], light.env_color[1], light.fog_distance, light.fog_max,
+            light.fog_rgb[0], light.fog_rgb[1], light.fog_rgb[2]);
+    int ok = write_dcm(argv[3], sets, argv[2], NULL, &light, &env, vision_size ? data + vision_at : NULL, vision_size);
+    free(env.rgba);
     for (int s = 0; s < DCM_SETS; s++)
         gt4_model_free(sets[s]);
     free(data);

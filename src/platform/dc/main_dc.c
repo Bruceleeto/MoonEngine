@@ -20,7 +20,6 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/stat.h>
 #include <string.h>
 
 KOS_INIT_FLAGS(INIT_DEFAULT);
@@ -155,9 +154,14 @@ int main(int argc, char **argv)
     uint32_t player = gt4_race_run_car(run, 0);
     gt4_phys_pad = (gt4_phys_pads){&player, idle_pad, wheel, vibration};
 
-    /* frame dumps for comparing with the PC: only when /pc/shots exists */
-    struct stat sb;
-    int shots = stat(SHOT_DIR, &sb) == 0;
+    /* frames to save for comparing with the PC (tools/compare_frames.sh):
+       physics frame numbers, ascending. Nothing is drawn between them. */
+    int shot_list[16], shots = 0, shot_n = 0;
+    FILE *lf = fopen(SHOT_DIR "/frames.txt", "r");
+    while (lf && shots < 16 && fscanf(lf, "%d", &shot_list[shots]) == 1)
+        shots++;
+    if (lf)
+        fclose(lf);
     uint64_t phys_us = 0, draw_us = 0, last = timer_us_gettime64();
     for (int frame = 0; !frames || frame < frames; frame++) {
         if (start_pressed())
@@ -166,20 +170,41 @@ int main(int argc, char **argv)
         if (!gt4_race_run_frame(run))
             break;
         uint64_t b = timer_us_gettime64();
-        float pos[3], rot[9], wheels[4][3];
-        dc_cam cam;
+        int shot_at = 0;
+        if (shots) {
+            if ((int)gt4_race_run_frames(run) < shot_list[shot_n])
+                continue;
+            shot_at = shot_list[shot_n];
+        }
+        float pos[3], rot[9], wheels[4][3], pos0[3] = {0};
+        dc_cam cam = {0};
         dc_stats stats;
         if (gt4_race_run_pose(run, 0, pos, rot, wheels)) {
-            dc_chase_cam(pos, rot, &cam);
+            memcpy(pos0, pos, sizeof pos0);
+            float point[8], eye[3], rows[9];
+            if (dc_course_cam_point(car_mesh[0], 1, point) &&
+                gt4_race_run_camera(run, 0, 1, point, eye, rows))
+                dc_game_cam(eye, rows, &cam);
+            else
+                dc_chase_cam(pos, rot, &cam);
             dc_render_begin(&cam, &stats);
             dc_render_course(crs);
             for (int i = 0; i < cars; i++)
-                if (gt4_race_run_pose(run, i, pos, rot, wheels))
-                    dc_render_model(car_mesh[i], pos, rot);
+                if (gt4_race_run_pose(run, i, pos, rot, wheels)) {
+                    float sp[3], sr[9], sun = 1, level = 1;
+                    if (gt4_race_run_shadow(run, i, sp, sr, &sun, &level))
+                        dc_render_shadow(car_mesh[i], crs, sp, sr, sun, level);
+                    dc_render_model(car_mesh[i], crs, pos, rot, sun, level);
+                }
             dc_render_end();
         }
-        if (shots && (frame == 30 || frame == 120 || frame == 200))
-            shoot(frame);
+        if (shot_at) {
+            printf("state %d: car %.4f %.4f %.4f eye %.4f %.4f %.4f\n", shot_at, pos0[0], pos0[1],
+                   pos0[2], cam.eye[0], cam.eye[1], cam.eye[2]);
+            shoot(shot_at);
+            if (++shot_n == shots)
+                break;
+        }
         uint64_t c = timer_us_gettime64();
         phys_us += b - a;
         draw_us += c - b;

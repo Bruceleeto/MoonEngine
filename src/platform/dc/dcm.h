@@ -3,26 +3,55 @@
  * (tools/assets/gt4_dcmesh.c) and drawn by src/platform/dc/dc_render.c.
  * Little-endian, as the SH4. One file per course, pc/dc/crs/<course>.dcm:
  *
- *   dcm_header
+ *   dcm_header, then vision_size bytes: the course's Vls0 block, which world
+ *                    models to draw by where the eye is (course.h)
  *   textures[ntex]:  dcm_texture, then size bytes: a pvrtex .dt file (its
  *                    32-byte header gives the PVR format: VQ, mipmaps)
  *   sets[DCM_SETS]:  dcm_set, then groups[ngroups], strips[nstrips],
- *                    verts[nverts]
+ *                    verts[nverts]; with nmats also normals[nverts] (four
+ *                    signed bytes each: x, y, z, 0; 127 is one) and
+ *                    mats[nmats]
  *
  * A strip is a PVR triangle strip: vertex n, n+1, n+2 is triangle n. A
  * group is a run of strips from one source model with its bounding box,
  * the unit of culling. Vertex colours are the shade (PS2 0x80 = 1.0 is
- * 0x80 here doubled to 0xFF); untextured strips carry their colour.
+ * 0x80 here doubled to 0xFF); untextured strips carry their colour. Dark
+ * textures are stored brighter by a gain and the colours over them divided
+ * by it: the PVR cannot multiply a texel by more than one.
  */
 #ifndef MOON_DCM_H
 #define MOON_DCM_H
 #include <stdint.h>
 
-#define DCM_MAGIC 0x324d4344u /* "DCM2" */
+#define DCM_MAGIC 0x354d4344u /* "DCM5" */
+#define DCM_CAM_POINTS 7 /* views 0 (bumper), 1 (chase) .. 6 (roof) */
 enum { DCM_WORLD, DCM_FAR, DCM_SKY, DCM_SETS };
+/* a car's other sets: the dark patch under it, and the shape that is laid
+   flat along the sun for its shadow */
+enum { DCM_CONTACT = DCM_FAR, DCM_CAST = DCM_SKY };
+
+/* A course's light on the cars (Env0, as race_view.c's course_lights,
+   car_light, course_env_colour and course_fog read it). */
+typedef struct {
+    uint32_t nlights;
+    float dir[4][3], ambient[4][3], diffuse[4][3], specular[4][3];
+    float fade[3][2], limit; /* limit: where the PS2's vertex colour stops */
+    float env_color[2];      /* reflection: x + y * min(view . normal, 0) */
+    int32_t env_tex;         /* the reflection map's texture, -1 none */
+    float fog_distance, fog_max, fog_rgb[3]; /* distance 0: no fog */
+    float shadow_rgb[3], shadow_alpha, shadow_way[3], shadow_sun, shadow_shade; /* alpha 0: none */
+} dcm_light;
+
+/* The reflection map: the surroundings by world direction d (unit, y up),
+   at 0.5 + DCM_ENV_SCALE / 2 * (d.x, d.z) / (1 + d.y). */
+#define DCM_ENV_SCALE 0.7f
 
 typedef struct {
     uint32_t magic, ntex;
+    uint32_t ncam; /* a car's camera points (CAR4 +0x80), 0 for a course */
+    float cam_point[DCM_CAM_POINTS][8];
+    dcm_light light; /* a course's */
+    uint32_t vision_size, nmodels; /* 0: draw everything */
 } dcm_header;
 
 typedef struct {
@@ -32,25 +61,39 @@ typedef struct {
 } dcm_texture;
 
 typedef struct {
-    uint32_t ngroups, nstrips, nverts;
+    uint32_t ngroups, nstrips, nverts, nmats;
 } dcm_set;
 
 typedef struct {
     uint32_t first_strip, nstrips, first_vert, nverts;
+    uint32_t model; /* the source model, for the vision lists */
     float lo[3], hi[3];
 } dcm_group;
 
 #define DCM_STRIP_BLEND 1u      /* GS alpha blending on (TR list) */
 #define DCM_STRIP_ALPHA_TEST 2u /* alpha test on (PT list) */
-#define DCM_STRIP_DEST_ALPHA 4u /* blends by the frame's alpha (C = Ad): the
-                                   reflection and shine passes; not drawn yet */
+#define DCM_STRIP_DEST_ALPHA 4u /* blends by the frame's alpha (C = Ad): a
+                                   course's shine layers, which add nothing
+                                   without lights of their own; not drawn */
+#define DCM_STRIP_ENV 8u        /* a reflection, added (TR list): the light's env_tex, the
+                                   vertex alpha how much the surface reflects */
+#define DCM_STRIP_CULL 16u      /* one-sided: triangle 0 is counter-clockwise from its front,
+                                   the next ones alternate */
 typedef struct {
     uint16_t len;   /* vertices, >= 3 */
     int16_t tex;    /* texture index, -1 none */
     uint8_t flags;  /* DCM_STRIP_* */
     uint8_t blend;  /* GS ALPHA register (A, B, C, D) when blending */
-    uint8_t fixed_alpha, pad;
+    uint8_t fixed_alpha;
+    uint8_t mat;    /* a set with nmats: the material + 1, 0 unlit */
 } dcm_strip;
+
+/* A lit surface: ambient * lights + diffuse * lights + specular * lights,
+   up to the light's limit, all times scale (the texture's gain undone). */
+typedef struct {
+    float diffuse[3], ambient[3], specular[3];
+    float shine, scale;
+} dcm_mat;
 
 typedef struct {
     float x, y, z, u, v;
