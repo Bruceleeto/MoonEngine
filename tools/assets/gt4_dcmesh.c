@@ -41,7 +41,7 @@ static uint32_t spread(uint32_t x)
     return (x | (x << 1)) & 0x55555555;
 }
 
-/* PVR twiddled order (libpvr's TextureSampler::twiddle_address) */
+/* PVR twiddled order: Morton code of (v, u) in square blocks of the smaller side */
 static uint32_t twiddle(int u, int v, int w, int h)
 {
     int m = w < h ? w : h, bits = 0;

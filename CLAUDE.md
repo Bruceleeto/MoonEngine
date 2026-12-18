@@ -124,23 +124,6 @@ renderer, and an offline asset converter.
 - `fesetround` toggles in ~25 non-physics files; double hunt
   (`-Wdouble-promotion`); branchless clamps for per-vertex lighting.
 
-## PVR preview (PC)
-
-- `make PVR=1` -> `build/linux-pvr/MoonEngine` (32-bit); run with `MOON_PVR=1` for a
-  second 640x480 window drawn by libpvr (software PVR, `tools/gpu_pvr`, from
-  iortcw) through the KOS `pvr_*` API, the calls the Dreamcast build makes.
-- `src/platform/sdl/pvr_preview.c`: each r3d_mesh keeps positions + colour;
-  every main-view draw (r3d_begin >= 600x400; targets/UI skipped) is
-  transformed and near-clipped on the CPU and sent as untextured strips to
-  the OP list. Colour = vertex shade x 2 x the texture's average colour.
-- `MOON_PVR_SHOT=<n>:<prefix>` dumps every nth frame as PPM.
-- Limits: ~98k vertices/frame (the shim's VRAM layout); no textures, lists,
-  blending, skinned drivers, mirrors. Cars come out dark (lit meshes).
-- `make pvrtest`: the shim's smoke test.
-- `pvr_host.c` uses SDL's software renderer and `pvr_preview.c` restores the
-  game's GL context after the window opens and after each frame; otherwise
-  the 32-bit NVIDIA driver crashes on the game's next GL call.
-
 ## Rules
 
 - Never add Claude attribution to commits or PRs.

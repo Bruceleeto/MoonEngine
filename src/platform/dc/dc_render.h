@@ -1,6 +1,5 @@
 /* The Dreamcast renderer: a converted course (dcm.h) drawn through the KOS
-   pvr API. Built for the Dreamcast, and on the PC against tools/gpu_pvr
-   (the same API over a software PVR) for testing. */
+   pvr API. */
 #ifndef MOON_DC_RENDER_H
 #define MOON_DC_RENDER_H
 
