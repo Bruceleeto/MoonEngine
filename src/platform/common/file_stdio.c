@@ -43,12 +43,15 @@ struct plat_file {
      Windows  %APPDATA%\MoonEngine\MoonEngine\
      Linux    $XDG_DATA_HOME/MoonEngine/MoonEngine/ (else ~/.local/share/...)
    Returns the path WITH a trailing separator, ready to be joined with a name. */
+#ifdef MOON_DC
+const char *dc_user_dir = "/pc/user/"; /* dc_platform.c: /ram/ from a disc */
+#endif
 int plat_pref_dir(char *out, size_t cap)
 {
     if (!out || !cap) return 0;
     out[0] = 0;
 #ifdef MOON_DC
-    snprintf(out, cap, "/pc/user/"); /* as moon_pref_path, dc_platform.c */
+    snprintf(out, cap, "%s", dc_user_dir); /* as moon_pref_path, dc_platform.c */
 #elif defined(_WIN32)
     const char *base = getenv("APPDATA");
     if (!base || !*base) return 0;

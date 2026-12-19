@@ -98,6 +98,8 @@ plat_texture *plat_texture_create_packed(const uint8_t *data, size_t size, int *
    one texture where that can be; each is destroyed by itself. */
 void plat_texture_create_pair(int w, int h, const uint8_t *a, const uint8_t *b, plat_texture **ta,
                               plat_texture **tb);
+/* where the player's files go: /pc/user/ through dcload, /ram/ from a disc */
+extern const char *dc_user_dir;
 #endif
 /* Textured quad (t may be NULL for a solid colour). uv in 0..1 of the texture.
    color multiplies the texture, RGBA 0..255. Alpha-blended. */

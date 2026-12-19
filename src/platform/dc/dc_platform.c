@@ -38,10 +38,11 @@ float video_read_depth(int x, int y)
 }
 
 /* The player's folder: /pc/user/ through dcload (the PC's pc/user/) until
-   saves go to the VMU. malloc'd, as on the PC. */
+   saves go to the VMU; /ram/ when started from a disc (make cdi), lost at
+   power off. malloc'd, as on the PC. */
 char *moon_pref_path(void)
 {
-    return strdup("/pc/user/");
+    return strdup(dc_user_dir);
 }
 char *plat_pref_path_named(const char *org, const char *app)
 {
@@ -98,16 +99,28 @@ static void *game_thread(void *data)
 int main(int argc, char **argv)
 {
     /* tests: options to add, in /pc/shots/args.txt (--race-course tsukuba) */
+    /* the data: /pc through dcload, else /cd (a disc from make cdi) */
     static char word[14][64], *args[17];
-    FILE *f = fopen("/pc/shots/args.txt", "r");
+    const char *root = "/pc";
+    FILE *f = fopen("/pc/vol.lst", "r");
+    if (!f && (f = fopen("/cd/vol.lst", "r"))) {
+        root = "/cd";
+        dc_user_dir = "/ram/";
+    }
+    if (f)
+        fclose(f);
+    printf("data: %s, player's files %s\n", root, dc_user_dir);
+    char opts[64];
+    snprintf(opts, sizeof opts, "%s/shots/args.txt", root);
+    f = fopen(opts, "r");
     int n = 0;
     args[n++] = argc > 0 ? argv[0] : "MoonEngine";
-    args[n++] = argc > 1 ? argv[1] : "/pc";
+    args[n++] = argc > 1 ? argv[1] : (char *)root;
     for (int i = 0; f && i < 14 && fscanf(f, "%63s", word[i]) == 1; i++)
         args[n++] = word[i];
     if (f)
         fclose(f);
-    struct main_args a = {n > 2 ? n : argc, n > 2 ? args : argv, 1};
+    struct main_args a = {n, args, 1};
     pthread_attr_t attr;
     pthread_t thread;
     pthread_attr_init(&attr);

@@ -251,7 +251,7 @@ ALL_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(ALL_SRC))
 
 # ---- rules -------------------------------------------------------------------
 
-.PHONY: all run bench clean assets dc dc-race dcsim viewer stack
+.PHONY: all run bench clean assets dc dc-race dcsim viewer stack cdi
 STACK_MAX ?= 20
 ifeq ($(PLATFORM),dc)
 all: gt4.elf
@@ -374,6 +374,22 @@ PC ?= pc
 gt4.elf: | $(PC)/user/saves/replays
 $(PC)/user/saves/replays:
 	@mkdir -p $(PC)/user/saves/replays $(PC)/user/mods $(PC)/user/Music
+
+# make cdi: gt4.cdi, a selfboot disc (mkdcdisc) with gt4.elf and only what a
+# race at Tsukuba started directly reads (tools/cdi_tsukuba.lst, plus wheels
+# and wings), from pc/. The game finds /cd/vol.lst and reads /cd; the
+# player's files go to /ram/, lost at power off.
+MKDCDISC ?= mkdcdisc
+CDI_DIR  := $(CURDIR)/build/cdi
+cdi: dc
+	@test -f $(PC)/dc/crs/tsukuba.dcm || { echo "no $(PC)/dc (make assets)" >&2; exit 1; }
+	@echo "  DISC   gt4.cdi"
+	$(Q)rm -rf $(CDI_DIR) && mkdir -p $(CDI_DIR)/shots $(CDI_DIR)/dc
+	$(Q)grep -v '^#' tools/cdi_tsukuba.lst | (cd $(PC) && cpio -pdmL --quiet $(CDI_DIR))
+	$(Q)cp -rL $(PC)/dc/wheel $(PC)/dc/wing $(CDI_DIR)/dc/
+	$(Q)echo "--skip-intro --drive --race-course tsukuba --race-car ka_01" > $(CDI_DIR)/shots/args.txt
+	$(Q)$(PYTHON) -I tools/assets/file_list.py $(CDI_DIR)
+	$(Q)$(MKDCDISC) -e gt4.elf -D $(CDI_DIR) -o gt4.cdi -n "Moon Engine" -N
 
 # what is in pc/vol, as one file: the console does not walk the folder itself
 .PHONY: file-list
