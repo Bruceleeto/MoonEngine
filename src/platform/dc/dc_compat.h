@@ -29,4 +29,8 @@ static inline int moon_dc_fesetround(int mode)
    those build unoptimised on the Dreamcast. */
 #define MOON_DC_NO_OPT __attribute__((optimize("O0")))
 
+/* The game thread's stack (dc_platform.c; dcsim.c counts it too). Menus and a
+   race used 135 KB; the deepest calls known need about 200 (make dc STACK=1). */
+#define DC_STACK_BYTES (384 * 1024)
+
 #endif

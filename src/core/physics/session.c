@@ -646,10 +646,10 @@ static void after_cars(uint32_t cond, const gt4_specdb_src *db)
         race_order_reset(cond); /* method 0x10 */
         race_positions(cond);   /* method 0x18 */
     }
-    memset(gt4_ptr(cond + 0xcc14u), 0, 0x90);                         /* func_003F4478 */
-    memset(gt4_ptr(cond + 0xcca4u), 0, 0x24);                         /* func_003F40D0 */
-    memset(gt4_ptr(cond + CONDUCTOR_FIELD_PAIR_LAP_GAPS_U), 0, 0x24); /* func_00365E38 */
-    memset(gt4_ptr(cond + CONDUCTOR_FIELD_PAIR_DISTANCE_GAPS_U), 0, 0x90);
+    gt4_mem_set(cond + 0xcc14u, 0, 0x90);                         /* func_003F4478 */
+    gt4_mem_set(cond + 0xcca4u, 0, 0x24);                         /* func_003F40D0 */
+    gt4_mem_set(cond + CONDUCTOR_FIELD_PAIR_LAP_GAPS_U, 0, 0x24); /* func_00365E38 */
+    gt4_mem_set(cond + CONDUCTOR_FIELD_PAIR_DISTANCE_GAPS_U, 0, 0x90);
     gt4_race_gaps(cond);                            /* func_00365E80 */
     pairs_clear(cond + CONDUCTOR_FIELD_UNK_CD7C_U); /* func_00414660 */
     gt4_walls_in(cond);                             /* func_003F4B20 */
@@ -2250,7 +2250,7 @@ static void tyre_surface_tables(void)
         uint32_t dst[3] = {0x00843a20u + k * 0x84, 0x00843c30u + k * 0x84, 0x00843e40u + k * 0x84};
         for (int j = 0; j < 3; j++) {
             uint32_t s = src[j], t = dst[j];
-            memset(gt4_ptr(t), 0, 0x84);
+            gt4_mem_set(t, 0, 0x84);
             tyre_curve_a(t, s, GT4_U8(s) ? K(0x3de38e37u) : K(0x3b64c385u),
                          (float)(int32_t)GT4_U8(s + 0x1c) / div);
             tyre_curve_b(t, s, GT4_U8(s + 0x1f) ? K(0x3d638e37u) : K(0x3b808080u),

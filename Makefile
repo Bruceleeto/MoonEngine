@@ -28,6 +28,8 @@
 #                      to be converted, and checks the result against the disc
 #   make dcsim         the Dreamcast build as a Linux program on a simulated
 #                      heap and VRAM, drawing nothing (src/platform/dcsim)
+#   make dc STACK=1    also lists the functions that use the most stack and the
+#                      deepest chain of calls (STACK_MAX=20 lines)
 #   make bench         headless physics timing (6-car race on Tsukuba)
 #
 # Needs: a C compiler, Python 3, SDL2, libcurl and OpenGL development files,
@@ -101,6 +103,9 @@ ifeq ($(CURL_LIBS),)
   CPPFLAGS += -DMOON_NO_CURL
 endif
 ifeq ($(PLATFORM),dc)
+  # each function's stack and calls, in .su and .ci files beside the objects (STACK=1)
+  STACK_INFO := -fstack-usage -fcallgraph-info=su
+  CFLAGS += $(STACK_INFO)
   CPPFLAGS := $(filter-out -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64,$(CPPFLAGS)) -DMOON_DC -DMOON_NO_CURL -Isrc/platform/dc -include src/platform/dc/dc_compat.h
   LDLIBS := -lpthread -lm
 endif
@@ -242,7 +247,8 @@ ALL_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(ALL_SRC))
 
 # ---- rules -------------------------------------------------------------------
 
-.PHONY: all run bench clean assets dc dc-race dcsim viewer
+.PHONY: all run bench clean assets dc dc-race dcsim viewer stack
+STACK_MAX ?= 20
 ifeq ($(PLATFORM),dc)
 all: MoonEngine.elf
 else
@@ -265,6 +271,12 @@ MoonEngine_race.elf: $(DC_RACE_OBJ)
 MoonEngine.elf: $(DC_ELF)
 	$(Q)cp $< $@
 	@echo "  ELF    $@"
+
+ifdef STACK
+all: stack
+stack: MoonEngine.elf
+	@$(PYTHON) -I tools/stack_use.py $(STACK_MAX) $(DC_OBJ:.o=.ci)
+endif
 
 $(DC_ELF): $(DC_OBJ)
 	$(call say,LINK,$@)
@@ -296,7 +308,7 @@ $(SIM)/obj/%.o: %.c | $(GEN_HDR)
 endif
 
 # sh-elf GCC dies in reload (gen_reg_rtx) on this file at -O2
-$(OBJ)/src/core/physics/ai_decision.o: CFLAGS := -std=gnu11 -O1 -DNDEBUG -fno-lto -MMD -MP
+$(OBJ)/src/core/physics/ai_decision.o: CFLAGS := -std=gnu11 -O1 -DNDEBUG -fno-lto -MMD -MP $(STACK_INFO)
 
 $(OBJ)/%.o: %.s
 	$(call say,AS,$<)

@@ -984,15 +984,14 @@ static int film_pose(photo_travel *p, const gt4_film_frame *f)
     race_view_set_camera_far(p->view,c[12]);
     return 1;
 }
-int photo_travel_develop(photo_travel *p, menu *preview, const char *path, void (*pump)(void *),
-                         void *user)
+static int develop(photo_travel *p, menu *preview, const char *path, void (*pump)(void *),
+                   void *user, gt4_film *f)
 {
     if (!p || !preview)
         return 0;
     uint8_t *data = NULL;
     size_t n = 0;
-    gt4_film f;
-    int ok = gt4_save_read(path, &data, &n, NULL) > 0 && gt4_media_film_decode(data, n, &f);
+    int ok = gt4_save_read(path, &data, &n, NULL) > 0 && gt4_media_film_decode(data, n, f);
     free(data);
     if (!ok)
         return 0;
@@ -1001,31 +1000,31 @@ int photo_travel_develop(photo_travel *p, menu *preview, const char *path, void 
     p->view = p->owned_view;
     const char *cars[7];
     int colors[7];
-    for (int k = 1; k < f.cars; k++) {
-        cars[k - 1] = f.car[k].code;
-        colors[k - 1] = f.car[k].paint;
+    for (int k = 1; k < f->cars; k++) {
+        cars[k - 1] = f->car[k].code;
+        colors[k - 1] = f->car[k].paint;
     }
     race_view_set_parts(p->view, NULL, NULL);
-    if (!race_view_set_opponents(p->view, cars, colors, f.cars - 1))
+    if (!race_view_set_opponents(p->view, cars, colors, f->cars - 1))
         return 0;
-    for (int k = 0; k < f.cars; k++) {
+    for (int k = 0; k < f->cars; k++) {
         /* 0033A8C0 deliberately applies CDTL label 0 to both model slots;
            label 1 is consumed but not selected by the original reader. */
-        if(!race_view_set_film_body(p->view,(unsigned)k,f.car[k].parts[0]))return 0;
-        if (!race_view_set_film_parts(p->view, (unsigned)k, f.car[k].parts[2], f.car[k].parts[3]))
+        if(!race_view_set_film_body(p->view,(unsigned)k,f->car[k].parts[0]))return 0;
+        if (!race_view_set_film_parts(p->view, (unsigned)k, f->car[k].parts[2], f->car[k].parts[3]))
             return 0;
         /* 0033A1B0 applies CPRM tire dimensions through 00450F50 before
      pose interpolation. Preserve each wheel, including differing axles. */
         float tires[4][3];
         for (int i = 0; i < 4; i++) {
             const float *q =
-                (const float *)((const uint8_t *)f.frame[0].parameters[k] + 0x3c + i * 0x34);
+                (const float *)((const uint8_t *)f->frame[0].parameters[k] + 0x3c + i * 0x34);
             memcpy(tires[i ^ 1], q + 6, 12);
         }
         if (!race_view_set_film_tires(p->view, (unsigned)k, tires))
             return 0;
     }
-    if (!race_view_request_film(p->view, f.course, f.car[0].code, f.car[0].paint))
+    if (!race_view_request_film(p->view, f->course, f->car[0].code, f->car[0].paint))
         return 0;
     int ready = 0;
     while (!ready && !plat_should_quit()) {
@@ -1037,16 +1036,16 @@ int photo_travel_develop(photo_travel *p, menu *preview, const char *path, void 
     }
     if (ready != 1)
         return 0;
-    if (f.has_environment &&
-        !race_view_photo_environment(p->view, f.environment, sizeof f.environment))
+    if (f->has_environment &&
+        !race_view_photo_environment(p->view, f->environment, sizeof f->environment))
         return 0;
-    for (int k = 0; k < f.frames; k++) {
-        if(f.frame[k].gadget_size && !race_view_set_film_gadgets(p->view,f.gadget_data+f.frame[k].gadget_offset,f.frame[k].gadget_size))return 0;
-        if (!film_pose(p, &f.frame[k]))
+    for (int k = 0; k < f->frames; k++) {
+        if(f->frame[k].gadget_size && !race_view_set_film_gadgets(p->view,f->gadget_data+f->frame[k].gadget_offset,f->frame[k].gadget_size))return 0;
+        if (!film_pose(p, &f->frame[k]))
             return 0;
         race_view_photo_record(p->view);
     }
-    p->film = f;
+    p->film = *f;
     p->film_active = 1;
     p->owner = preview;
     p->editor = NULL;
@@ -1056,24 +1055,24 @@ int photo_travel_develop(photo_travel *p, menu *preview, const char *path, void 
     {
         const gt4_course *course = race_view_course(p->view);
         uint32_t env = course && course->size > 0x84 ? camera_u32(course->data + 0x80) : 0;
-        const uint8_t *data = f.has_environment            ? p->film.environment
+        const uint8_t *data = f->has_environment            ? p->film.environment
                               : env && env <= course->size ? course->data + env
                                                            : NULL;
-        size_t size = f.has_environment ? sizeof f.environment : data ? course->size - env : 0;
-        if (f.frame[f.frames - 1].leaf_count) {
+        size_t size = f->has_environment ? sizeof f->environment : data ? course->size - env : 0;
+        if (f->frame[f->frames - 1].leaf_count) {
             p->film_leaves = race_leaves_open(data, size);
             if (!p->film_leaves ||
-                !race_leaves_snapshot(p->film_leaves, f.frame[f.frames - 1].leaves,
-                                      f.frame[f.frames - 1].leaf_count)) {
+                !race_leaves_snapshot(p->film_leaves, f->frame[f->frames - 1].leaves,
+                                      f->frame[f->frames - 1].leaf_count)) {
                 photo_travel_drive_end(p);
                 return 0;
             }
             race_view_set_leaves(p->view, p->film_leaves);
         }
-        if (f.frame[f.frames - 1].smoke_count) {
+        if (f->frame[f->frames - 1].smoke_count) {
             p->film_smoke = race_smoke_open(data, size);
-            if (!p->film_smoke || !race_smoke_snapshot(p->film_smoke, f.frame[f.frames - 1].smoke,
-                                                       f.frame[f.frames - 1].smoke_count)) {
+            if (!p->film_smoke || !race_smoke_snapshot(p->film_smoke, f->frame[f->frames - 1].smoke,
+                                                       f->frame[f->frames - 1].smoke_count)) {
                 photo_travel_drive_end(p);
                 return 0;
             }
@@ -1085,9 +1084,9 @@ int photo_travel_develop(photo_travel *p, menu *preview, const char *path, void 
     memset(s, 0, sizeof *s);
     s->ready = s->drive = 1;
     s->image_scale = 1;
-    const float *camera = f.frame[f.frames - 1].camera;
+    const float *camera = f->frame[f->frames - 1].camera;
     s->view_angle = camera[15] * 1000;
-    s->brightness = f.lens[3] * 8;
+    s->brightness = f->lens[3] * 8;
     s->aperture = 1;
     for (int k = 1; k < 17; k++)
         if (fabsf(p->apertures[k] - camera[13]) <
@@ -1107,6 +1106,14 @@ int photo_travel_develop(photo_travel *p, menu *preview, const char *path, void 
         }
     photo_travel_drive_end(p);
     return 0;
+}
+int photo_travel_develop(photo_travel *p, menu *preview, const char *path, void (*pump)(void *),
+                         void *user)
+{
+    gt4_film *film = malloc(sizeof *film); /* 144 KB: too large for the stack */
+    int ok = film && develop(p, preview, path, pump, user, film);
+    free(film);
+    return ok;
 }
 void photo_travel_drive_end(photo_travel *p)
 {

@@ -283,6 +283,9 @@ static void lay_out(void)
     row("program", WHITE, program / 1024);
     row("heap", WHITE, heap / 1024);
     row("heap, most seen", WHITE, heap_most / 1024);
+    unsigned stack = 0, most = dc_stack_used ? dc_stack_used(&stack) : 0;
+    if (stack)
+        row("stack, most used", most > stack / 8 * 7 ? RED : WHITE, most / 1024);
     row("free", spare < 512 * 1024 ? RED : spare < 2048 * 1024 ? YELLOW : WHITE, spare / 1024);
     if (used > 16u << 20)
         row("over 16 MB by", YELLOW, (used - (16u << 20)) / 1024);

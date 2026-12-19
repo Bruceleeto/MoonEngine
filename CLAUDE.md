@@ -38,10 +38,12 @@ renderer, and an offline asset converter.
 - Movies are off unless `make MOVIES=1` (libav from `tools/build_libav.sh linux`).
 - `src/platform/sdl/vk_stubs.c` stands in for the removed Vulkan code.
 - Physics state still uses the PS2 address layout (~9000 `GT4_F32(addr)`
-  accesses), but the 32 MB image is gone: `guest_ram.c` is a sparse 16 KB
+  accesses), but the 32 MB image is gone: `guest_ram.c` is a sparse 4 KB
   page table (global, biased entries) with CORE.GT4 paged in on first touch.
-  A race allocates 1.6-3 MB (Tsukuba / Nurburgring). Output is bit-identical
-  to the flat image.
+  A race allocates 0.6-2.1 MB (Tsukuba / Nurburgring), most of it the course's
+  runway. Output is bit-identical to the flat image. Neighbouring pages are not
+  neighbours in memory: copy with `gt4_mem_get/put/set/copy`, never `memcpy` on
+  `gt4_ptr`, and `gt4_ram_map` what is walked by pointer.
 - Host pointers: functions resolve `car`, `b` (car + CAR_POSITION), `w`
   (wheel), `params` and `layout` once (`car_p = gt4_car_host(car)`) and read
   with `GT4C_F32(car_p, OFF)` etc. (~2600 accesses). Safe only for objects
@@ -50,9 +52,13 @@ renderer, and an offline asset converter.
 - Cost now: 492k instructions/step vs 374k flat (+32%). The rest is a long
   tail (~26k lookups/step over hundreds of objects: ai.c, walls.c, ...); it
   goes away object by object as state moves into real C structs.
+- Stack: `make dc STACK=1` lists the largest functions and the deepest chain of
+  calls (`tools/stack_use.py`, GCC's `-fcallgraph-info=su`); the profiler and a
+  scripted `heap` line show the most really used (135 KB, menus and a race). The
+  game's thread has 384 KB (`DC_STACK_BYTES`, `dc_compat.h`).
 - Tools: `-DMOON_RAM_CHECK` aborts if a car is not one block;
   `-DMOON_RAM_PROFILE` counts lookups per source line (`gt4_ram_count_dump`);
-  `-DFAULT_GROUP=1u` + ASan catches pointer walks across pages. Measure with
+  ASan catches pointer walks across pages (each is its own malloc). Measure with
   `perf stat -e instructions:u` (wall time is noisy), 1 vs 3001 ticks.
 - `fesetround(FE_TOWARDZERO)` toggles remain in ~25 non-physics files.
 - Dreamcast: `make dc` (sources KOS's environ.sh) -> `MoonEngine.elf` in the
@@ -70,7 +76,7 @@ renderer, and an offline asset converter.
   work in Flycast (32 MB) from the title to the arcade car select:
   `dc_video.c` draws 2D on the PVR (one TR list, autosort off, submission
   order), `dc_input.c` is the pad and clock, `dc_platform.c` runs main on a
-  1 MB-stack thread, data `/pc`, player's files `/pc/user/` (dcload has no
+  384 KB-stack thread, data `/pc`, player's files `/pc/user/` (dcload has no
   mkdir: the Makefile makes the folders). Still do-nothing stubs in
   `dc_stubs.c`: sound, movies and parts of
   race_view (split screen, mirrors, Photo Travel, car icons). sh-elf GCC ICE: `MOON_DC_NO_OPT` on the functions that
@@ -253,13 +259,14 @@ speed, and audio last.
   photo_shoot pages (need a garage car), bought wheels and wings in a race,
   dry tyre smoke on screen, the road's sheen by eye beyond tsukuba_wet and
   route5, anything on a real Dreamcast.
-- RAM, Tsukuba from the menus (simulator, 2026-12-19): 16.1 MB of heap with the
-  1 MB stack, 3.3 of program: 3 MB over 16. Track 5.5 (vertices 2.7, copies of
-  textures 1.7), the pre-race page and other menus ~2.5, PS2 pages 2.0, cars
-  1.5, spec tables 1.1, replay 0.45 (doubles after 4 min). The title menu is
-  freed for a race (`switch_to`). Next: free the pre-race page (`quick-*`) while
-  driving; the main loop uses it (`mn`) throughout. The target is a GDEMU,
-  about 3 MB/s (the user): no stutter while driving, loads in the background.
+- RAM, Tsukuba from the menus (simulator, 2026-12-19): 13.7 MB of heap with the
+  384 KB stack, 3.2 of program: 1 MB over 16 (it was 3). Nurburgring: 9.5 over.
+  Track 5.5 (vertices 2.7, copies of textures 1.7), the pre-race page and other
+  menus ~2.5, cars 1.5, spec tables 1.1, PS2 pages 0.6 (0.36 is the runway),
+  replay 0.45 (doubles after 4 min). The title menu is freed for a race
+  (`switch_to`). Next: free the pre-race page (`quick-*`) while driving; the main
+  loop uses it (`mn`) throughout. The target is a GDEMU, about 3 MB/s (the user):
+  no stutter while driving, loads in the background.
 - After all that: RAM towards 16 MB, speed, then audio (see To do).
 
 ## To do

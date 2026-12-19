@@ -324,7 +324,7 @@ int gt4_media_film_decode(const uint8_t *p, size_t n, gt4_film *out)
 {
     if (!out || !gt4_media_film_valid(p, n))
         return 0;
-    gt4_film f = {0};
+    memset(out, 0, sizeof *out); /* 144 KB: too large for the stack */
     film_reader r = {p, n, 9};
     char tag[5];
     film_reader b;
@@ -338,39 +338,38 @@ int gt4_media_film_decode(const uint8_t *p, size_t n, gt4_film *out)
     /* 0045B168 signed short width/height; 0045B118 signed byte tile counts
     and samples; 0045B1E0 byte booleans. 00335048..003350A4 writes them. */
     if (!film_bytes(&b, &version, 1) || !film_bytes(&b, wh, 4) || !film_bytes(&b, tiles, 2) ||
-        !film_float(&b, &f.aspect) || !film_bytes(&b, &portrait, 1) ||
+        !film_float(&b, &out->aspect) || !film_bytes(&b, &portrait, 1) ||
         !film_bytes(&b, &samples, 1) || !film_bytes(&b, &scene, 1))
         return 0;
-    f.exposure = 1;
-    if (version >= 2 && !film_float(&b, &f.exposure))
+    out->exposure = 1;
+    if (version >= 2 && !film_float(&b, &out->exposure))
         return 0;
-    if (!film_bytes(&b, f.lens, 24) || !film_bytes(&b, f.develop, 32) || b.at != b.n)
+    if (!film_bytes(&b, out->lens, 24) || !film_bytes(&b, out->develop, 32) || b.at != b.n)
         return 0;
     for (int k = 2; k < 6; k++)
-        if (!isfinite(f.lens[k]))
+        if (!isfinite(out->lens[k]))
             return 0;
     if (!tiles[0] || tiles[0] > 127 || !tiles[1] || tiles[1] > 127 || wh[0] <= 0 || wh[1] <= 0 ||
-        wh[0] > 4096 || wh[1] > 4096 || f.aspect <= 0 || portrait > 1 || !samples ||
-        samples > 127 || f.exposure < 0)
+        wh[0] > 4096 || wh[1] > 4096 || out->aspect <= 0 || portrait > 1 || !samples ||
+        samples > 127 || out->exposure < 0)
         return 0;
     if (scene > 1)
         return 0;
-    f.width = wh[0];
-    f.height = wh[1];
-    f.portrait = portrait;
-    f.samples = samples;
-    f.scene = scene;
-    if (!film_section(&r, tag, &b) || strcmp(tag, "RHDR") || !film_header(&b, &f, &frames))
+    out->width = wh[0];
+    out->height = wh[1];
+    out->portrait = portrait;
+    out->samples = samples;
+    out->scene = scene;
+    if (!film_section(&r, tag, &b) || strcmp(tag, "RHDR") || !film_header(&b, out, &frames))
         return 0;
     while (r.at < r.n && r.n - r.at >= 8 && word(r.p + r.at)) {
-        if (!film_section(&r, tag, &b) || strcmp(tag, "SFRM") || f.frames >= 2 ||
-            !film_frame(&b, &f.frame[f.frames], f.cars, &f))
+        if (!film_section(&r, tag, &b) || strcmp(tag, "SFRM") || out->frames >= 2 ||
+            !film_frame(&b, &out->frame[out->frames], out->cars, out))
             return 0;
-        f.frames++;
+        out->frames++;
     }
-    if (f.frames != frames)
+    if (out->frames != frames)
         return 0;
-    *out = f;
     return 1;
 }
 int gt4_media_film_valid(const uint8_t *p, size_t n)
@@ -466,8 +465,10 @@ static int accept(void *user, const char *name, const uint8_t *raw, size_t n)
                             64, 1, &plain, &length))
             goto invalid;
         if (film) {
-            gt4_film scene;
-            if (!gt4_media_film_decode(plain, length, &scene)) {
+            gt4_film *scene = malloc(sizeof *scene);
+            int read = scene && gt4_media_film_decode(plain, length, scene);
+            free(scene);
+            if (!read) {
                 free(plain);
                 goto invalid;
             }

@@ -27,4 +27,5 @@ void dc_prof_init(void);   /* after pvr_init, before anything else takes VRAM */
 void dc_prof_draw(void);   /* into the open translucent list, its last */
 void dc_prof_frame(void);  /* a frame's end */
 void dc_prof_toggle(void);
+unsigned dc_stack_used(unsigned *size) __attribute__((weak)); /* dc_platform.c; not in dc-race */
 #endif

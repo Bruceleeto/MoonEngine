@@ -49,7 +49,7 @@ static void license_place(race_game *g)
     fenv_t env;
     fegetenv(&env);
     gt4_phys_fpu_enter();
-    memcpy(g->license_origin, gt4_ptr(table + g->concourse.placement * 16), 16);
+    gt4_mem_get(g->license_origin, table + g->concourse.placement * 16, 16);
     /* 00408DB8 +0xa4: the original uses 3.1400001, not M_PI. */
     g->license_origin[3] += gt4_f32(0x4048f5c2);
     float y;

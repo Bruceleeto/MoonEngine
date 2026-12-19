@@ -3231,7 +3231,7 @@ void gt4_ai_settings_load(uint32_t dst, uint32_t src)
 #define SB(o) ((float)(int32_t)GT4_U8(src + (o)))
     const float tenth = K(0x3dccccccu), hundredth = K(0x3c23d70au), hundred = K(0x42c80000u);
     uint32_t n;
-    memset(gt4_ptr(dst), 0, 0x164);
+    gt4_mem_set(dst, 0, 0x164);
     GT4_U8(dst) = GT4_U8(src);
     GT4_U8(dst + 1) = GT4_U8(src + 1);
     GT4_U8(dst + 2) = GT4_U8(src + 2);
@@ -3502,7 +3502,7 @@ void gt4_race_player_styles(uint32_t cond)
         uint8_t *car_p = gt4_car_host(car);
         if (!(GT4_U8(b + CAR_BLOCK_DRIVING_CONTROL_MODE) < 2) || GT4_U8(b + CAR_BLOCK_VIBRATION_ON))
             continue;
-        memmove((void *)GT4C_AT(car_p, CAR_FIELD_DRIVING_STYLE), gt4_ptr(race + 0x20), 0x40);
+        gt4_mem_get((void *)GT4C_AT(car_p, CAR_FIELD_DRIVING_STYLE), race + 0x20, 0x40);
         player_style(car);
     }
 }

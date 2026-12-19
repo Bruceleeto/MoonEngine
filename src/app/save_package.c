@@ -296,7 +296,7 @@ static int same_contents(const char *a,const char *b)
 {
     FILE *fa=file_open(a,"rb"), *fb=file_open(b,"rb");
     if (!fa || !fb) {if (fa) fclose(fa);if (fb) fclose(fb);return 0;}
-    unsigned char left[65536],right[65536];int ok=1;
+    unsigned char left[8192],right[8192];int ok=1;
     for (;;) {
         size_t x=fread(left,1,sizeof left,fa), y=fread(right,1,sizeof right,fb);
         if (x!=y || memcmp(left,right,x)) {ok=0;break;}
@@ -312,7 +312,7 @@ static int promote(const char *source,const char *destination)
 #else
     FILE *in=file_open(source,"rb"), *out=in ? file_open(destination,"wbx") : NULL;
     if (!out) {if (in) fclose(in);return 0;}
-    char buffer[65536];size_t n;int ok=1;
+    char buffer[8192];size_t n;int ok=1;
     while ((n=fread(buffer,1,sizeof buffer,in))) if (fwrite(buffer,1,n,out)!=n) {ok=0;break;}
     if (ferror(in)) ok=0;fclose(in);if (fclose(out)) ok=0;
     if (!ok) file_remove(destination,0);return ok;

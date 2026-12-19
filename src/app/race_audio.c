@@ -390,7 +390,7 @@ race_audio *race_audio_open_replay(const char *disc, const gt4_race_run *run,
     (void)course;
     gt4_ambient_state_reset(&a->ambient_state);
     a->depth = 0xfff;
-    memcpy(a->sine, gt4_ptr(0x64d3f8), sizeof a->sine);
+    gt4_mem_get(a->sine, 0x64d3f8, sizeof a->sine);
     /* GTSE order is the effect enum (D_00623A78, 004632A0) */
     {
         size_t n;
@@ -432,6 +432,8 @@ race_audio *race_audio_open_replay(const char *disc, const gt4_race_run *run,
        manager's state in every capture (D_006518C8 +0x4C + group*12, +0) */
     {
         int32_t group[8] = {0, 7065, 0x3fff, 0, 0x3fff, 0x3fff, 0, 0};
+        gt4_ram_map(gt4_phys_ram, 0x006c8ac0, 0x1000); /* kept and walked by pointer */
+        gt4_ram_map(gt4_phys_ram, 0x00654738, 0x1000);
         a->sd = gt4_sd_open((const uint8_t *)gt4_ptr(0x006c8ac0),
                             (const uint8_t *)gt4_ptr(0x00654738), group, 1);
         if (!a->sd)

@@ -1283,7 +1283,7 @@ void gt4_car_driver(uint32_t car, uint32_t buf)
     uint16_t steer;
     int16_t prev;
 
-    memset(gt4_ptr(ev), 0, 0x20); /* func_003557E8 */
+    gt4_mem_set(ev, 0, 0x20); /* func_003557E8 */
     blk = session + player + 0xf910u;
     if (GT4_U8(blk)) {
         for (int k = 0; k < 4; k++) {
@@ -1302,7 +1302,7 @@ void gt4_car_driver(uint32_t car, uint32_t buf)
         }
         GT4_U8(ev + 3) = 6;
     }
-    memset(gt4_ptr(cmd), 0, 0x20); /* controller read; func_003557E8 */
+    gt4_mem_set(cmd, 0, 0x20); /* controller read; func_003557E8 */
     if ((!gt4_phys_pad.read ||
          !gt4_phys_pad.read(gt4_phys_pad.ctx, car, gt4_ptr(cmd), gt4_ptr(ev))) &&
         !gt4_pad_idle(car, 0x28, 0x00426d50u))

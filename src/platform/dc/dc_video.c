@@ -226,6 +226,9 @@ static void run_script(void)
     else if (!strcmp(what, "wheel") || !strcmp(what, "wing")) /* on every car loaded from here on */
         strcpy(dc_fit_test[what[2] == 'n'], wanted);
     else if (!strcmp(what, "heap")) {
+        unsigned stack = 0, most = dc_stack_used(&stack);
+        if (stack)
+            printf("stack: %u of %u KB used at most\n", most / 1024, stack / 1024);
         if (dc_memtrace_dump)
             dc_memtrace_dump();
     }

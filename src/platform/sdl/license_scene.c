@@ -297,7 +297,7 @@ void license_scene_lights(const uint8_t *env, uint32_t mesh, const gt4_ray_hit *
             c->record = GT4_U32(mesh + 0x68) + (int16_t)GT4_U16(list + i * 2) * 32;
             uint32_t r = c->record;
             const uint8_t *source = env + GT4_U32(r) * 128;
-            memcpy(c->dir, gt4_ptr(r + 0x10), 12);
+            gt4_mem_get(c->dir, r + 0x10, 12);
             c->weight = 1;
             if (GT4_F32(r + 0x1c) != 0) {
                 for (int j = 0; j < 3; j++)

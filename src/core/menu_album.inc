@@ -115,8 +115,9 @@ static int album_file_op(ah_vm *vm, ah_obj *self, void *data, int argc, const ah
     }
     if (!strcmp(op, "load") || !strcmp(op, "loadData")) {
         if (album_is_film(name)) {
-            gt4_film film;
-            int ok = album_film(name, &film);
+            gt4_film *film = malloc(sizeof *film); /* 144 KB */
+            int ok = film && album_film(name, film);
+            free(film);
             if (ok && !strcmp(op, "load"))
                 snprintf(film_loaded, sizeof film_loaded, "%s", name);
             *ret = ah_str(vm, ok ? "OK" : "INVALID_FILE");
@@ -156,12 +157,12 @@ static ah_obj *album_file_object(menu *m, const char *name)
     int w = 0, h = 0;
     char key[160], date[32] = "";
     snprintf(key, sizeof key, "pc/photo/%s", name);
-    gt4_film film;
     int isfilm = album_is_film(name);
-    int valid = isfilm ? album_film(name, &film) : album_load_image(m, name, key, 1, &w, &h);
+    gt4_film *film = isfilm ? malloc(sizeof *film) : NULL; /* 144 KB */
+    int valid = isfilm ? film && album_film(name, film) : album_load_image(m, name, key, 1, &w, &h);
     if (isfilm && valid) {
-        w = film.width;
-        h = film.height;
+        w = film->width;
+        h = film->height;
     }
     ah_set_member(vm, o, "_name", ah_str(vm, name));
     ah_set_member(vm, o, "objectName", ah_str(vm, isfilm ? "FilePhotoFilm" : "FilePhotoPicture"));
@@ -178,8 +179,9 @@ static ah_obj *album_file_object(menu *m, const char *name)
     ah_set_member(vm, o, "title", ah_str(vm, name));
     ah_set_member(vm, o, "date", ah_str(vm, date));
     ah_set_member(vm, o, "time", ah_str(vm, ""));
-    ah_set_member(vm, o, "carName", ah_str(vm, isfilm && valid ? film.car[0].code : ""));
-    ah_set_member(vm, o, "courseName", ah_str(vm, isfilm && valid ? film.course : ""));
+    ah_set_member(vm, o, "carName", ah_str(vm, isfilm && valid ? film->car[0].code : ""));
+    ah_set_member(vm, o, "courseName", ah_str(vm, isfilm && valid ? film->course : ""));
+    free(film);
     ah_set_member(vm, o, "portrait", ah_int(h > w));
     ah_set_member(vm, o, "dispstep", ah_int(0));
     if (valid && !isfilm)

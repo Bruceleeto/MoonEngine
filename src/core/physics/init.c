@@ -561,7 +561,7 @@ uint32_t gt4_car_init(uint32_t car, uint32_t rec, uint32_t ground, uint32_t a3, 
         memset((void *)GT4C_AT(car_p, CAR_ENGINE_WEAR), 0, 0x20);
         GT4C_U8(car_p, (CAR_ENGINE_WEAR + 0x14)) = 1;
     } else { /* func_0035DCA8: the entry's */
-        memcpy((void *)GT4C_AT(car_p, CAR_ENGINE_WEAR), gt4_ptr(wear), 0x20);
+        gt4_mem_get((void *)GT4C_AT(car_p, CAR_ENGINE_WEAR), wear, 0x20);
         GT4C_U32(car_p, CAR_ODO_FRACTION) = 0;
     }
     GT4C_U32(car_p, CAR_COURSE) = GT4_U32(race + 0x80);
@@ -706,9 +706,9 @@ uint32_t gt4_car_init(uint32_t car, uint32_t rec, uint32_t ground, uint32_t a3, 
     if (kind - 1 < 5) {
         uint32_t t3 = GT4_U8(cond + CONDUCTOR_FIELD_START_KIND_U) == 1 ? fp : 0xffffffffu;
         int32_t r;
-        memcpy(gt4_ptr(buf), sp, 20);
+        gt4_mem_put(buf, sp, 20);
         r = rolling_start(cond, buf, buf + 4, buf + 8, buf + 0xc, buf + 0x10, s4, t3);
-        memcpy(sp, gt4_ptr(buf), 20);
+        gt4_mem_get(sp, buf, 20);
         if (r == 0) {
             s7 = (uint32_t)-6;
             kind = 0;
@@ -722,8 +722,8 @@ uint32_t gt4_car_init(uint32_t car, uint32_t rec, uint32_t ground, uint32_t a3, 
         s7 = kind - 6;
         if (s7 < 2) {
             gt4_line_start(cond + CONDUCTOR_FIELD_LINES_U, (int)idx, buf + 0x30, buf + 0x40, buf);
-            memcpy(&sp[1], gt4_ptr(buf + 0x30), 12);
-            memcpy(&sp[4], gt4_ptr(buf + 0x48), 4);
+            gt4_mem_get(&sp[1], buf + 0x30, 12);
+            gt4_mem_get(&sp[4], buf + 0x48, 4);
             start_ok = 1;
         }
     }
@@ -984,7 +984,7 @@ static void course_settings(uint32_t cond, const gt4_specdb_src *db)
         if (db->str && db->str(db->ctx, s))
             code = db->str(db->ctx, s); /* func_00447F08 */
     }
-    memset(gt4_ptr(cond + CONDUCTOR_FIELD_COURSE_CODE_U), 0, 8);
+    gt4_mem_set(cond + CONDUCTOR_FIELD_COURSE_CODE_U, 0, 8);
     for (uint32_t i = 0; i < 8 && code[i]; i++) {
         uint8_t c = (uint8_t)code[i], v = c;
         if (i == 0 || i == 3) {
@@ -1068,8 +1068,8 @@ static void course_rules(uint32_t cond)
    cleared, and two per-slot values from D_00622010/D_00622018 as floats. */
 static void race_tables_clear(void)
 {
-    memset(gt4_ptr(0x008456c0u), 0, 0x120);
-    memset(gt4_ptr(0x008457f8u), 0, 0x120);
+    gt4_mem_set(0x008456c0u, 0, 0x120);
+    gt4_mem_set(0x008457f8u, 0, 0x120);
     for (uint32_t k = 0; k < 6; k++) {
         GT4_U32(0x008456c0u + k * 0x30) = 0xffffffffu;
         GT4_U32(0x008457e0u + k * 4) = 0xffffffffu;
@@ -1097,7 +1097,7 @@ static void car_clear(uint32_t car, uint32_t cond, uint32_t race, uint32_t block
     uint8_t *car_p = gt4_car_host(car);
     memset((void *)GT4C_AT(car_p, 0), 0, CAR_SIZE);
     gt4_ram_map(gt4_phys_ram, block, 0x1100); /* the car's params block: walked by pointer */
-    memset(gt4_ptr(block), 0, 0x1100);
+    gt4_mem_set(block, 0, 0x1100);
     GT4C_U32(car_p, CAR_SESSION) = cond;
     GT4C_U32(car_p, 0) = race;
     GT4C_U32(car_p, CAR_PARAMS) = block;
@@ -1348,7 +1348,7 @@ void gt4_pit_tyres(uint32_t cond, const gt4_specdb_src *db)
         GT4_U8(cond + 0xf929u + i * 4) = (uint8_t)hi;
         for (uint32_t k = lo; (int32_t)k <= (int32_t)hi; k++) {
             uint64_t key = part_key(parts, size, 0x19, k);
-            memcpy(gt4_ptr(cond + 0xf940u + i * 0x50 + (k - lo) * 8), &key, 8);
+            gt4_mem_put(cond + 0xf940u + i * 0x50 + (k - lo) * 8, &key, 8);
         }
         lo = GT4_U8(0x00620860u + r);
         hi = GT4_U8(0x00620870u + r);
@@ -1356,7 +1356,7 @@ void gt4_pit_tyres(uint32_t cond, const gt4_specdb_src *db)
         GT4_U8(cond + 0xf92bu + i * 4) = (uint8_t)hi;
         for (uint32_t k = lo; (int32_t)k <= (int32_t)hi; k++) {
             uint64_t key = part_key(parts, size, 0x1a, k);
-            memcpy(gt4_ptr(cond + 0xf968u + i * 0x50 + (k - lo) * 8), &key, 8);
+            gt4_mem_put(cond + 0xf968u + i * 0x50 + (k - lo) * 8, &key, 8);
         }
         free(parts);
     }

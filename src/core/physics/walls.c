@@ -245,7 +245,7 @@ static void car_contacts(uint32_t h);
 
 static void copy8(uint32_t dst, uint32_t src)
 {
-    memcpy(gt4_ptr(dst), gt4_ptr(src), 8);
+    gt4_mem_copy(dst, src, 8);
 }
 
 /* func_0045C750 / func_0045C7E8: outline at a pose. */

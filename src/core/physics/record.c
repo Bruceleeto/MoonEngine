@@ -756,7 +756,7 @@ void gt4_car_record_rows(const gt4_specdb_src *db, uint32_t gar, uint32_t rec)
 void gt4_car_record(uint32_t rec, uint32_t gar, uint32_t mode, const gt4_specdb_src *db)
 {
     uint32_t cfg = GAME_SETTINGS, kind;
-    memset(gt4_ptr(rec), 0, 0x600);
+    gt4_mem_set(rec, 0, 0x600);
     gt4_car_record_rows(db, gar, rec);
     W8(rec, 2);
     if (!GU8(rec + 0x11c))
@@ -794,13 +794,13 @@ void gt4_car_record(uint32_t rec, uint32_t gar, uint32_t mode, const gt4_specdb_
     /* default steering curves (D_006A4028/30: six speeds, six angles) */
     if (!GU8(rec + 0x182)) {
         W8(rec + 0x182, 6);
-        memcpy(gt4_ptr(rec + 0x19c), gt4_ptr(0x006a4028u), 6);
-        memcpy(gt4_ptr(rec + 0x1a2), gt4_ptr(0x006a4030u), 6);
+        gt4_mem_copy(rec + 0x19c, 0x006a4028u, 6);
+        gt4_mem_copy(rec + 0x1a2, 0x006a4030u, 6);
     }
     if (!GU8(rec + 0x195)) {
         W8(rec + 0x181, 6);
-        memcpy(gt4_ptr(rec + 0x190), gt4_ptr(0x006a4028u), 6);
-        memcpy(gt4_ptr(rec + 0x196), gt4_ptr(0x006a4030u), 6);
+        gt4_mem_copy(rec + 0x190, 0x006a4028u, 6);
+        gt4_mem_copy(rec + 0x196, 0x006a4030u, 6);
     }
     if (!GU8(rec + 0x1aa))
         W8(rec + 0x1aa, 0x8c);

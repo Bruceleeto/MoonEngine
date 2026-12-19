@@ -143,7 +143,7 @@ static void start(void)
     sbrk_at = DCSIM_HEAP_START;
     /* KOS's own before the game starts, and the game thread's stack */
     dl_malloc(105472);
-    dl_malloc(1024 * 1024);
+    dl_malloc(DC_STACK_BYTES);
 }
 static int ours(const void *p)
 {

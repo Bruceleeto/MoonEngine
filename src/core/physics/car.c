@@ -47,10 +47,7 @@ static uint64_t pit_tyre_key(uint32_t cond, int p, int axle, int c)
         return ~(uint64_t)0;
     if (c < GT4_U8(e) || GT4_U8(e + 1) < c)
         return ~(uint64_t)0;
-    memcpy(&key,
-           gt4_ptr(cond + 0xf940u +
-                   ((uint32_t)p * 10 + (uint32_t)axle * 5 + (uint32_t)(c - GT4_U8(e))) * 8),
-           8);
+    gt4_mem_get(&key, cond + 0xf940u + ((uint32_t)p * 10 + (uint32_t)axle * 5 + (uint32_t)(c - GT4_U8(e))) * 8, 8);
     return key;
 }
 
@@ -60,9 +57,9 @@ static void garage_fit(uint32_t gar, uint64_t key)
 {
     uint32_t cat = (uint32_t)(key >> 32);
     if (cat == 0x19)
-        memcpy(gt4_ptr(gar + 0x60), &key, 8);
+        gt4_mem_put(gar + 0x60, &key, 8);
     else if (cat == 0x1a)
-        memcpy(gt4_ptr(gar + 0x68), &key, 8);
+        gt4_mem_put(gar + 0x68, &key, 8);
 }
 
 /* func_0035C0B8: the pit stop (CAR_5BE counting down). At 645 the tyres
@@ -124,7 +121,7 @@ static void pit_service(uint32_t car)
                     uint32_t rec = gt4_phys_scratch, gar = gt4_phys_scratch + 0x600;
                     uint32_t entry =
                         GT4_U32(GT4_U32(GT4_U32(GT4C_U32(car_p, 0) + 0x60) + 8) + player * 4) + 0x20;
-                    memcpy(gt4_ptr(gar), gt4_ptr(entry), 0x178); /* func_004441B8 */
+                    gt4_mem_copy(gar, entry, 0x178); /* func_004441B8 */
                     for (int axle = 0; axle < 2; axle++) {
                         uint32_t c = GT4C_U8(b_p, (CAR_BLOCK_UNK_64E + axle));
                         uint64_t key;

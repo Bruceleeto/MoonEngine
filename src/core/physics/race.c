@@ -292,7 +292,7 @@ float gt4_race_rubber_band(uint32_t self, uint32_t ba, uint32_t bb, float k)
 void gt4_race_queue_reset(uint32_t q) /* func_003B7470 */
 {
     GT4_U32(q + Q_COUNT) = 0;
-    memset(gt4_ptr(q + Q_KINDS), 0, 0x1c);
+    gt4_mem_set(q + Q_KINDS, 0, 0x1c);
 }
 
 /* func_003B7498: event i removed, the later ones moved up */
@@ -302,7 +302,7 @@ static void queue_remove(uint32_t q, int32_t i)
     GT4_U8(q + kind + Q_KINDS) = (uint8_t)(GT4_U8(q + kind + Q_KINDS) - 1);
     GT4_U32(q + Q_COUNT) = GT4_U32(q + Q_COUNT) - 1;
     for (; i < (int32_t)GT4_U32(q + Q_COUNT); i++)
-        memcpy(gt4_ptr(Q_EVENT(q, i)), gt4_ptr(Q_EVENT(q, i + 1)), 8);
+        gt4_mem_copy(Q_EVENT(q, i), Q_EVENT(q, i + 1), 8);
 }
 
 /* func_003B76F0: an event added; with the queue full, the one of the
@@ -701,7 +701,7 @@ void gt4_race_lap_event(uint32_t cond, uint32_t i, uint32_t lap, uint32_t time, 
         GT4_U32(l + 0x10) = GT4_U32(l + 0x10) + time;
         if (GT4_U32(l + 0xc) == 1000) {
             GT4_U32(l + 8) = GT4_U32(l + 8) + 1;
-            memmove(gt4_ptr(l + 0x14), gt4_ptr(l + 0x18), 0xf9c);
+            gt4_mem_copy(l + 0x14, l + 0x18, 0xf9c);
             GT4_U32(l + 0xc) = GT4_U32(l + 0xc) - 1;
         }
         GT4_U32(l + 0x14 + GT4_U32(l + 0xc) * 4) = time;

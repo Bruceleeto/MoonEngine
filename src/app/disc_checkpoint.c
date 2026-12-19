@@ -20,7 +20,7 @@ void disc_checkpoint_restore(uint32_t cond, unsigned index, const uint8_t *state
     /* 003455F0 resets the camera/history sample for this slot. */
     uint32_t v = cond + 0xcab8 + slot * 48;
     GT4_U32(b + 0x5fc) = GT4_U32(b + 0x600) = 0;
-    memset(gt4_ptr(v), 0, 48);
+    gt4_mem_set(v, 0, 48);
     GT4_U32(v) = GT4_U32(b + 0x570);
     GT4_U32(v + 12) = GT4_U32(b + 0x568);
     GT4_U32(b + 0x614) = (GT4_U32(cond + 0xf898) + 50 - state[2]) / 3;
@@ -41,9 +41,9 @@ void disc_checkpoint_restore(uint32_t cond, unsigned index, const uint8_t *state
         for (unsigned i = 0; i < 8; i++) {
             uint32_t at = obj + i * 0x44;
             uint8_t links[16];
-            memcpy(links, gt4_ptr(at + 8), 16);
-            memcpy(gt4_ptr(at + 8), h + 8 + i * 0x44, 0x44);
-            memcpy(gt4_ptr(at + 8), links, 16);
+            gt4_mem_get(links, at + 8, 16);
+            gt4_mem_put(at + 8, h + 8 + i * 0x44, 0x44);
+            gt4_mem_put(at + 8, links, 16);
             uint32_t point;
             memcpy(&point, h + 8 + i * 0x44 + 0x2c, 4);
             GT4_U32(at + 0x34) = points + point * 16;

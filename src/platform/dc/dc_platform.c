@@ -1,4 +1,5 @@
 /* Dreamcast pieces of the platform layer that are not stubs. */
+#include <kos/thread.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -49,16 +50,48 @@ char *plat_pref_path_named(const char *org, const char *app)
 }
 
 /* KOS's main thread has a small fixed stack and the game's main keeps
-   large buffers on it: run the game on a thread with 1 MB of stack. */
+   large buffers on it: run the game on a thread with DC_STACK_BYTES of it. */
 int moon_main(int argc, char **argv);
 struct main_args {
     int argc;
     char **argv;
     int result;
 };
+/* The most stack the game has used so far, of *size: what of the pattern laid
+   down at its start is gone. 0 in the simulator. */
+#ifndef MOON_DCSIM
+#define STACK_MARK 0x5aa5c33cu
+static const uint32_t *stack_base;
+static unsigned stack_size;
+static __attribute__((noinline)) void mark_stack(void)
+{
+    const kthread_t *t = thd_get_current();
+    uint32_t here, *at = t->stack;
+    stack_base = at;
+    stack_size = (unsigned)t->stack_size;
+    while (at < &here - 64)
+        *(volatile uint32_t *)at++ = STACK_MARK;
+}
+#endif
+unsigned dc_stack_used(unsigned *size)
+{
+#ifdef MOON_DCSIM
+    *size = 0;
+    return 0;
+#else
+    unsigned n = 0;
+    while (n < stack_size / 4 && stack_base[n] == STACK_MARK)
+        n++;
+    *size = stack_size;
+    return stack_size - n * 4;
+#endif
+}
 static void *game_thread(void *data)
 {
     struct main_args *a = data;
+#ifndef MOON_DCSIM
+    mark_stack();
+#endif
     a->result = moon_main(a->argc, a->argv);
     return NULL;
 }
@@ -78,7 +111,7 @@ int main(int argc, char **argv)
     pthread_attr_t attr;
     pthread_t thread;
     pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, 1024 * 1024);
+    pthread_attr_setstacksize(&attr, DC_STACK_BYTES);
     if (pthread_create(&thread, &attr, game_thread, &a)) {
         printf("cannot start the game thread\n");
         return 1;

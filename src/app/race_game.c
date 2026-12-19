@@ -2650,7 +2650,7 @@ static int seed_bspec(race_game *g)
     g->bspec_band = gt4_career_bspec_band(GT4_F32(GT4C_U32(car_p, CAR_PARAMS) + BSPEC_PARAMS_RATING));
     gt4_career_bspec_seed(experience, skill, g->bspec_band, style);
     /* Original: func_00468710 / func_003F1E60 +0x94, before driver sampling. */
-    memcpy(gt4_ptr(GT4_U32(cond) + BSPEC_SESSION_STYLE), style, sizeof style);
+    gt4_mem_put(GT4_U32(cond) + BSPEC_SESSION_STYLE, style, sizeof style);
     gt4_race_player_styles(cond);
     return 1;
 }
@@ -2721,7 +2721,7 @@ int race_game_championship_grid(const race_game *g, gt4_race_desc *desc, uint8_t
             memcpy(bodies[i], g->last_owned[0], 0x4b8);
         uint32_t entry = GT4_U32(GT4_U32(entries + 8) + i * 4);
         /* 003EEC70 retains the championship entrants between rounds. */
-        memcpy(bodies[i], gt4_ptr(entry + 0x20), 0x178);
+        gt4_mem_get(bodies[i], entry + 0x20, 0x178);
         desc->owned_car[i] = bodies[i];
         desc->tuned_car[i] = 0;
     }

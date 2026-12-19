@@ -9,12 +9,6 @@
 
 #define CORE_MAGIC 0x176265b3u
 #define CORE_RECORDS 0x12cu
-/* Pages a fault allocates together (one aligned 64 KB group), so nearby
-   accesses share one contiguous block. */
-#ifndef FAULT_GROUP
-#define FAULT_GROUP 4u
-#endif
-
 typedef struct chunk {
     struct chunk *next;
     size_t size;
@@ -25,7 +19,7 @@ typedef struct {
 } core_record;
 
 struct gt4_ram {
-    uintptr_t page[GT4_PAGES]; /* biased (guest_ram.h); live in gt4_phys_tab while current */
+    uintptr_t *page; /* GT4_PAGES entries, biased (guest_ram.h); NULL while current: gt4_phys_tab */
     chunk *chunks;
     size_t bytes;
     uint8_t *core;     /* CORE.GT4 unpacked, or */
@@ -57,7 +51,12 @@ static uint32_t le32(const uint8_t *p)
 
 gt4_ram *gt4_ram_new(void)
 {
-    return calloc(1, sizeof(gt4_ram));
+    gt4_ram *ram = calloc(1, sizeof *ram);
+    if (ram && !(ram->page = calloc(GT4_PAGES, sizeof *ram->page))) {
+        free(ram);
+        return NULL;
+    }
+    return ram;
 }
 
 static void drop_pages(gt4_ram *ram)
@@ -68,7 +67,7 @@ static void drop_pages(gt4_ram *ram)
     }
     ram->chunks = NULL;
     ram->bytes = 0;
-    memset(tab(ram), 0, sizeof ram->page);
+    memset(tab(ram), 0, sizeof gt4_phys_tab);
 }
 
 void gt4_ram_free(gt4_ram *ram)
@@ -79,6 +78,7 @@ void gt4_ram_free(gt4_ram *ram)
         gt4_ram_use(NULL);
     drop_pages(ram);
     gt4_ram_drop_core(ram);
+    free(ram->page);
     free(ram);
 }
 
@@ -106,12 +106,25 @@ void gt4_ram_use(gt4_ram *ram)
 {
     if (ram == gt4_phys_ram)
         return;
-    if (gt4_phys_ram)
-        memcpy(gt4_phys_ram->page, gt4_phys_tab, sizeof gt4_phys_tab);
+    /* the one that leaves takes the other's table memory */
+    uintptr_t *spare = ram ? ram->page : NULL;
+    if (gt4_phys_ram) {
+        if (!spare && !(spare = malloc(sizeof gt4_phys_tab))) {
+            fprintf(stderr, "guest RAM: out of memory (page table)\n");
+            abort();
+        }
+        for (uint32_t p = 0; p < GT4_PAGES; p++) {
+            uintptr_t in = ram ? spare[p] : 0;
+            spare[p] = gt4_phys_tab[p];
+            gt4_phys_tab[p] = in;
+        }
+        gt4_phys_ram->page = spare;
+    } else if (ram) {
+        memcpy(gt4_phys_tab, spare, sizeof gt4_phys_tab);
+        free(spare);
+    }
     if (ram)
-        memcpy(gt4_phys_tab, ram->page, sizeof gt4_phys_tab);
-    else
-        memset(gt4_phys_tab, 0, sizeof gt4_phys_tab);
+        ram->page = NULL;
     gt4_phys_ram = ram;
 }
 
@@ -251,6 +264,19 @@ static uint8_t *alloc_block(gt4_ram *ram, uint32_t pages)
     return (uint8_t *)c + 64;
 }
 
+/* A page moved into a block: its old memory goes, if it had some of its own. */
+static void free_single(gt4_ram *ram, const uint8_t *page)
+{
+    for (chunk **c = &ram->chunks; *c; c = &(*c)->next)
+        if ((const uint8_t *)*c + 64 == page && (*c)->size == GT4_PAGE_SIZE) {
+            chunk *gone = *c;
+            *c = gone->next;
+            ram->bytes -= GT4_PAGE_SIZE;
+            free(gone);
+            return;
+        }
+}
+
 /* Pages [first, last] backed by one new block; present pages are moved in. */
 static void back(gt4_ram *ram, uint32_t first, uint32_t last)
 {
@@ -258,9 +284,10 @@ static void back(gt4_ram *ram, uint32_t first, uint32_t last)
     uint8_t *block = alloc_block(ram, last - first + 1);
     for (uint32_t p = first; p <= last; p++) {
         uint8_t *dst = block + (size_t)(p - first) * GT4_PAGE_SIZE, *old = host(t, p);
-        if (old)
+        if (old) {
             memcpy(dst, old, GT4_PAGE_SIZE);
-        else
+            free_single(ram, old);
+        } else
             fill_page(ram, p, dst);
         t[p] = (uintptr_t)dst - ((uintptr_t)p << GT4_PAGE_SHIFT);
     }
@@ -270,15 +297,8 @@ static uint8_t *page_of(gt4_ram *ram, uint32_t addr)
 {
     uintptr_t *t = tab(ram);
     uint32_t p = (addr & GT4_RAM_MASK) >> GT4_PAGE_SHIFT;
-    if (!t[p]) {
-        /* the run of absent pages around p within its aligned group */
-        uint32_t g = p & ~(FAULT_GROUP - 1u), first = p, last = p;
-        while (first > g && !t[first - 1])
-            first--;
-        while (last + 1 < g + FAULT_GROUP && !t[last + 1])
-            last++;
-        back(ram, first, last);
-    }
+    if (!t[p])
+        back(ram, p, p);
     return host(t, p);
 }
 
@@ -331,6 +351,53 @@ void gt4_ram_write(gt4_ram *ram, uint32_t addr, const void *src, size_t size)
         memcpy(page_of(ram, addr) + off, in, n);
         in += n;
         addr += (uint32_t)n;
+        size -= n;
+    }
+}
+
+void gt4_mem_set(uint32_t addr, int value, size_t size)
+{
+    while (size) {
+        uint32_t off = addr & GT4_PAGE_MASK;
+        size_t n = GT4_PAGE_SIZE - off < size ? GT4_PAGE_SIZE - off : size;
+        memset(page_of(gt4_phys_ram, addr) + off, value, n);
+        addr += (uint32_t)n;
+        size -= n;
+    }
+}
+
+void gt4_mem_put(uint32_t addr, const void *src, size_t size)
+{
+    gt4_ram_write(gt4_phys_ram, addr, src, size);
+}
+
+void gt4_mem_get(void *dst, uint32_t addr, size_t size)
+{
+    gt4_ram_read(gt4_phys_ram, addr, dst, size);
+}
+
+void gt4_mem_copy(uint32_t dst, uint32_t src, size_t size)
+{
+    int down = dst > src; /* from the end, so an overlap is read before it is written */
+    while (size) {
+        size_t n = size;
+        uint32_t d = dst, s = src;
+        if (down) {
+            uint32_t a = ((dst + (uint32_t)size - 1u) & GT4_PAGE_MASK) + 1u,
+                     b = ((src + (uint32_t)size - 1u) & GT4_PAGE_MASK) + 1u;
+            n = a < n ? a : n;
+            n = b < n ? b : n;
+            d += (uint32_t)(size - n);
+            s += (uint32_t)(size - n);
+        } else {
+            uint32_t a = GT4_PAGE_SIZE - (dst & GT4_PAGE_MASK), b = GT4_PAGE_SIZE - (src & GT4_PAGE_MASK);
+            n = a < n ? a : n;
+            n = b < n ? b : n;
+            dst += (uint32_t)n;
+            src += (uint32_t)n;
+        }
+        uint8_t *to = page_of(gt4_phys_ram, d) + (d & GT4_PAGE_MASK);
+        memmove(to, page_of(gt4_phys_ram, s) + (s & GT4_PAGE_MASK), n);
         size -= n;
     }
 }

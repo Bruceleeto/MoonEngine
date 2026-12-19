@@ -2,14 +2,14 @@
  * The physics' guest memory: the PS2's 32 MB address space, kept sparse.
  *
  * The physics state keeps the original game's layout and 32-bit addresses
- * (phys.h). Instead of one 32 MB block, the space is split into 16 KB pages
+ * (phys.h). Instead of one 32 MB block, the space is split into 4 KB pages
  * allocated when first touched. CORE.GT4 (the game's executable data) is
  * unpacked once and its pages copied in only when read, so a race costs
- * about what it uses (~1 MB) instead of 32 MB.
+ * about what it uses (Tsukuba 0.65 MB, most of it the course) instead of 32.
  *
  * Page boundaries are invisible to the GT4_F32/U32/U16/U8 accessors. Code
  * that takes one pointer with gt4_ptr() and walks past a page boundary must
- * use gt4_ram_read/gt4_ram_write instead, or map the object first with
+ * use gt4_mem_get/put/set/copy instead, or map the object first with
  * gt4_ram_map (one contiguous block for the whole span).
  */
 #ifndef MOON_GUEST_RAM_H
@@ -20,7 +20,9 @@
 
 #define GT4_RAM_SIZE 0x02000000u
 #define GT4_RAM_MASK 0x01ffffffu
-#define GT4_PAGE_SHIFT 14
+#ifndef GT4_PAGE_SHIFT
+#define GT4_PAGE_SHIFT 12
+#endif
 #define GT4_PAGE_SIZE (1u << GT4_PAGE_SHIFT)
 #define GT4_PAGE_MASK (GT4_PAGE_SIZE - 1u)
 #define GT4_PAGES (GT4_RAM_SIZE >> GT4_PAGE_SHIFT)
@@ -49,6 +51,13 @@ void gt4_ram_map(gt4_ram *ram, uint32_t addr, uint32_t size);
 /* Byte copies that may cross pages. */
 void gt4_ram_read(gt4_ram *ram, uint32_t addr, void *dst, size_t size);
 void gt4_ram_write(gt4_ram *ram, uint32_t addr, const void *src, size_t size);
+
+/* The same in the current space, for what is not mapped as one block. The two
+   ranges of a copy may overlap. */
+void gt4_mem_set(uint32_t addr, int value, size_t size);
+void gt4_mem_put(uint32_t addr, const void *src, size_t size);
+void gt4_mem_get(void *dst, uint32_t addr, size_t size);
+void gt4_mem_copy(uint32_t dst, uint32_t src, size_t size);
 
 /* Bytes of page memory allocated (for reports). */
 size_t gt4_ram_bytes(const gt4_ram *ram);

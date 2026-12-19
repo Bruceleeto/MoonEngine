@@ -245,7 +245,7 @@ int gt4_garage_new(uint32_t gar, uint64_t car, const gt4_specdb_src *db, uint32_
     if (variation == ~(uint64_t)0)
         return 0;
     W8(gar + 0x18, 0);
-    memset(gt4_ptr(scratch), 0, 0x680);
+    gt4_mem_set(scratch, 0, 0x680);
     return auto_gear_ratios(db, gar, scratch) != 0;
 }
 
@@ -308,7 +308,7 @@ int gt4_garage_tuned(uint32_t gar, uint64_t key, const gt4_specdb_src *db, uint3
             W16(gar + 0x15e, RU16(r, 0));
         }
     }
-    memset(gt4_ptr(scratch), 0, 0x680);
+    gt4_mem_set(scratch, 0, 0x680);
     return auto_gear_ratios(db, gar, scratch) != 0;
 }
 
