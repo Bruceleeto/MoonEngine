@@ -392,7 +392,7 @@ $(EXTRACT): $(OBJ)/tools/assets/gt4_extract.o $(BENCH_LIB)
 V_FILES := 3
 V_CRS := 2
 V_VIS := 1
-V_CAR := 2
+V_CAR := 3
 V_PAINT := 1
 V_FITTED := 1
 V_UI := 1

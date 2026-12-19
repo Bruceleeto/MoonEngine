@@ -167,18 +167,23 @@ renderer, and an offline asset converter.
   The runway's `path` points are the track's two edges and the pit lane, not a
   driving line: the car goes between them.
 - Cars in plain colours (the user's idea; `plain_sets` in `gt4_dcmesh.c`,
-  `DCM_STRIP_PAINTED`): only for the six of `race_default_field.h` (`plain_car`), as
-  some cars have pictures on their panels. A texture within 24 (RMS of 0..255,
-  `PLAIN_LIMIT`) of plain colours in every one of the car's paints goes into the
-  vertices; one whose holes or soft alpha make a shape stays. A reflection on such a
-  surface is in the same strip (the map as texture, the paint as the PVR's offset
-  colour, `painted_map`). Lost: door lines, seams, vents, small print. Simulator,
-  Tsukuba: cars' textures 1280 -> 969 KB, so all fit (285 swaps a minute -> 0);
-  vertex buffer at most 2336 -> 2113 KB, over 2048 in 1.1% of frames (was 2.5).
-  `V_CAR` was not raised: only these six were made again, by hand. The viewer's
-  "Plain colours (6)" shows any other car so, with a slider for the limit; its
-  numbers are too good (one paint, soft alpha not looked at). Next idea, parked:
-  pack the textures left into a few of 256x256.
+  `DCM_STRIP_PAINTED`), every car since `V_CAR` 3. Triangle by triangle: where no
+  small part (4x4 texels, 6 cm at most) of its picture is further than 12 of 255
+  (`PLAIN_LIMIT`) from colours in its corners, in all of the car's paints, it has
+  those and no texture; with holes it keeps the shape alone, in white
+  (`TEX_MASK`). So handles, vents, seams and badges stay. A reflection on such a
+  triangle is in the same strip (the map as texture, the paint as the PVR's offset
+  colour, `painted_map`). What the others show of their pictures is cut out and
+  packed into pages (`pack_pictures`, six ways tried, the cheapest kept; a picture
+  stays apart where that is no smaller). `<label>_z<n>.plain` in the texture cache
+  holds the choice for the paints' run: raise `PLAIN_VERSION` with any change to
+  `plain_decide`. All 722 cars: textures 189 -> 145 KB a car (Prius race car 689 ->
+  163; about 110 cars gain nothing, 12 grew, by 16% at most), vertices 8% fewer,
+  `pc/dc/car` 1.57 -> 1.38 GB, 18 min on 6 threads with the paints. The default six
+  were at 24 (per texture) before and lost vents and door lines; they have them
+  back for a vertex buffer of at most 2194 KB at Tsukuba (was 2113, and 2336
+  before any of this), still no texture swaps. The viewer's "Plain colours (6)" is
+  the first try, per texture: not what the converter does.
 - `node tools/viewer/to_glb.js <track> <dir>`: a track as .glb (track, far, sky)
   and its driving line, for other engines. Game data: never into a repo.
   DMS-Engine's `examples/tsukuba` flies it.
