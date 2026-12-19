@@ -148,8 +148,7 @@ renderer, and an offline asset converter.
   both sides. `#crs/tsukuba@x,y,z,yaw,pitch` opens a spot. Originals come from
   `gt4_dcmesh --view` (`write_view`), kept in `build/linux/viewer`. Its picture
   is not the PVR's: no fog, road shine or reflections, plain light on cars.
-  Next (the user's plan): pick a texture's format and size there, saved to a
-  list in git that `make assets` reads, keyed by the image's hash (shown as id).
+  What comes next for it is under To do.
 - Menu tests without a hand on the pad: `pc/shots/menu.txt` with lines
   `<ms> shot`, `<ms> key <keycode>`, `<ms> quit`, `0 wait <page>` (a page as the log
   names it, or `race`; later times count from there), `<ms> until <page>`
@@ -265,6 +264,15 @@ speed, and audio last.
 
 ## To do
 
+- Viewer, later (the user's plan): click a surface, pick its texture's format
+  and size by hand, saved to a list (.json/.txt) in git that `make assets`
+  reads, keyed by the original image's hash (the viewer shows it as id), so one
+  choice covers every car and track with that image. Today `gt4_dcmesh` decides
+  all by itself (`use_texture`). VQ, 16-bit and size need only the converter;
+  PAL8 also needs palettes in `dc_render.c`. Perhaps also: vis boxes drawn over
+  a track from above, and cars and tracks redone with DMS-Engine's fast loops.
+- Viewer, to look into: in the difference view at Tsukuba's grid the trees and
+  fence on the right differ; conversion or the viewer's cut-outs, not known.
 - Dreamcast vertices: ~2.8 MB a frame at Tsukuba's grid (90k), but the PVR
   buffer is 1 MB. Flycast draws it all; a real Dreamcast would drop polygons.
   Needs distance culling and simpler far models; it is also why the grid runs
