@@ -95,9 +95,10 @@ renderer, and an offline asset converter.
   4-bit texture seen through two palettes (`plat_texture_create_pair`,
   `dc_video.c`), and a face with every European letter keeps those the USA disc's
   text uses (`keep_wanted`, `font.c`; the others are drawn without their accent;
-  127 is the dash of a time not set). A race: 602 -> 165 KB of VRAM. Tsukuba has
-  530 KB free then (simulator), so the track keeps no copies in RAM: heap 10.7 ->
-  8.9 MB. What else the HUD holds and seldom draws: steering wheel picture 128 KB,
+  127 is the dash of a time not set). A race: 602 -> 165 KB of VRAM. The track
+  keeps no copies in RAM where 800 KB are free once it is loaded (`fits`,
+  `dc_render.c`; the HUD and pause menu take 710): Tsukuba's heap 10.7 -> 8.9 MB,
+  146 KB of VRAM left. What else the HUD holds and seldom draws: steering wheel picture 128 KB,
   13 sets of dial numbers 104 (a car uses 2), dials' ground 96 (16-bit).
 - Dreamcast race: `race_game.c` unchanged over `dc_race_view.c`, which loads
   `pc/dc/crs/<course>.dcm` and `pc/dc/car/<label>[_z1|_z2].dcm` (made for every
@@ -392,14 +393,15 @@ speed, and audio last.
   then buffers of ~1.3 MB. The log's and profiler's "vertices KB" count the 32
   bytes sent, not what the buffer keeps.
 - **To fix: one vertex buffer, for now** (2026-12-19, the user's choice, to get
-  round the VRAM trouble). `dc_video.c` asks KOS for a single 2 MB buffer
+  round the VRAM trouble). `dc_video.c` asks KOS for a single buffer of 2240 KB
   (`vbuf_doublebuf_disabled`, `DC_VERTEX_KB`) instead of two of 1 MB; textures
-  keep 4 MB. It needs the user's KOS branch `pvr-single-vbuf-layout`
+  keep 3712 KB (a KB of buffer takes two of them, until both halves of VRAM are
+  even). It needs the user's KOS branch `pvr-single-vbuf-layout`
   (KallistiOS #1630). The price: the CPU cannot send a frame while the PVR draws
   the last, so the two times add up; that rules out 60 fps. Go back to two once
-  frames need less. It is not enough everywhere, with cars, by the simulator:
-  Tsukuba 2583 KB at most (over 2048 in 5% of frames, the grid), Nurburgring
-  1973, Assisi 4388 (over in 90%). What still overflows may still lock the PVR up.
+  frames need less. With cars, by the simulator: Tsukuba 2194 KB at most,
+  Hong Kong 2081, Suzuka 1852, Nurburgring 1696: they fit. Assisi does not (3514,
+  over in 42% of frames). What still overflows may still lock the PVR up.
   `DCSIM_PVR=1` prints each scene's need and free VRAM, `DCSIM_NO_CARS=1` leaves
   the cars out (Tsukuba 1256). VRAM free a few seconds into a race says little:
   a lap loads the rest of the track's textures.

@@ -7,7 +7,7 @@
  *
  *   DCSIM_MEGS=<n>     RAM of the machine, 32 by default
  *   DCSIM_PVR=1        a line a scene: vertex buffer used, VRAM free
- *   DCSIM_VRAM_KB=<n>  texture memory, 4096 by default (what the PVR leaves)
+ *   DCSIM_VRAM_KB=<n>  texture memory, 3712 by default (what the PVR leaves)
  *   DCSIM_DIR=<dir>    the run's folder: user/ (saves), shots/ (menu.txt,
  *                      args.txt), heap<n>.txt for each scripted "heap" line
  *
@@ -281,7 +281,7 @@ static uint32_t vram_base, vram_used;
 
 static uint32_t vram_size(void)
 {
-    return (uint32_t)env("DCSIM_VRAM_KB", 4096) * 1024;
+    return (uint32_t)env("DCSIM_VRAM_KB", 3712) * 1024;
 }
 /* The vertex buffer as the PVR fills it, in the registers dc_alive.c reads: a
    strip is kept in pieces of 6 triangles, each 3 words and its corners.

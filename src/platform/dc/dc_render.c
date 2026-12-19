@@ -717,8 +717,9 @@ static dc_course *load(const char *path, const paint_file *paint)
     }
     free(dt);
     if (h.magic == DCM_PACKED) {
-        /* all in, and room for the HUD and the pause menu: no copies needed */
-        int fits = pvr_mem_available() > 1200 * 1024;
+        /* all in, and room for the HUD and the pause menu (710 KB at Tsukuba): no
+           copies needed */
+        int fits = pvr_mem_available() > 800 * 1024;
         for (int i = 0; i < c->ntex; i++)
             fits = fits && c->tex[i].vram;
         for (int i = 0; fits && i < c->ntex; i++) {
