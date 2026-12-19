@@ -13,10 +13,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fenv.h>
-#define FULL 0x1e00000u
-#define REC 0x1e01000u
-#define BUF 0x1e04000u
-#define TMP 0x1e10000u
+/* One call's memory (begin): the car's body as stored, its record with the
+   parameters after it, a small buffer, and the garage entries' scratch */
+static uint32_t work_mem;
+#define FULL work_mem
+#define REC (work_mem + 0x500)
+#define BUF (work_mem + 0x3500)
+#define TMP (work_mem + 0x3600)
+#define WORK_SIZE 0x6000
 static uint32_t r32(const uint8_t *p)
 {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -35,66 +39,15 @@ static void w64(uint8_t *p, uint64_t x)
     w32(p, (uint32_t)x);
     w32(p + 4, (uint32_t)(x >> 32));
 }
-/* func_0043F270. Targets are read from the disc's jump table at 006A6790;
-   these return constants are the original branch instructions. */
+/* func_0043F270: where a part type's flags begin among the parts owned; -1
+   for a type that is not kept there. */
 static int owned_base(unsigned type)
 {
-    if (type < 1 || type > 31)
-        return -1;
-    switch (GT4_U32(0x6a6790 + (type - 1) * 4)) {
-    case 0x43f298:
-        return 0;
-    case 0x43f2a0:
-        return 2;
-    case 0x43f2a8:
-        return 4;
-    case 0x43f2b0:
-        return 9;
-    case 0x43f2b8:
-        return 11;
-    case 0x43f2c0:
-        return 13;
-    case 0x43f2c8:
-        return 17;
-    case 0x43f2d0:
-        return 19;
-    case 0x43f2d8:
-        return 23;
-    case 0x43f2e0:
-        return 27;
-    case 0x43f2e8:
-        return 33;
-    case 0x43f2f0:
-        return 35;
-    case 0x43f2f8:
-        return 37;
-    case 0x43f300:
-        return 39;
-    case 0x43f308:
-        return 41;
-    case 0x43f310:
-        return 44;
-    case 0x43f318:
-        return 48;
-    case 0x43f320:
-        return 52;
-    case 0x43f328:
-        return 56;
-    case 0x43f330:
-        return 58;
-    case 0x43f338:
-        return 64;
-    case 0x43f340:
-        return 77;
-    case 0x43f348:
-        return 90;
-    case 0x43f350:
-        return 92;
-    case 0x43f358:
-        return 94;
-    default:
-        return -1;
-    }
+    static const int8_t base[32] = {
+        -1, 0, 2, 4, 9, 11, -1, -1, 13, -1, 17, 19, -1,
+        23, 27, 33, 35, 37, 39, 41, 44, 48, 52, 56, 58,
+        64, 77, 90, 92, -1, -1, 94};
+    return type < 32 ? base[type] : -1;
 }
 /* func_0043FA10 and 004462A0..004468E0. Key offsets, row offsets,
    signedness and type arguments below are instruction logic, not car data. */
@@ -189,17 +142,17 @@ static void compact_ratings(const gt4_specdb_src *db, uint32_t setup, uint32_t w
 {
     gt4_surface_bumps(0);
     uint8_t settings[0x180];
-    gt4_mem_get(settings, 0x620cd8, sizeof settings);
+    gt4_mem_get(settings, GT4_TUNE(0xcd8), sizeof settings);
     /* 003F3B68 takes the career record settings explicitly at 0069F780.
        The existing C API takes them through its settings global. */
-    gt4_mem_copy(0x620cd8, 0x69f780, sizeof settings);
+    gt4_mem_copy(GT4_TUNE(0xcd8), GT4_FIXED(GT4_FIX_CAREER), sizeof settings);
     gt4_car_record(REC, setup, 0, db);
-    gt4_mem_put(0x620cd8, settings, sizeof settings);
-    gt4_car_params(REC + 0x600, REC, 0, 0, 0x6203c8, wear, BUF);
+    gt4_mem_put(GT4_TUNE(0xcd8), settings, sizeof settings);
+    gt4_car_params(REC + 0x600, REC, 0, 0, GT4_TUNE(0x3c8), wear, BUF);
     float power = peak_power(REC + 0x734, wear), extra = 0;
     uint32_t drive = REC + 0x834;
     if (GT4_U8(drive) == 7) { /* 00356E08 -> 00355978: power constants */
-        float a = (float)GT4_U8(0x62045a), b = (float)GT4_U8(0x62045b);
+        float a = (float)GT4_U8(GT4_TUNE(0x45a)), b = (float)GT4_U8(GT4_TUNE(0x45b));
         extra = gt4_replay_f_div(gt4_replay_f_add(gt4_replay_f_add(a, a), b), gt4_f32(0x3f3c49ba));
     } else if (GT4_U8(drive + 0x13) == 4)
         extra = gt4_f32(0x41598a02);
@@ -226,7 +179,7 @@ int gt4_career_vehicle_build(const gt4_specdb_src *db, uint64_t key, int32_t col
         return 0;
     gt4_mem_set(FULL, 0, 0x4c0);
     gt4_mem_set(REC, 0, 0x3000);
-    gt4_mem_set(BUF, 0, 0xc000);
+    gt4_mem_set(BUF, 0, 0x100);
     /* 0043E240 / 00440EC8 / 00441298, then explicit 00440FB8 wear. */
     for (unsigned i = 0; i < 3; i++) {
         uint32_t setup = FULL + 8 + i * 0x178;
@@ -247,9 +200,9 @@ int gt4_career_vehicle_build(const gt4_specdb_src *db, uint64_t key, int32_t col
     if (!owned_parts(db, FULL + 8, gt4_ptr(FULL + 0x494)))
         return 0;
     gt4_career_car_wear_init(gt4_ptr(FULL + 0x4a0), mileage, generic[0x11] >= 100, oil);
-    gt4_mem_put(0x620320, oil->params, 36);
-    gt4_mem_put(0x620cd8, oil->settings, sizeof oil->settings);
-    gt4_mem_put(0x620b18, oil->clutch_maximum, 4);
+    gt4_mem_put(GT4_TUNE(0x320), oil->params, 36);
+    gt4_mem_put(GT4_TUNE(0xcd8), oil->settings, sizeof oil->settings);
+    gt4_mem_put(GT4_TUNE(0xb18), oil->clutch_maximum, 4);
     /* 00434D80 / 00434E38: keep reserved unit bits and the history high word. */
     uint64_t flags = r64(unit + 8) & UINT64_C(0xffffe000f8000000);
     flags |= 1u | (((uint64_t)(uint32_t)color & 127u) << 2);
@@ -306,8 +259,8 @@ int gt4_career_vehicle_used_choices(const gt4_specdb_src *db, uint64_t key, int3
             age = 0;
         if (age > 14)
             age = 14;
-        uint32_t low = r32(gt4_ptr(0x6a6910 + age * 8)) * 1000000u,
-                 high = r32(gt4_ptr(0x6a6914 + age * 8)) * 1000000u;
+        uint32_t low = r32(gt4_ptr(GT4_FIXED(GT4_FIX_MILEAGE) + age * 8)) * 1000000u,
+                 high = r32(gt4_ptr(GT4_FIXED(GT4_FIX_MILEAGE + 0x4) + age * 8)) * 1000000u;
         int32_t lo, hi;
         memcpy(&lo, &low, 4);
         memcpy(&hi, &high, 4);
@@ -320,7 +273,7 @@ int gt4_career_vehicle_used_choices(const gt4_specdb_src *db, uint64_t key, int3
     return 1;
 }
 struct gt4_career_vehicle {
-    gt4_ram *ram;
+    gt4_tables tab; /* as the disc has them */
     uint8_t *labels;
     size_t labels_size;
     gt4_vol *vol;
@@ -335,8 +288,7 @@ gt4_career_vehicle *gt4_career_vehicle_open(const char *iso)
     if (!v)
         return NULL;
     char msg[128];
-    v->ram = gt4_ram_new();
-    if (!v->ram || !gt4_ram_load_core(v->ram, iso, msg, sizeof msg) ||
+    if (!gt4_tables_load(&v->tab, iso, msg, sizeof msg) ||
         !gt4_career_oil_data_load(iso, &v->oil))
         goto fail;
     v->vol = gt4_vol_open(iso, &err);
@@ -359,17 +311,38 @@ void gt4_career_vehicle_close(gt4_career_vehicle *v)
         gt4_spec_tables_close(v->tables);
         gt4_vol_close(v->vol);
         free(v->labels);
-        gt4_ram_free(v->ram);
         free(v);
     }
 }
-/* The call's own memory and the settings tables, each walked by pointer. */
-static void begin(gt4_ram *ram)
+/* Around each call: the tables as the disc has them, the call's own memory
+   and its SpecDB; afterwards all is as a race in progress had it. */
+typedef struct {
+    gt4_tables *kept;
+    const gt4_specdb_src *db;
+    fenv_t fpu;
+} call_env;
+static int begin(gt4_career_vehicle *v, call_env *e)
 {
-    gt4_ram_map(ram, 0x00620000u, 0x5000u);
-    gt4_ram_map(ram, FULL, 0x10000u);
-    gt4_ram_map(ram, TMP, 0x8000u);
-    gt4_ram_use(ram);
+    e->kept = gt4_tables_push();
+    work_mem = e->kept ? gt4_mem_new(WORK_SIZE) : 0;
+    if (!work_mem) {
+        free(e->kept);
+        return 0;
+    }
+    fegetenv(&e->fpu);
+    e->db = gt4_phys_specdb;
+    gt4_tables_use(&v->tab);
+    gt4_phys_specdb = &v->db;
+    gt4_phys_fpu_enter();
+    return 1;
+}
+static void end(call_env *e)
+{
+    gt4_mem_free(work_mem);
+    work_mem = 0;
+    gt4_tables_pop(e->kept);
+    gt4_phys_specdb = e->db;
+    fesetenv(&e->fpu);
 }
 int gt4_career_vehicle_create_seeded(void *ctx, const char *label, int32_t color, uint64_t mileage,
                                      int32_t seed, uint8_t unit[32], uint8_t body[0x4b8])
@@ -378,24 +351,13 @@ int gt4_career_vehicle_create_seeded(void *ctx, const char *label, int32_t color
     uint32_t id;
     if (!v || !gt4_specdb_label(v->labels, v->labels_size, label, &id))
         return 0;
-    gt4_ram *old = gt4_phys_ram;
-    const gt4_specdb_src *old_db = gt4_phys_specdb;
-    uint32_t scratch = gt4_phys_scratch;
-    fenv_t env;
-    fegetenv(&env);
-    gt4_ram_reset(v->ram); /* the image as loaded, nothing of the last call */
-    begin(v->ram);
-    gt4_phys_specdb = &v->db;
-    gt4_phys_scratch = TMP;
-    gt4_phys_fpu_enter();
+    call_env env;
+    if (!begin(v, &env))
+        return 0;
     gt4_career_oil_data oil = v->oil;
     int ok = gt4_career_vehicle_used_choices(&v->db, id, seed, &color, &mileage) &&
              gt4_career_vehicle_build(&v->db, id, color, mileage, &oil, unit, body);
-    gt4_ram_use(old);
-    gt4_ram_reset(v->ram); /* its pages are not needed until the next call */
-    gt4_phys_specdb = old_db;
-    gt4_phys_scratch = scratch;
-    fesetenv(&env);
+    end(&env);
     return ok;
 }
 
@@ -413,16 +375,9 @@ int gt4_career_vehicle_auto_gears(void *ctx, uint8_t body[0x4b8])
     uint32_t slot = r32(body + 0x488);
     if (!v || slot >= 3)
         return 0;
-    gt4_ram *old = gt4_phys_ram;
-    const gt4_specdb_src *old_db = gt4_phys_specdb;
-    uint32_t scratch = gt4_phys_scratch;
-    fenv_t env;
-    fegetenv(&env);
-    gt4_ram_reset(v->ram); /* the image as loaded, nothing of the last call */
-    begin(v->ram);
-    gt4_phys_specdb = &v->db;
-    gt4_phys_scratch = TMP;
-    gt4_phys_fpu_enter();
+    call_env env;
+    if (!begin(v, &env))
+        return 0;
     uint32_t setup = FULL;
     gt4_mem_put(setup, body + slot * 0x178, 0x178);
     uint64_t key = r64(gt4_ptr(setup + 0x48));
@@ -434,11 +389,7 @@ int gt4_career_vehicle_auto_gears(void *ctx, uint8_t body[0x4b8])
         gt4_car_auto_ratios(REC, (int32_t)GT4_U8(setup + 0x12a) * 10, BUF, 1, REC + 0x600);
         gt4_mem_get(body + slot * 0x178 + 0x110, BUF, 24);
     }
-    gt4_ram_use(old);
-    gt4_ram_reset(v->ram); /* its pages are not needed until the next call */
-    gt4_phys_specdb = old_db;
-    gt4_phys_scratch = scratch;
-    fesetenv(&env);
+    end(&env);
     return ok;
 }
 /* 00146648 +0x50..0xA4 / 00364868: garage display caches PS/torque in
@@ -449,31 +400,24 @@ int gt4_career_vehicle_stats(void *ctx, const uint8_t body[0x4b8], int32_t out[3
     uint32_t slot = r32(body + 0x488);
     if (!v || slot >= 3)
         return 0;
-    gt4_ram *old = gt4_phys_ram;
-    const gt4_specdb_src *old_db = gt4_phys_specdb;
-    uint32_t scratch = gt4_phys_scratch;
-    fenv_t env;
-    fegetenv(&env);
-    gt4_ram_reset(v->ram); /* the image as loaded, nothing of the last call */
-    begin(v->ram);
-    gt4_phys_specdb = &v->db;
-    gt4_phys_scratch = TMP;
-    gt4_phys_fpu_enter();
+    call_env env;
+    if (!begin(v, &env))
+        return 0;
     gt4_mem_put(FULL, body + slot * 0x178, 0x178);
     gt4_mem_put(FULL + 0x4a0, body + 0x498, 32);
     /* 00146648 -> 00364868(car+0x4a0): the career settings (0069F780) go
        only to 003F3B68; 00361908's wear factor keeps the global ones. */
     uint8_t settings[0x180];
-    gt4_mem_get(settings, 0x620cd8, sizeof settings);
+    gt4_mem_get(settings, GT4_TUNE(0xcd8), sizeof settings);
     gt4_surface_bumps(0);
-    gt4_mem_copy(0x620cd8, 0x69f780, 0x180);
+    gt4_mem_copy(GT4_TUNE(0xcd8), GT4_FIXED(GT4_FIX_CAREER), 0x180);
     gt4_car_record(REC, FULL, 0, &v->db);
-    gt4_mem_put(0x620cd8, settings, sizeof settings);
-    gt4_car_params(REC + 0x600, REC, 0, 0, 0x6203c8, FULL + 0x4a0, BUF);
+    gt4_mem_put(GT4_TUNE(0xcd8), settings, sizeof settings);
+    gt4_car_params(REC + 0x600, REC, 0, 0, GT4_TUNE(0x3c8), FULL + 0x4a0, BUF);
     float tq = 0, p = peak_stats(REC + 0x734, FULL + 0x4a0, &tq);
     uint32_t drive = REC + 0x834;
     if (GT4_U8(drive) == 7) {
-        float a = (float)GT4_U8(0x62045a), b = (float)GT4_U8(0x62045b);
+        float a = (float)GT4_U8(GT4_TUNE(0x45a)), b = (float)GT4_U8(GT4_TUNE(0x45b));
         p = gt4_replay_f_add(
             p, gt4_replay_f_div(gt4_replay_f_add(gt4_replay_f_add(a, a), b), gt4_f32(0x3f3c49ba)));
     } else if (GT4_U8(drive + 0x13) == 4)
@@ -484,11 +428,7 @@ int gt4_career_vehicle_stats(void *ctx, const uint8_t body[0x4b8], int32_t out[3
     uint8_t generic[24];
     if (v->db.row(v->db.ctx, 0, r32(body), 0, generic, sizeof generic) == 24 && (generic[0x12] & 8))
         memset(out, 0, 3 * sizeof *out);
-    gt4_ram_use(old);
-    gt4_ram_reset(v->ram); /* its pages are not needed until the next call */
-    gt4_phys_specdb = old_db;
-    gt4_phys_scratch = scratch;
-    fesetenv(&env);
+    end(&env);
     return 1;
 }
 
@@ -501,17 +441,10 @@ int gt4_career_vehicle_donor_body(void *ctx, const uint8_t body[0x4b8], uint64_t
     gt4_career_vehicle *v = ctx;
     if (!v || !body || !out || !donor_key || (donor_key >> 32) != 0)
         return 0;
-    gt4_ram *old = gt4_phys_ram;
-    const gt4_specdb_src *old_db = gt4_phys_specdb;
-    uint32_t scratch = gt4_phys_scratch;
-    fenv_t env;
-    fegetenv(&env);
-    gt4_ram_reset(v->ram); /* the image as loaded, nothing of the last call */
-    begin(v->ram);
-    gt4_phys_specdb = &v->db;
-    gt4_phys_scratch = TMP;
-    gt4_phys_fpu_enter();
-    uint32_t donor_garage = TMP + 0x3000, donor_scratch = TMP + 0x4000;
+    call_env env;
+    if (!begin(v, &env))
+        return 0;
+    uint32_t donor_garage = TMP + 0x1000, donor_scratch = TMP + 0x2000;
     gt4_mem_set(donor_garage, 0, 0x680);
     gt4_mem_set(donor_scratch, 0, 0x680);
     int ok = gt4_garage_new(donor_garage, donor_key, &v->db, donor_scratch);
@@ -525,11 +458,7 @@ int gt4_career_vehicle_donor_body(void *ctx, const uint8_t body[0x4b8], uint64_t
             gt4_mem_get(out + slot * 0x178 + 0xb0, donor_garage + 0xb0, 8);
         }
     }
-    gt4_ram_use(old);
-    gt4_ram_reset(v->ram); /* its pages are not needed until the next call */
-    gt4_phys_specdb = old_db;
-    gt4_phys_scratch = scratch;
-    fesetenv(&env);
+    end(&env);
     return ok;
 }
 
@@ -542,21 +471,14 @@ int gt4_career_vehicle_service_geometry(void *ctx, const uint8_t body[0x4b8], fl
     uint32_t slot = r32(body + 0x488);
     if (!v || slot >= 3)
         return 0;
-    gt4_ram *old = gt4_phys_ram;
-    const gt4_specdb_src *old_db = gt4_phys_specdb;
-    uint32_t scratch = gt4_phys_scratch;
-    fenv_t env;
-    fegetenv(&env);
-    gt4_ram_reset(v->ram); /* the image as loaded, nothing of the last call */
-    begin(v->ram);
-    gt4_phys_specdb = &v->db;
-    gt4_phys_scratch = TMP;
-    gt4_phys_fpu_enter();
+    call_env env;
+    if (!begin(v, &env))
+        return 0;
     gt4_mem_put(FULL, body + slot * 0x178, 0x178);
     gt4_mem_put(FULL + 0x4a0, body + 0x498, 32);
     gt4_surface_bumps(0);
     gt4_car_record(REC, FULL, 0, &v->db);
-    gt4_car_params(REC + 0x600, REC, 0, 0, 0x6203c8, FULL + 0x4a0, BUF);
+    gt4_car_params(REC + 0x600, REC, 0, 0, GT4_TUNE(0x3c8), FULL + 0x4a0, BUF);
     uint32_t params = REC + 0x600, layout = GT4_LAYOUTS + GT4_U8(params) * 84u;
     for (int j = 0; j < 2; j++) {
         int i = j * 2, valid = i < GT4_U8(layout + 1);
@@ -577,11 +499,7 @@ int gt4_career_vehicle_service_geometry(void *ctx, const uint8_t body[0x4b8], fl
         gt4_mem_get(values, REC + 0x908 + axle * 0x58, sizeof values);
         out[8 + i] = gt4_service_drop_limit(values);
     }
-    gt4_ram_use(old);
-    gt4_ram_reset(v->ram); /* its pages are not needed until the next call */
-    gt4_phys_specdb = old_db;
-    gt4_phys_scratch = scratch;
-    fesetenv(&env);
+    end(&env);
     return 1;
 }
 int gt4_career_vehicle_setting(void *ctx, uint8_t body[0x4b8], int operation, int auto_override,
@@ -591,16 +509,9 @@ int gt4_career_vehicle_setting(void *ctx, uint8_t body[0x4b8], int operation, in
     uint32_t slot = r32(body + 0x488);
     if (!v || slot >= 3 || operation < 0 || operation > 3)
         return 0;
-    gt4_ram *old = gt4_phys_ram;
-    const gt4_specdb_src *old_db = gt4_phys_specdb;
-    uint32_t scratch = gt4_phys_scratch;
-    fenv_t env;
-    fegetenv(&env);
-    gt4_ram_reset(v->ram); /* the image as loaded, nothing of the last call */
-    begin(v->ram);
-    gt4_phys_specdb = &v->db;
-    gt4_phys_scratch = TMP;
-    gt4_phys_fpu_enter();
+    call_env env;
+    if (!begin(v, &env))
+        return 0;
     int ok = 1;
     uint32_t setup = FULL;
     gt4_mem_put(setup, body + slot * 0x178, 0x178);
@@ -665,11 +576,11 @@ int gt4_career_vehicle_setting(void *ctx, uint8_t body[0x4b8], int operation, in
      builders against this display payload in all stock catalogue cars. */
         gt4_mem_put(FULL + 0x4a0, body + 0x498, 32);
         gt4_surface_bumps(0);
-        gt4_mem_copy(0x620cd8, 0x69f780, 0x180);
+        gt4_mem_copy(GT4_TUNE(0xcd8), GT4_FIXED(GT4_FIX_CAREER), 0x180);
         gt4_car_record(REC, FULL, 0, &v->db);
         if (operation == 3 && auto_override >= 0)
             GT4_U8(REC + 0x156) = (uint8_t)auto_override;
-        gt4_car_params(REC + 0x600, REC, 0, 0, 0x6203c8, FULL + 0x4a0, BUF);
+        gt4_car_params(REC + 0x600, REC, 0, 0, GT4_TUNE(0x3c8), FULL + 0x4a0, BUF);
         uint32_t engine = REC + 0x734;
         int count = 0;
         out->peak_power = peak_stats(engine, FULL + 0x4a0, &out->peak_torque);
@@ -678,7 +589,7 @@ int gt4_career_vehicle_setting(void *ctx, uint8_t body[0x4b8], int operation, in
      Electric/hybrid contribution changes the peak label/scale only. */
         uint32_t display_drive = REC + 0x834;
         if (GT4_U8(display_drive) == 7) {
-            float a = (float)GT4_U8(0x62045a), b = (float)GT4_U8(0x62045b);
+            float a = (float)GT4_U8(GT4_TUNE(0x45a)), b = (float)GT4_U8(GT4_TUNE(0x45b));
             out->peak_power = gt4_replay_f_add(
                 out->peak_power,
                 gt4_replay_f_div(gt4_replay_f_add(gt4_replay_f_add(a, a), b), gt4_f32(0x3f3c49ba)));
@@ -733,7 +644,7 @@ int gt4_career_vehicle_setting(void *ctx, uint8_t body[0x4b8], int operation, in
                                 60.f),
                             gt4_f32(0x40c90fda)));
                         int lo = GT4_U16(drive + 0x2c);
-                        if (GT4_U8(0x620dea) && g == 1)
+                        if (GT4_U8(GT4_TUNE(0xdea)) && g == 1)
                             up = (lo + up) / 2;
                         int drop = (int)(gt4_replay_f_div(
                             gt4_replay_f_mul(gt4_replay_f_mul(GT4_F32(drive + 0x68 + i * 4),
@@ -785,10 +696,6 @@ int gt4_career_vehicle_setting(void *ctx, uint8_t body[0x4b8], int operation, in
             out->power[i] = gt4_replay_f_div(gt4_replay_f_mul(t, out->rpm[i]), gt4_f32(0x44330ccc));
         }
     }
-    gt4_ram_use(old);
-    gt4_ram_reset(v->ram); /* its pages are not needed until the next call */
-    gt4_phys_specdb = old_db;
-    gt4_phys_scratch = scratch;
-    fesetenv(&env);
+    end(&env);
     return ok;
 }

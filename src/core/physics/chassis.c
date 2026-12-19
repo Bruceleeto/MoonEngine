@@ -1,7 +1,5 @@
 /* Chassis step (func_00344530): suspension, body attitude, steering,
-   engine vibration, wheel rotation. Unsupported branches use gt4_orig_call;
-   gameplay installs no_original (race_run.c), which reports unsupported calls.
-   Only oracle tests can execute the recompiled original through that bridge. */
+   engine vibration, wheel rotation. */
 #include "car.h"
 #include "fields_conductor.h"
 
@@ -50,7 +48,7 @@ void gt4_car_chassis(uint32_t car)
 }
 
 #define K(bits) gt4_f32(bits)
-#define VERTICAL_MODE 0x00620decu /* byte: 2 = vertical forces along each wheel's ground normal */
+#define VERTICAL_MODE GT4_TUNE(0xdec) /* byte: 2 = vertical forces along each wheel's ground normal */
 
 /* func_0036AF30: pitch moment and vertical force of the drive and brake
    forces acting at the wheels. */
@@ -186,7 +184,7 @@ void gt4_car_attitude(uint32_t car)
     int i, k;
 
     if (GT4_U8(layout + LAYOUT_KIND) == 1) {
-        GT4_ORIG(0x0036b0c8u, car);
+        gt4_unsupported("two wheels");
         return;
     }
     drive_reaction(car, &moment, &lift);
@@ -503,8 +501,8 @@ void gt4_car_mounts(uint32_t car)
     mount_xy(car);
 }
 
-#define INPUT_FILTER_THROTTLE 0x0062075cu
-#define INPUT_FILTER_BRAKE 0x00620760u
+#define INPUT_FILTER_THROTTLE GT4_TUNE(0x75c)
+#define INPUT_FILTER_BRAKE GT4_TUNE(0x760)
 
 /* func_0035A540 / func_0035A618 for the first four slots. */
 static float input_slot(uint32_t car, int k)
@@ -528,10 +526,9 @@ void gt4_car_wheel_rotation(uint32_t car)
     const float two_pi = K(0x40c90fdau);
     float dt = GT4C_F32(car_p, CAR_DT), yaw = GT4C_F32(car_p, (CAR_ANGLES + 8)), r, s, t, old;
 
-    /* func_0035A080: layout kind 1 (two wheels) uses the oracle bridge;
-       gameplay reports this unsupported path through no_original. */
+    /* func_0035A080: layout kind 1 (two wheels) is not rewritten */
     if (GT4_U8(layout + LAYOUT_KIND) == 1) {
-        GT4_ORIG(0x00344040u, car);
+        gt4_unsupported("two wheels");
         return;
     }
     if (two_pi <= yaw) {
@@ -584,7 +581,7 @@ void gt4_car_wheel_rotation(uint32_t car)
         /* func_00359F50: raised along the body's up axis by params+0x2C8
            less the height of its class (D_006205C8, 0x78 per class) */
         uint8_t cls = GT4C_U8(params_p, 0x33);
-        uint32_t t = 0x006205c8u + (cls < 3 ? cls : 0) * 0x78u;
+        uint32_t t = GT4_TUNE(0x5c8) + (cls < 3 ? cls : 0) * 0x78u;
         float d = (GT4C_F32(params_p, 0x2c8) - GT4_F32(t + 0x10)) - GT4C_F32(params_p, 0x3c);
         GT4C_F32(car_p, CAR_REF_A) = GT4C_F32(car_p, CAR_REF_A) + d * GT4C_F32(car_p, (CAR_MATRIX + 0x18));
         GT4C_F32(car_p, (CAR_REF_A + 4)) =
@@ -629,7 +626,7 @@ void gt4_car_ground_frame(uint32_t car)
     float h[4], front, a, b, s, pitch, roll;
 
     if (GT4_U8(layout + LAYOUT_KIND) == 1) {
-        GT4_ORIG(0x0035d350u, car);
+        gt4_unsupported("two wheels");
         return;
     }
     for (int i = 0; i < GT4_U8(layout + LAYOUT_WHEELS); i++)

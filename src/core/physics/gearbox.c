@@ -183,7 +183,7 @@ static uint32_t downshift_rpm(uint32_t car, int g)
 }
 
 #define SHIFT_SETTINGS                                                                             \
-    0x00622110u /* +8 shift mode (1 hold, 2 sequential), +9..+0xb rpm offsets / 100 */
+    GT4_TUNE(0x2110) /* +8 shift mode (1 hold, 2 sequential), +9..+0xb rpm offsets / 100 */
 
 /* func_0036C160: the automatic gearbox (model: the gear for the speed plus
    its offset). The gear wanted, or -1 to keep this one. */

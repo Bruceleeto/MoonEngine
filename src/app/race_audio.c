@@ -70,6 +70,7 @@ struct race_audio {
     unsigned exhaust_count[AUDIO_CARS];
     float sdvol, sdvol_music;
     int16_t sine[4096];
+    uint8_t pan[256], octave[768]; /* the driver's tables, from CORE.GT4 */
     /* the registers the callback plays, and what it reports back */
     plat_mutex *mutex;
     gt4_spu_regs regs[VOICES];
@@ -337,7 +338,7 @@ race_audio *race_audio_open_replay(const char *disc, const gt4_race_run *run,
 #ifdef MOON_DC /* no sound yet */
     return NULL;
 #endif
-    if (!run || !gt4_phys_ram)
+    if (!run)
         return NULL;
     race_audio *a = calloc(1, sizeof *a);
     if (!a)
@@ -390,7 +391,10 @@ race_audio *race_audio_open_replay(const char *disc, const gt4_race_run *run,
     (void)course;
     gt4_ambient_state_reset(&a->ambient_state);
     a->depth = 0xfff;
-    gt4_mem_get(a->sine, 0x64d3f8, sizeof a->sine);
+    if (!gt4_core_read(disc, 0x64d3f8, a->sine, sizeof a->sine) ||
+        !gt4_core_read(disc, 0x6c8ac0, a->pan, sizeof a->pan) ||
+        !gt4_core_read(disc, 0x654738, a->octave, sizeof a->octave))
+        goto fail;
     /* GTSE order is the effect enum (D_00623A78, 004632A0) */
     {
         size_t n;
@@ -432,10 +436,7 @@ race_audio *race_audio_open_replay(const char *disc, const gt4_race_run *run,
        manager's state in every capture (D_006518C8 +0x4C + group*12, +0) */
     {
         int32_t group[8] = {0, 7065, 0x3fff, 0, 0x3fff, 0x3fff, 0, 0};
-        gt4_ram_map(gt4_phys_ram, 0x006c8ac0, 0x1000); /* kept and walked by pointer */
-        gt4_ram_map(gt4_phys_ram, 0x00654738, 0x1000);
-        a->sd = gt4_sd_open((const uint8_t *)gt4_ptr(0x006c8ac0),
-                            (const uint8_t *)gt4_ptr(0x00654738), group, 1);
+        a->sd = gt4_sd_open(a->pan, a->octave, group, 1);
         if (!a->sd)
             goto fail;
     }
@@ -760,7 +761,7 @@ static void tick(race_audio *a, const gt4_race_run *run, const float *eye, const
            entry+2890+64. The physical signal is consumed read-only. */
         gt4_car_backfire_step(a->backfire + i, car, 1.f / 60.f);
         uint32_t pulse = gt4_car_backfire_take(a->backfire + i);
-        GT4_U32(entry + 0x2890 + 0x64) = a->exhaust_count[i] ? pulse : 0;
+        GT4_U32(entry + ENTRY_SHOWN + 0x64) = a->exhaust_count[i] ? pulse : 0;
         gt4_car_sound_frame f;
         gt4_car_sound_out out;
         gt4_car_listener second;

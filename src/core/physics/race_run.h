@@ -324,9 +324,6 @@ float gt4_race_run_course_distance(const gt4_race_run *r, const float p[3]);
 int gt4_race_run_cars(const gt4_race_run *r);
 /* car i's mass as its race took it (car +CAR_MASS_A, kg) */
 float gt4_race_run_mass(const gt4_race_run *r, int i);
-/* Tests: the guest memory replaced by a PCSX2 capture's (eeMemory.bin,
-   32 MB), for a frozen race at the captured moment. 0 if unreadable. */
-int gt4_race_run_restore(gt4_race_run *r, const char *path);
 
 /* What the race display reads of car i each frame (the RaceDisplay's
    update, func_0039DBB8 and func_0039ECD0). Times are in ms, 0x157529FF

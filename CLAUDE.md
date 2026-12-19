@@ -37,29 +37,29 @@ renderer, and an offline asset converter.
   `video_settings_resolve_native`), the Dreamcast's output size.
 - Movies are off unless `make MOVIES=1` (libav from `tools/build_libav.sh linux`).
 - `src/platform/sdl/vk_stubs.c` stands in for the removed Vulkan code.
-- Physics state still uses the PS2 address layout (~9000 `GT4_F32(addr)`
-  accesses), but the 32 MB image is gone: `guest_ram.c` is a sparse 4 KB
-  page table (global, biased entries) with CORE.GT4 paged in on first touch.
-  A race allocates 0.6-2.1 MB (Tsukuba / Nurburgring), most of it the course's
-  runway. Output is bit-identical to the flat image. Neighbouring pages are not
-  neighbours in memory: copy with `gt4_mem_get/put/set/copy`, never `memcpy` on
-  `gt4_ptr`, and `gt4_ram_map` what is walked by pointer.
-- Host pointers: functions resolve `car`, `b` (car + CAR_POSITION), `w`
-  (wheel), `params` and `layout` once (`car_p = gt4_car_host(car)`) and read
-  with `GT4C_F32(car_p, OFF)` etc. (~2600 accesses). Safe only for objects
-  mapped as one block: conductor + cars, params blocks (init.c car_clear),
-  CORE tables 0x620000-0x625000, course runway, tyre tables.
-- Cost now: 492k instructions/step vs 374k flat (+32%). The rest is a long
-  tail (~26k lookups/step over hundreds of objects: ai.c, walls.c, ...); it
-  goes away object by object as state moves into real C structs.
+- Physics memory (`phys_mem.c`): no PS2 addresses any more, neither the 32 MB
+  image nor the page table after it. The race, conductor + cars, entries and the
+  course's runway are plain allocations (`gt4_mem_new`, owned by the
+  `gt4_race_run`); the links in them are real pointers in 32-bit words, so
+  `GT4_F32(p)` and friends just dereference, and `gt4_ptr`/`memcpy` are safe.
+  Fields are still byte offsets (`CAR_*`, `ENTRY_*`, `WORLD_*`), not C structs.
+  Both targets are 32-bit; `M32=0` allocates below 4 GB and links `-no-pie`.
+- The game's constant tables are `gt4_tab`: `GT4_TUNE(off)`, `GT4_WORK(off)`,
+  `GT4_FIXED(GT4_FIX_x + off)`. `phys_mem.c` alone knows where they are in the
+  disc's CORE.GT4. Menu sums that run beside a race put them aside
+  (`gt4_tables_push`/`pop`). Session and world kinds are enums (`phys.h`). What
+  the original did and this does not calls `gt4_unsupported`: the race stops.
+- Checked bit-identical to the old physics (2026-12-19): race, Time Trial, split,
+  phantoms, events, missions, all 119 licences, career, ratings, engine swap.
+  25% fewer instructions a step. Watch the 0x20-byte wear record in an entry:
+  its +0x14 is the "no wear" flag.
 - Stack: `make dc STACK=1` lists the largest functions and the deepest chain of
   calls (`tools/stack_use.py`, GCC's `-fcallgraph-info=su`); the profiler and a
   scripted `heap` line show the most really used (135 KB, menus and a race). The
   game's thread has 384 KB (`DC_STACK_BYTES`, `dc_compat.h`).
-- Tools: `-DMOON_RAM_CHECK` aborts if a car is not one block;
-  `-DMOON_RAM_PROFILE` counts lookups per source line (`gt4_ram_count_dump`);
-  ASan catches pointer walks across pages (each is its own malloc). Measure with
-  `perf stat -e instructions:u` (wall time is noisy), 1 vs 3001 ticks.
+- Tools: `-DMOON_RAM_CHECK` aborts on an access below 0x10000 (a null link); ASan
+  sees every object's end. Measure with `perf stat -e instructions:u` (wall time
+  is noisy), 1 vs 3001 ticks.
 - `fesetround(FE_TOWARDZERO)` toggles remain in ~25 non-physics files.
 - Dreamcast: `make dc` (sources KOS's environ.sh) -> `MoonEngine.elf` in the
   repo root, beside `pc/`, read as `/pc` through dcload. It races the
@@ -82,8 +82,8 @@ renderer, and an offline asset converter.
   race_view (split screen, mirrors, Photo Travel, car icons). sh-elf GCC ICE: `MOON_DC_NO_OPT` on the functions that
   hit it. `make dc-race` still builds the drawn race (`main_dc.c`).
 - Dreamcast menu memory: `make assets` writes `pc/dc/ui` (menu images as VQ in
-  copies of their packages, `gt4_dcmesh --ui`), `pc/root/CORE.BIN` (read a
-  page at a time by `guest_ram.c`) and `pc/root/CORE.TAB` (the core's tables,
+  copies of their packages, `gt4_dcmesh --ui`), `pc/root/CORE.BIN` (the
+  physics' tables are read from it by `phys_mem.c`) and `pc/root/CORE.TAB` (the core's tables,
   `GT4_CORE_TABLES`). Only package indexes stay in RAM (`gpb_open_index`);
   menu textures not drawn lately lose their VRAM and load again. Car select
   uses ~12 MB of heap, a race ~21 MB. Images of up to 16 colours (the fonts)
@@ -259,10 +259,10 @@ speed, and audio last.
   photo_shoot pages (need a garage car), bought wheels and wings in a race,
   dry tyre smoke on screen, the road's sheen by eye beyond tsukuba_wet and
   route5, anything on a real Dreamcast.
-- RAM, Tsukuba from the menus (simulator, 2026-12-19): 13.7 MB of heap with the
-  384 KB stack, 3.2 of program: 1 MB over 16 (it was 3). Nurburgring: 9.5 over.
+- RAM, Tsukuba from the menus (simulator, 2026-12-19): 13.6 MB of heap with
+  the 384 KB stack, 2.9 of program: under 1 MB over 16. Nurburgring: 9 over.
   Track 5.5 (vertices 2.7, copies of textures 1.7), the pre-race page and other
-  menus ~2.5, cars 1.5, spec tables 1.1, PS2 pages 0.6 (0.36 is the runway),
+  menus ~2.5, cars 1.5, spec tables 1.1, physics 0.5 (0.36 is the runway),
   replay 0.45 (doubles after 4 min). The title menu is freed for a race
   (`switch_to`). Next: free the pre-race page (`quick-*`) while driving; the main
   loop uses it (`mn`) throughout. The target is a GDEMU, about 3 MB/s (the user):
@@ -287,13 +287,6 @@ speed, and audio last.
 - Dreamcast VRAM in a race from the menus: ~4.1 of 4.18 MB, so one 128x605
   menu texture may not fit in the race, nor a few arcade menu images while the
   race closes ("no VRAM" in the log; depends on the rivals' cars).
-- Guest RAM lookup tax (+32% physics instructions): every `GT4_F32(addr)`
-  is shift + table load + test + branch + add before the real load. On the
-  in-order SH-4 the extra load stalls, the table competes for the 16 KB
-  operand cache, and byte stores make the compiler redo lookups. Fix object
-  by object: move state into real C structs (biggest first: ai.c ~3.9k
-  lookups/step, suspension ~2.7k, walls.c ~2.6k, tyre ~1.9k; measure with
-  `MOON_RAM_PROFILE`).
 - Dreamcast car reflections: one map baked at the grid serves the whole
   course (dark shape in rear windows, lit windows at night). Idea: bake ~48
   maps of 64x64 (2x2 rays a texel) at even distances along the runway's

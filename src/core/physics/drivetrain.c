@@ -154,8 +154,8 @@ static void brakes(uint32_t car)
 
 /* func_003534A0: rolling resistance, sum of load * surface coefficient,
    scaled by a curve of the speed and opposed to the motion. */
-#define ROLLING_CURVE 0x00620938u
-#define ROLLING_SURFACE 0x00620984u /* [surface] */
+#define ROLLING_CURVE GT4_TUNE(0x938)
+#define ROLLING_SURFACE GT4_TUNE(0x984) /* [surface] */
 static void rolling_resistance(uint32_t car)
 {
     uint8_t *car_p = gt4_car_host(car);
@@ -196,7 +196,7 @@ static void tyre_coefficients(uint32_t car)
 }
 
 /* func_003518E8 */
-#define SETTINGS 0x00620cd8u
+#define SETTINGS GT4_TUNE(0xcd8)
 static void wheel_force_split(uint32_t car)
 {
     int n = gt4_car_wheels(car);

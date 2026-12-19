@@ -4,7 +4,7 @@
 
 #define K(bits) gt4_f32(bits)
 
-#define LAT_ROLL_TERM 0x00620784u /* word: roll rate adds to the lateral wheel speed */
+#define LAT_ROLL_TERM GT4_TUNE(0x784) /* word: roll rate adds to the lateral wheel speed */
 
 /* func_0035D6B0: velocity of each wheel along (WHEEL_VEL_X) and across
    (WHEEL_VEL_Y) the body, from the body velocity and the yaw rate. */
@@ -153,10 +153,10 @@ static void free_wheels(uint32_t car)
 /* func_00350678: the engine wear limits (D_00620320), once, from bytes
    of the settings at D_00620CD8 (+0xD0.. in 100000 m, +0xD1/D4/D6 in
    thousandths). */
-#define WEAR_LIMITS 0x00620320u
+#define WEAR_LIMITS GT4_TUNE(0x320)
 static void wear_limits(void)
 {
-    const uint32_t s = 0x00620cd8u, t = WEAR_LIMITS;
+    const uint32_t s = GT4_TUNE(0xcd8), t = WEAR_LIMITS;
     if (GT4_U8(s + 0xcc))
         return;
     GT4_F32(t + 4) = (float)(int32_t)GT4_U8(s + 0xd1) * K(0x3a83126eu);
@@ -193,18 +193,17 @@ static void engine_wear(uint32_t car, float d)
     if (GT4_F32(WEAR_LIMITS + 0x1c) < GT4_F32(w + 8))
         GT4_F32(w + 8) = GT4_F32(WEAR_LIMITS + 0x1c);
     GT4_F32(w + 0x10) = GT4_F32(w + 0x10) + d;
-    if (GT4_F32(0x00620b18u) < GT4_F32(w + 0x10))
-        GT4_F32(w + 0x10) = GT4_F32(0x00620b18u);
+    if (GT4_F32(GT4_TUNE(0xb18)) < GT4_F32(w + 0x10))
+        GT4_F32(w + 0x10) = GT4_F32(GT4_TUNE(0xb18));
 }
 
-/* func_0035DE20. Layout kind 1 (two wheels) uses the oracle bridge;
-   gameplay reports this unsupported path through no_original. */
+/* func_0035DE20. Layout kind 1 (two wheels) is not rewritten. */
 void gt4_car_ground_speeds(uint32_t car)
 {
     uint8_t *car_p = gt4_car_host(car);
     float a = 0, b = 0;
     if (GT4_U8(gt4_car_layout(car) + LAYOUT_KIND) == 1) {
-        GT4_ORIG(0x0035de20u, car);
+        gt4_unsupported("two wheels");
         return;
     }
     /* func_0035D920 */
@@ -254,11 +253,11 @@ static uint8_t ground_surface(uint32_t g)
 /* func_003F4EA0: 1 when a ground block is off the road. */
 static int off_road(uint32_t g)
 {
-    return GT4_U32(0x00622430u + GT4_U8(g + GROUND_SURFACE) * 4u) != 0;
+    return GT4_U32(GT4_TUNE(0x2430) + GT4_U8(g + GROUND_SURFACE) * 4u) != 0;
 }
 
 #define SURFACE_BUMPS                                                                              \
-    0x00620938u /* +0xac [surface] height, +0x10c [surface] wave number, +0x184 [surface] s8 mode */
+    GT4_TUNE(0x938) /* +0xac [surface] height, +0x10c [surface] wave number, +0x184 [surface] s8 mode */
 
 /* func_00369640: the surface's bumps at (x, z): cos(k x) + sin(k z),
    signed square in mode 1. */
@@ -311,7 +310,7 @@ void gt4_car_ground_info(uint32_t car)
                   GT4_F32(g + GROUND_Z), GT4_F32(SURFACE_BUMPS + 0x10c + s * 4u));
         if (off_road(g) && !all_off)
             b = b * 0.5f;
-        if ((int8_t)GT4_U8(0x00620944u + 0x160 + s))
+        if ((int8_t)GT4_U8(GT4_TUNE(0x944) + 0x160 + s))
             b = b * GT4_F32(w + WHEEL_40);
         GT4_F32(w + 0x90) = b * h;
     }
@@ -331,9 +330,9 @@ void gt4_car_ground_info(uint32_t car)
             GT4C_U8(car_p, CAR_FIELD_UNK_734) = f ^ 1;
     }
     GT4C_U8(car_p, CAR_FIELD_FLAGS_5B5) &= 0xef;
-    if (marked && gt4_vcall(session, 0x10140u, 0x180, session, 0, 0))
+    if (marked && gt4_session(session, 0x180, session, 0, 0, 0, 0, NULL))
         GT4C_U8(car_p, CAR_FIELD_FLAGS_5B5) |= 0x10;
-    gt4_vcall(session, 0x10140u, 0x188, car, (uint32_t)marked, (uint32_t)off);
+    gt4_session(session, 0x188, car, (uint32_t)marked, (uint32_t)off, 0, 0, NULL);
 }
 
 uint8_t gt4_ground_surface(uint32_t g)

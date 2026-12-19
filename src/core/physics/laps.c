@@ -43,7 +43,7 @@ static int value_on_course(uint32_t cond, uint32_t off)
    with a zero there only while no other is shown) */
 void gt4_car_signal(uint32_t car, uint32_t kind)
 {
-    uint32_t b = car + CAR_POSITION, t = GT4_U32(0x006207e4u + kind * 8);
+    uint32_t b = car + CAR_POSITION, t = GT4_U32(GT4_TUNE(0x7e4) + kind * 8);
     uint8_t *b_p = (uint8_t *)gt4_ptr(b);
     if (t || !GT4C_U8(b_p, CAR_BLOCK_SIGNAL_GUARD_TAG)) {
         GT4C_U8(b_p, CAR_BLOCK_SIGNAL_GUARD_TAG) = (uint8_t)t;
@@ -59,20 +59,6 @@ int gt4_car_records_times(uint32_t car)
     if (!gt4_session(GT4C_U32(car_p, CAR_SESSION), 0x30, 0, 0, 0, 0, 0, NULL))
         return 0;
     return (GT4C_U32(car_p, (CAR_POSITION + 0x464)) & 0xffff0000u) == 0;
-}
-
-/* func_00359B60 / func_00359C10: the lap records of the replay */
-static void record_split(uint32_t car, uint32_t k, uint32_t frac, float t, float a, float b)
-{
-    gt4_orig_a2 = frac;
-    gt4_orig_f14 = b;
-    gt4_orig_call(0x00359b60u, car, k, t, a);
-}
-static void record_time(uint32_t car, uint32_t k, uint32_t time, uint32_t on)
-{
-    gt4_orig_a2 = time;
-    gt4_orig_a3 = on;
-    gt4_orig_call(0x00359c10u, car, k, 0, 0);
 }
 
 /* The time (in thirds of a frame) of a crossing a fraction `frac` of the
@@ -137,20 +123,9 @@ static int lap_progress(uint32_t cond, uint32_t idx, float prev)
             float c = gt4_course_checkpoint(
                 GT4_U32(race + 0x80),
                 GT4_U8(b + CAR_BLOCK_NEXT_TIMING_POINT_INDEX)); /* func_00359AD8 */
-            if (prev < c && c <= cur) {
-                float frac = (c - prev) / step;
-                int32_t fifty;
-                uint32_t t = crossing_time(cond, idx, frac, &fifty) / 3 -
-                             GT4_U32(b + CAR_BLOCK_LAP_TIMING_REFERENCE),
-                         k;
-                k = gt4_session(cond, 0x48, car, 1, 0, 0, 0, NULL);
-                record_time(car, k, t, GT4_U32(race + LAPS_REPLAY_SPLITS_ENABLED));
+            if (prev < c && c <= cur)
                 GT4_U8(b + CAR_BLOCK_NEXT_TIMING_POINT_INDEX) =
                     (uint8_t)(GT4_U8(b + CAR_BLOCK_NEXT_TIMING_POINT_INDEX) + 1);
-                k = gt4_session(cond, 0x48, car, 0, 0, 0, 0, NULL);
-                if (GT4_U32(race + LAPS_REPLAY_SPLITS_ENABLED))
-                    record_split(car, k, (uint32_t)(50 - fifty), frac, c, cur);
-            }
         }
         if (GT4_U8(b + CAR_BLOCK_TIMED_START_STATE) == 1 &&
             value_on_course(cond, 0x130)) { /* the timed start line */
@@ -170,7 +145,6 @@ static int lap_progress(uint32_t cond, uint32_t idx, float prev)
             if (prev < c && c <= cur) {
                 uint32_t t = crossing_time(cond, idx, (c - prev) / step, NULL), s1 = t / 3,
                          s4 = s1 - GT4_U32(b + CAR_BLOCK_LAP_TIMING_REFERENCE), done;
-                int rec = gt4_car_records_times(car);
                 done = gt4_session(cond, 0xb8, idx,
                                    (uint32_t)(int32_t)(int16_t)GT4_U16(b + CAR_BLOCK_LAP_COUNT), t,
                                    s1, s4, NULL);
@@ -178,9 +152,6 @@ static int lap_progress(uint32_t cond, uint32_t idx, float prev)
                     gt4_session(cond, 0x90, idx,
                                 (uint32_t)((int16_t)GT4_U16(b + CAR_BLOCK_LAP_COUNT) - 1),
                                 GT4_U8(b + CAR_BLOCK_NEXT_SECTOR_INDEX), s1, s4, NULL);
-                if (rec && done && GT4_U32(race + LAPS_TIMING_RECORDS_ENABLED))
-                    record_time(car, gt4_session(cond, 0x48, car, 1, 0, 0, 0, NULL), s4,
-                                GT4_U32(race + LAPS_REPLAY_SPLITS_ENABLED));
             }
         }
         return ret;
@@ -215,22 +186,10 @@ static int lap_progress(uint32_t cond, uint32_t idx, float prev)
         s6 = s4 - GT4_U32(b + CAR_BLOCK_LAP_TIMING_REFERENCE);
         if (!lap) { /* the first crossing: the start */
             gt4_session_x(cond, 0xa0, idx, s4, rest, 0, 0, 0, frac, NULL);
-            if (gt4_car_records_times(car) && !gt4_session(cond, 0x38, 0, 0, 0, 0, 0, NULL) &&
-                GT4_U32(race + LAPS_REPLAY_SPLITS_ENABLED))
-                record_split(car, 0, rest, frac, 0, cur);
         } else {
-            int rec;
             if (!gt4_session(cond, 0x30, 0, 0, 0, 0, 0, NULL))
                 gt4_session(cond, 0x90, idx, (uint32_t)(lap - 1), sector, s4, s6, NULL);
-            rec = gt4_car_records_times(car);
             gt4_session_x(cond, 0xa8, idx, (uint32_t)lap, t, s4, s6, rest, frac, NULL);
-            if (rec && GT4_U32(race + LAPS_TIMING_RECORDS_ENABLED)) {
-                uint32_t k = gt4_session(cond, 0x48, car, 1, 0, 0, 0, NULL);
-                record_time(car, k, s6, GT4_U32(race + LAPS_REPLAY_SPLITS_ENABLED));
-                if (gt4_session(cond, 0x40, 0, 0, 0, 0, 0, NULL) &&
-                    !GT4_U8(b + CAR_BLOCK_FINISH_DRIVE_STARTED))
-                    record_split(car, k + 1, rest, frac, 0, cur);
-            }
         }
         GT4_U8(b + CAR_BLOCK_NEXT_TIMING_POINT_INDEX) = 0;
     }
@@ -406,7 +365,7 @@ static uint32_t pit_plan(uint32_t car)
         s |= 2;
     if ((int8_t)GT4C_U8(b_p, CAR_BLOCK_DRIVING_CONTROL_MODE) != 2) {
         uint32_t view = GT4_U32(GT4C_U32(car_p, 0) + 0x84);
-        if (gt4_vcall(view, 0x64, 0x120, view, 0, 0)) {
+        if (GT4_U32(view + WORLD_PIT_MENU)) {
             if (s & 0xc)
                 s = (s | 1) & 0xffff;
             return s;
@@ -429,7 +388,7 @@ static void pit_refuel(uint32_t car, float rate)
     if (!(GT4C_U16(b_p, CAR_BLOCK_PIT_SERVICE_FLAGS) & 0x100))
         return;
     if (rate == 0)
-        rate = (float)(int32_t)GT4_U8(0x00620e25u) * K(0x3dccccccu);
+        rate = (float)(int32_t)GT4_U8(GT4_TUNE(0xe25)) * K(0x3dccccccu);
     v = GT4C_F32(car_p, CAR_EXTRA_MASS) + rate * GT4C_F32(car_p, CAR_DT);
     GT4C_F32(car_p, CAR_EXTRA_MASS) = v;
     if (!(full <= v))

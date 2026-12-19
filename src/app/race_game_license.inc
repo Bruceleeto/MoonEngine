@@ -65,8 +65,8 @@ static void license_place(race_game *g)
         wheels[i][1] = front > 0 ? -half : front < 0 ? half : 0; /* 00344C08 */
     }
     float local[3][4];
-    gt4_license_concourse_people(g->license_car.seat[0] + GT4_F32(0x8464c0),
-                                 g->license_car.seat[2] + GT4_F32(0x8464bc),
+    gt4_license_concourse_people(g->license_car.seat[0] + GT4_F32(GT4_WORK(0x1160)),
+                                 g->license_car.seat[2] + GT4_F32(GT4_WORK(0x115c)),
                                  g->license_car.shift[0], wheels, local);
     float sn = sinf(g->license_origin[3]), cs = cosf(g->license_origin[3]);
     for (unsigned i = 0; i < 3; i++) {

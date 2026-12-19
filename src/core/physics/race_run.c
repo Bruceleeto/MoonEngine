@@ -1,7 +1,7 @@
 /*
  * A race run natively (race_run.h). The race's objects are the ones the
  * Arcade's setup reads before building the rest (docs/analysis/PHYSICS.md,
- * "Out of the snapshot"), at the addresses of the Arcade captures; the
+ * "Out of the snapshot"), each allocated as the race opens; the
  * course's runway and lines come from its files as the game loads them;
  * each car's garage entry from the SpecDB; then the race init
  * (func_0034D490), the race's start (func_003C0190) and, per frame, the
@@ -35,92 +35,58 @@ static uint64_t engine_req_donor_key;
 static char engine_req_donor_label[32];
 static int engine_applied;
 
-#define RAM_SIZE GT4_RAM_SIZE
-
-/* the race's objects (as in the Arcade captures) */
-#define COND 0x01cf8ed0u
-#define RACE 0x01c3f620u
-#define ENTRIES 0x00a47cb0u
-#define WORLD 0x01ce6910u
-#define PROFILE 0x01cf8cdcu    /* the player's driver profile */
-#define AI_PROFILE 0x00622b60u /* the AI's, in the executable's data */
-#define GHOST_PROFILE                                                                              \
-    0x01e31000u              /* the Time Trial's second car's: a player's
-                                     kind as the TT captures give it, in
-                                     memory the setup does not otherwise use */
-#define SETTINGS 0x00bcd010u /* race+0x70: the race's settings */
-#define COURSE 0x00bcd180u
-#define COURSE_DATA 0x00ccd600u /* course+4: the runway, the lines after it */
-#define COURSE_END 0x01b00000u
-/* Phantom opponents: a second conductor and its own objects, in guest RAM
-   above the real conductor's tail (measured zero to cond+0x139130 in the
-   32 MiB race captures, docs/vulcan4/MEASURED-TAIL-SITES.md). */
-#define PHANTOM_COND 0x01d10000u
-#define PHANTOM_RACE 0x01d21000u
-#define PHANTOM_ENTRIES 0x01d22000u
-#define PHANTOM_ENTRY_BASE 0x01d23000u
-/* MOON_MAX_PHANTOMS entry records are 0x35e0 each: 94 of them end at
-   0x01e5f8c0, so the world and scratch blocks sit above that, not at the
-   old 0x1d40000/0x1e30000 (which overlapped slots past the eighth). */
-#define PHANTOM_WORLD 0x01e60000u
-#define PHANTOM_SCRATCH 0x01e70000u
-#define PHANTOM_COND_SIZE 0x10144u
-#define PHANTOM_WORLD_SIZE 0xf000u
-#define PHANTOM_ENTRY_SIZE 0x35e0u
-#define PHANTOM_RACE_SIZE 0x200u
-_Static_assert(PHANTOM_ENTRY_BASE + (uint32_t)MOON_MAX_PHANTOMS * PHANTOM_ENTRY_SIZE <
-                   PHANTOM_WORLD,
-               "phantom entry records must not reach the phantom world block");
-_Static_assert(PHANTOM_WORLD + PHANTOM_WORLD_SIZE <= PHANTOM_SCRATCH,
-               "phantom world block must not reach the phantom scratch block");
-_Static_assert(PHANTOM_SCRATCH + 0x10000u <= RAM_SIZE,
-               "phantom scratch block must fit in guest RAM");
-
-/* The guest's conductor layout is six cars deep: the car blocks at 0x6698
-   end at 0xCA58, and a seventh block lands on the conductor's own course
-   pointer, lines and per-car tables. So a field richer than six phantoms is
-   spread over several unchanged six-car conductors ("shards") instead of
-   widening the guest layout. Shard 0 keeps the historic addresses above;
-   shards 1..3 sit in the free guest RAM between the phantom scratch block
-   and PHYS_SCRATCH. Each shard block is cond + race + entries + world. */
 #define PHANTOM_SHARD_CARS MOON_CONDUCTOR_CARS
 #define PHANTOM_SHARDS 12
 #define PHANTOM_CAPACITY (PHANTOM_SHARDS * PHANTOM_SHARD_CARS)
-/* Shards 1..3 in the window below the physics scratch block. Shards 4..11
-   sit above it: four independent race captures (race / optimized / wet /
-   replay) show 0x1eeffe4 .. 0x2000000 zero to the top of RAM - 1.06 MB,
-   eight more 128 KB blocks. Measured 2026-12-14, docs/R15-phantom-ceiling.md. */
-#define PHANTOM_EXTRA_BASE 0x01e80000u
-#define PHANTOM_TOP_BASE 0x01ef0000u
-#define PHANTOM_SHARD_STRIDE 0x20000u
-#define PHANTOM_SHARD_RACE_OFF 0x10200u
-#define PHANTOM_SHARD_ENTRIES_OFF 0x10400u
-#define PHANTOM_SHARD_WORLD_OFF 0x11000u
-_Static_assert(PHANTOM_SHARD_WORLD_OFF + PHANTOM_WORLD_SIZE <= PHANTOM_SHARD_STRIDE,
-               "phantom shard block must fit its stride");
 
-#define RACE_VT 0x00679ce8u
-#define TT_VT 0x00685890u        /* the Time Trial's session: DynamicsConductorFreeRun (003F54E0) */
-#define TT_WORLD 0x00680140u     /* the Time Trial's world: RaceFreeRun (003B9A18) */
-#define ARCADE_WORLD 0x0067bad8u /* RaceArcadeSingle's table (world+0x64) */
-#define GT_WORLD 0x00684678u     /* func_003EDE50 +0x38 */
-#define CHAMP_WORLD 0x00684bf0u  /* func_003EF498 +0x50 */
-#define PROFILE_VT 0x00686618u
+/* The objects' sizes. The conductor's is the race kind at +0x10140 and, in
+   the Time Trial, a time per car after it. */
+#define COND_SIZE 0x10200u
+#define RACE_SIZE 0xa00u
+#define PROFILE_SIZE 0x200u
+#define GARAGE_SIZE 0x680u
 
-/* guest memory the rewritten code borrows: below where the game's stack
-   would be */
-#define GARAGE_SCRATCH 0x01e32000u
-#define PHYS_SCRATCH 0x01ee0000u
-#define INIT_SCRATCH 0x01eef900u
-#define STEP_BUF 0x01eeffc0u
-_Static_assert(PHANTOM_EXTRA_BASE + 3u * PHANTOM_SHARD_STRIDE <= PHYS_SCRATCH,
-               "phantom shard blocks 1..3 must stay below the physics scratch block");
-_Static_assert(PHANTOM_TOP_BASE + (PHANTOM_SHARDS - 4u) * PHANTOM_SHARD_STRIDE <= RAM_SIZE,
-               "phantom shard blocks above the physics scratch must fit in guest RAM");
+/* The race's objects. One race runs at a time: its objects are here from
+   gt4_race_run_open, and in the run's own list to be freed. */
+static struct {
+    uint32_t cond, race, world, entries;
+    uint32_t entry[MOON_CONDUCTOR_CARS];
+    uint32_t profile;       /* the player's driver profile */
+    uint32_t ghost_profile; /* the second player's, or the Time Trial's ghost's */
+    uint32_t settings;      /* race+0x70 */
+    uint32_t course, course_data;
+    uint32_t scratch; /* the garage's, while the race opens */
+    /* The conductor's layout is six cars deep, so a richer field than six
+       phantoms is spread over several six-car conductors ("shards"), each
+       with its own race, entries and world. */
+    struct {
+        uint32_t cond, race, entries, world;
+    } shard[PHANTOM_SHARDS];
+    uint32_t phantom_entry;   /* ENTRY_SIZE each */
+    uint32_t phantom_scratch; /* and, from +0x900, the longer grid */
+} objs;
+#define COND objs.cond
+#define RACE objs.race
+#define WORLD objs.world
+#define ENTRIES objs.entries
+#define PROFILE objs.profile
+#define GHOST_PROFILE objs.ghost_profile
+#define AI_PROFILE GT4_TUNE(0x2b60) /* the AI's, among the game's tables */
+#define SETTINGS objs.settings
+#define COURSE objs.course
+#define COURSE_DATA objs.course_data
+#define GARAGE_SCRATCH objs.scratch
+#define PHANTOM_SCRATCH objs.phantom_scratch
+#define entry_at objs.entry
+
+/* the step's buffer for a controller's driver command */
+static uint32_t step_buf[16];
+#define STEP_BUF GT4_ADDR(step_buf)
 
 struct gt4_race_run {
     gt4_course_gadgets *objects;
-    gt4_ram *ram;
+    uint32_t owned[24 + 4 * PHANTOM_SHARDS]; /* the objects to free */
+    int n_owned;
     gt4_vol *vol;
     gt4_spec_tables *tables;
     gt4_specdb_src db;
@@ -266,27 +232,23 @@ static int phantom_shards_needed(int p)
 }
 static uint32_t phantom_shard_cond(int s)
 {
-    if (s == 0)
-        return PHANTOM_COND;
-    if (s <= 3)
-        return PHANTOM_EXTRA_BASE + (uint32_t)(s - 1) * PHANTOM_SHARD_STRIDE;
-    return PHANTOM_TOP_BASE + (uint32_t)(s - 4) * PHANTOM_SHARD_STRIDE;
+    return objs.shard[s].cond;
 }
 static uint32_t phantom_shard_race(int s)
 {
-    return s == 0 ? PHANTOM_RACE : phantom_shard_cond(s) + PHANTOM_SHARD_RACE_OFF;
+    return objs.shard[s].race;
 }
 static uint32_t phantom_shard_entries(int s)
 {
-    return s == 0 ? PHANTOM_ENTRIES : phantom_shard_cond(s) + PHANTOM_SHARD_ENTRIES_OFF;
+    return objs.shard[s].entries;
 }
 static uint32_t phantom_shard_world(int s)
 {
-    return s == 0 ? PHANTOM_WORLD : phantom_shard_cond(s) + PHANTOM_SHARD_WORLD_OFF;
+    return objs.shard[s].world;
 }
 static int is_phantom_cond(uint32_t c)
 {
-    for (int s = 0; s < PHANTOM_SHARDS; s++)
+    for (int s = 0; c && s < PHANTOM_SHARDS; s++)
         if (c == phantom_shard_cond(s))
             return 1;
     return 0;
@@ -463,9 +425,6 @@ float gt4_phantom_rival_speed(uint32_t session, int rival, uint32_t car)
     return GT4_F32(session + 0x6698u + (uint32_t)(int32_t)rival * CAR_SIZE + 0x640);
 }
 
-static const uint32_t entry_at[MOON_CONDUCTOR_CARS] = {
-    0x01bd7710u, 0x01bdacf0u, 0x01cd9190u, 0x01cdc770u, 0x01cdfd50u, 0x01ce3330u};
-
 static void w32(uint32_t a, uint32_t v)
 {
     GT4_U32(a) = v;
@@ -477,45 +436,55 @@ static uint32_t le32(const uint8_t *p)
     return v;
 }
 
-/* Nothing is left to the original: a call there is a bug, reported once */
-static uint32_t missing;
-static float no_original(uint32_t addr, uint32_t a0, uint32_t a1, float f12, float f13)
+int gt4_phantom_conductor(uint32_t cond)
 {
-    (void)a0;
-    (void)a1;
-    (void)f12;
-    (void)f13;
-    /* 0035AF10 +0..4: jr ra / daddu v0,zero,zero. This virtual query
-       is reached by endurance; it has no memory writes or solver work. */
-    if (addr == 0x0035af10u) {
-        gt4_orig_v0 = 0;
-        return 0;
-    }
-    /* 0038B980 +0..c: return the word at this+0xE408. Pit-entry
-       virtual query; preserve the existing session value. */
-    if (addr == 0x0038b980u) {
-        gt4_orig_v0 = GT4_U32(a0 + 0xe408u);
-        return 0;
-    }
-    if (!missing)
-        fprintf(stderr, "race: original function 0x%08x called\n", addr);
-    missing = addr;
-    return 0;
+    return is_phantom_cond(cond);
+}
+
+/* An object of the race's, freed with it; `ok` cleared when there is no memory. */
+static uint32_t own(gt4_race_run *r, size_t size, int *ok)
+{
+    uint32_t p = r->n_owned < (int)(sizeof r->owned / sizeof r->owned[0]) ? gt4_mem_new(size) : 0;
+    if (p)
+        r->owned[r->n_owned++] = p;
+    else
+        *ok = 0;
+    return p;
+}
+
+static int make_objects(gt4_race_run *r, int cars)
+{
+    int ok = 1;
+    memset(&objs, 0, sizeof objs);
+    memset(step_buf, 0, sizeof step_buf);
+    memset(gt4_scratch_mem, 0, sizeof gt4_scratch_mem);
+    COND = own(r, COND_SIZE, &ok);
+    RACE = own(r, RACE_SIZE, &ok);
+    WORLD = own(r, WORLD_SIZE, &ok);
+    ENTRIES = own(r, 0x40, &ok);
+    for (int i = 0; i < cars; i++)
+        entry_at[i] = own(r, ENTRY_SIZE, &ok);
+    PROFILE = own(r, PROFILE_SIZE, &ok);
+    GHOST_PROFILE = own(r, PROFILE_SIZE, &ok);
+    SETTINGS = own(r, 0x170, &ok);
+    COURSE = own(r, 0x200, &ok);
+    COURSE_DATA = own(r, 0x100, &ok);
+    r->cond = COND;
+    return ok;
 }
 
 /* The objects the setup reads (40 words found on a capture) */
 static void make_race(int cars, int laps, int time_trial)
 {
-    w32(0x006244e8u, 1);                        /* the display units */
-    w32(0x00874d50u, 0xba8350bdu);              /* the random generator's state */
-    w32(0x00a46a94u, 0x00687ff0u);              /* the controller's object: its table */
+    w32(GT4_TUNE(0x44e8), 1);                        /* the display units */
+    w32(GT4_ADDR(&gt4_tab.random), 0xba8350bdu);              /* the random generator's state */
     w32(RACE, (uint32_t)(laps > 0 ? laps : 2)); /* the laps (session +0x128, func_003577F0) */
     w32(RACE + 0x60, ENTRIES);
     w32(RACE + 0x70, SETTINGS);
     w32(RACE + 0x78, 0x0000000au); /* the COURSE row's key */
     w32(RACE + 0x80, COURSE);
     w32(RACE + 0x84, WORLD);
-    w32(WORLD + 0x64, ARCADE_WORLD);
+    w32(WORLD + WORLD_KIND, GT4_WORLD_ARCADE);
     w32(WORLD + 0x70, COND);
     w32(WORLD + 0xd68, 1); /* Arcade Single Race (capture ar_02) */
     w32(COURSE + 0x04, COURSE_DATA);
@@ -529,20 +498,17 @@ static void make_race(int cars, int laps, int time_trial)
     w32(ENTRIES + 0x08, ENTRIES + 0x24);
     for (int i = 0; i < cars; i++) {
         w32(ENTRIES + 0x24 + (uint32_t)i * 4, entry_at[i]);
-        w32(entry_at[i] + 0x343c, i ? (time_trial ? GHOST_PROFILE : AI_PROFILE) : PROFILE);
+        w32(entry_at[i] + ENTRY_PROFILE, i ? (time_trial ? GHOST_PROFILE : AI_PROFILE) : PROFILE);
         /* the grid slot; the Time Trial's two cars both 0 (a_parado, nur_02) */
-        w32(entry_at[i] + 0x3444, time_trial ? 0u : (uint32_t)(i ? i - 1 : cars - 1));
-        w32(entry_at[i] + 0x347c, 1);
+        w32(entry_at[i] + ENTRY_GRID_SLOT, time_trial ? 0u : (uint32_t)(i ? i - 1 : cars - 1));
+        w32(entry_at[i] + ENTRY_NO_WEAR, 1);
     }
-    w32(PROFILE + 0xd0, PROFILE_VT);
     w32(PROFILE + 0x1cc, 1); /* the car is not held at the start */
-    w32(AI_PROFILE + 0xd0, PROFILE_VT);
     if (time_trial) {
-        w32(GHOST_PROFILE + 0xd0, PROFILE_VT);
         w32(GHOST_PROFILE + 0x1cc, 1);
     }
     w32(COND, RACE);
-    w32(COND + CONDUCTOR_FIELD_SESSION_VTABLE, RACE_VT);
+    w32(COND + CONDUCTOR_FIELD_SESSION_KIND, GT4_SESSION_RACE);
     w32(COND + CONDUCTOR_FIELD_CONTACT_PENALTY_LIMIT, 0x50);
     w32(COND + CONDUCTOR_FIELD_CAR_COUNT, (uint32_t)cars);
 }
@@ -556,7 +522,7 @@ static float native_course_length(uint32_t cond)
     return GT4_F32(runway + 0x14);
 }
 
-/* The phantom field: a second conductor in free guest RAM, with its own
+/* The phantom field: a second conductor, with its own
    car blocks, states and per-player tail. The official conductor is copied
    once, then its car slots are replaced by phantom cars. It is stepped by
    the same gt4_step path; it never touches the official conductor. */
@@ -650,14 +616,25 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
         r->phantom_bad = 1;
         return;
     }
-    int shards = phantom_shards_needed(p);
+    int shards = phantom_shards_needed(p), ok = 1;
+    for (int s = 0; s < shards; s++) {
+        objs.shard[s].cond = own(r, COND_SIZE, &ok);
+        objs.shard[s].race = own(r, RACE_SIZE, &ok);
+        objs.shard[s].entries = own(r, 0x100, &ok);
+        objs.shard[s].world = own(r, WORLD_SIZE, &ok);
+    }
+    objs.phantom_entry = own(r, (size_t)p * ENTRY_SIZE, &ok);
+    PHANTOM_SCRATCH = own(r, 0x1100, &ok);
+    if (!ok) {
+        fprintf(stderr, "race: no memory for %d phantoms\n", p);
+        r->phantom_bad = 1;
+        return;
+    }
     r->phantom_cond = phantom_shard_cond(0);
     r->phantom_race = phantom_shard_race(0);
     r->phantom_entries = phantom_shard_entries(0);
     r->phantom_world = phantom_shard_world(0);
 
-    gt4_mem_set(PHANTOM_ENTRY_BASE, 0, (size_t)p * PHANTOM_ENTRY_SIZE);
-    gt4_mem_set(PHANTOM_SCRATCH, 0, 0x1000);
 
     /* R10 measurement knob (default: the disc's own grid gap). Spacing the
        phantom field further apart was measured and did not help; keep the
@@ -682,13 +659,7 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
                  entries = phantom_shard_entries(s), world = phantom_shard_world(s);
         if (n > PHANTOM_SHARD_CARS)
             n = PHANTOM_SHARD_CARS;
-        gt4_ram_map(gt4_phys_ram, cond, PHANTOM_COND_SIZE); /* its cars: walked by pointer */
-        gt4_mem_set(cond, 0, PHANTOM_COND_SIZE);
-        gt4_mem_set(race, 0, PHANTOM_RACE_SIZE);
-        gt4_mem_set(entries, 0, 0x100);
-        gt4_mem_set(world, 0, PHANTOM_WORLD_SIZE);
-
-        gt4_mem_copy(cond, COND, PHANTOM_COND_SIZE);
+        gt4_mem_copy(cond, COND, COND_SIZE);
         w32(cond, race);
         w32(cond + CONDUCTOR_FIELD_CAR_COUNT, (uint32_t)n);
         for (int i = 0; i < MOON_CONDUCTOR_CARS; i++)
@@ -702,17 +673,17 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
         gt4_mem_set(cond + 0xCBFC, 0, 6 * 4);
         gt4_mem_set(cond + 0x10024, 0, 6 * 4);
 
-        gt4_mem_copy(race, RACE, PHANTOM_RACE_SIZE);
+        gt4_mem_copy(race, RACE, RACE_SIZE);
         w32(race + 0x60, entries);
         w32(race + 0x84, world);
-        gt4_mem_copy(world, WORLD, PHANTOM_WORLD_SIZE);
+        gt4_mem_copy(world, WORLD, WORLD_SIZE);
         w32(world + 0x70, cond);
 
         w32(entries, (uint32_t)n);
         w32(entries + 8, entries + 0x24);
         for (int i = 0; i < n; i++)
             w32(entries + 0x24 + (uint32_t)i * 4,
-                PHANTOM_ENTRY_BASE + (uint32_t)(first + i) * PHANTOM_ENTRY_SIZE);
+                objs.phantom_entry + (uint32_t)(first + i) * ENTRY_SIZE);
 
         if (rolling) {
             /* The conductor was copied from COND, so its per-car start tables
@@ -866,12 +837,12 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
                     break;
                 }
         }
-        uint32_t entry = PHANTOM_ENTRY_BASE + (uint32_t)i * PHANTOM_ENTRY_SIZE,
+        uint32_t entry = objs.phantom_entry + (uint32_t)i * ENTRY_SIZE,
                  car = pcond + CONDUCTOR_FIELD_CARS_U + (uint32_t)local * CAR_SIZE;
-        gt4_mem_copy(entry, entry_at[src], PHANTOM_ENTRY_SIZE);
-        w32(entry + 0x3444, (uint32_t)(official + i)); /* the game's own slot */
-        w32(entry + 0x343c, AI_PROFILE);
-        w32(entry + 0x347c, 1);
+        gt4_mem_copy(entry, entry_at[src], ENTRY_SIZE);
+        w32(entry + ENTRY_GRID_SLOT, (uint32_t)(official + i)); /* the game's own slot */
+        w32(entry + ENTRY_PROFILE, AI_PROFILE);
+        w32(entry + ENTRY_NO_WEAR, 1);
         r->phantom_entry[i] = entry;
         r->phantom_car[i] = car;
         r->phantom_src[i] = src;
@@ -892,7 +863,7 @@ static void make_phantoms(gt4_race_run *r, const gt4_race_desc *d)
             GT4_U32(k) = GT4_U32(d) = GT4_U32(v) = 0;
             gt4_session(pcond, 0xf0, (uint32_t)local, k, d, v, 0, NULL);
             fprintf(stderr, "phantom start: i=%d slot=%d kind=%u dist=%d speed=%u\n", i,
-                    (int)GT4_U32(entry + 0x3444), GT4_U32(k), (int32_t)GT4_U32(d), GT4_U32(v));
+                    (int)GT4_U32(entry + ENTRY_GRID_SLOT), GT4_U32(k), (int32_t)GT4_U32(d), GT4_U32(v));
         }
         /* The shadow's grid slot is not its source entry's, so init_car can
            start the phantom a lap down. The whole field starts on the same
@@ -1010,20 +981,20 @@ static int load_course(gt4_race_run *run, gt4_vol *vol, const char *name, char *
         return 0;
     }
     size = le32(crs + co.runway + 8);
-    rw = COURSE_DATA + (uint32_t)co.runway;
-    ad = (rw + size + 15u) & ~15u;
-    if (size > n - co.runway || an > 0x40000u || ad + an > COURSE_END) {
-        snprintf(msg, len, "course %s too big", name);
+    int ok = size <= n - co.runway && an <= 0x40000u;
+    rw = ok ? own(run, ((size + 15u) & ~15u) + an, &ok) : 0;
+    ad = rw + ((size + 15u) & ~15u);
+    if (!ok) {
+        snprintf(msg, len, "course %s: bad file or no memory", name);
         free(crs);
         free(adf);
         return 0;
     }
-    /* runway and .ad blocks as one block: the course code walks them by pointer */
-    gt4_ram_map(gt4_phys_ram, rw, ad + (uint32_t)an - rw);
-    gt4_ram_write(gt4_phys_ram, rw, crs + co.runway, size);
+    /* the runway, the lines (.ad) after it */
+    gt4_mem_put(rw, crs + co.runway, size);
     gt4_runway_relocate(rw);
     w32(COURSE_DATA + 0xdc, rw);
-    gt4_ram_write(gt4_phys_ram, ad, adf, an);
+    gt4_mem_put(ad, adf, an);
     for (uint32_t k = 0; k < 5; k++) {
         uint32_t off = le32(adf + 4 + k * 4);
         w32(COURSE + 0x9c + k * 4, off ? ad + off : 0);
@@ -1041,15 +1012,15 @@ static int load_course(gt4_race_run *run, gt4_vol *vol, const char *name, char *
 void gt4_race_restore_entry(uint32_t entry, const uint8_t *record)
 {
     gt4_mem_put(entry + 0x20, record, 0x178);
-    gt4_mem_put(entry + 0x3468, record + 0x178, 0x20);
+    gt4_mem_put(entry + ENTRY_WEAR, record + 0x178, 0x20);
     gt4_mem_put(entry + 0x198, record + 0x198, 4);
-    gt4_mem_put(entry + 0x3444, record + 0x19c, 4);
-    GT4_U32(entry + 0x3448) = record[0x1a0] != 0;
-    GT4_U32(entry + 0x344c) = (uint32_t)(int32_t)(int8_t)record[0x1a1];
-    GT4_U32(entry + 0x3450) = record[0x1a2] != 0;
-    GT4_U32(entry + 0x3454) = record[0x1a3] != 0;
-    GT4_U32(entry + 0x3458) = record[0x1a4] != 0;
-    GT4_U32(entry + 0x345c) = (uint32_t)(int32_t)(int8_t)record[0x1a5];
+    gt4_mem_put(entry + ENTRY_GRID_SLOT, record + 0x19c, 4);
+    GT4_U32(entry + ENTRY_MANUAL) = record[0x1a0] != 0;
+    GT4_U32(entry + ENTRY_SHIFT_KIND) = (uint32_t)(int32_t)(int8_t)record[0x1a1];
+    GT4_U32(entry + ENTRY_STABILITY) = record[0x1a2] != 0;
+    GT4_U32(entry + ENTRY_TRACTION) = record[0x1a3] != 0;
+    GT4_U32(entry + ENTRY_THIRD_AID) = record[0x1a4] != 0;
+    GT4_U32(entry + ENTRY_RECORD_1A5) = (uint32_t)(int32_t)(int8_t)record[0x1a5];
 }
 
 gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *msg, size_t len)
@@ -1090,12 +1061,10 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
 
     }
     r = calloc(1, sizeof *r);
-    if (!r || !(r->ram = gt4_ram_new())) {
-        free(r);
+    if (!r) {
         snprintf(msg, len, "out of memory");
         return NULL;
     }
-    r->cond = COND;
     snprintf(r->course, sizeof r->course, "%s", d->course);
     r->phantom_line = r->phantom_line2 = -1;
     r->cars = d->cars;
@@ -1106,20 +1075,27 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
         snprintf(msg, len,
                  "race.field_size=%d refused: %d phantoms, this build has %d slots",
                  r->field_size, r->phantom_count, MOON_MAX_PHANTOMS);
-        gt4_ram_free(r->ram);
         free(r);
         return NULL;
     }
     r->legacy_recording = d->legacy_recording;
     r->ghost_time = 0x157529ffu;
-    gt4_ram_use(r->ram);
-    gt4_orig_call = no_original;
-    gt4_phys_headless = 1;
-    gt4_phys_scratch = PHYS_SCRATCH;
-    missing = 0;
-    if (!gt4_ram_load_core(r->ram, disc, msg, len))
+    gt4_phys_missing = NULL;
+    {
+        gt4_tables *t = malloc(sizeof *t);
+        int ok = t && gt4_tables_load(t, disc, msg, len);
+        if (ok)
+            gt4_tables_use(t);
+        else if (!t)
+            snprintf(msg, len, "out of memory");
+        free(t);
+        if (!ok)
+            goto fail;
+    }
+    if (!make_objects(r, d->cars) || !(GARAGE_SCRATCH = gt4_mem_new(2 * GARAGE_SIZE + 0x40))) {
+        snprintf(msg, len, "out of memory");
         goto fail;
-    gt4_ram_map(r->ram, 0x00620000u, 0x5000u); /* the constant tables: walked by pointer */
+    }
     r->vol = gt4_vol_open(disc, &err);
     /* --engine-donor <name>: resolve the disc's own car label to its key here,
        the one place that has the disc open before the race is built. */
@@ -1151,10 +1127,9 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
         /* 003470B0 +0x18: Battle2P table. 0032F028 +0x8C..0x120
            binds a separate human controller to each entry. Host profiles
            use existing scratch storage; no dynamics parameters change. */
-        w32(COND + CONDUCTOR_FIELD_SESSION_VTABLE, 0x00679988u);
-        w32(WORLD + 0x64, 0x00676c48u);
-        w32(entry_at[1] + 0x343c, GHOST_PROFILE);
-        w32(GHOST_PROFILE + 0xd0, PROFILE_VT);
+        w32(COND + CONDUCTOR_FIELD_SESSION_KIND, GT4_SESSION_BATTLE);
+        w32(WORLD + WORLD_KIND, GT4_WORLD_BATTLE);
+        w32(entry_at[1] + ENTRY_PROFILE, GHOST_PROFILE);
         w32(GHOST_PROFILE + 0x1cc, 1);
         /* 003471A8 / 00347108 / 00347188: independent battle rules. */
         w32(RACE + 0x14, d->split_boost);
@@ -1166,8 +1141,8 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
            and world tables, the world's mode 2 (ARCADE_TIME_TRIAL in the
            mode names at 0069FE58), no car-against-car penalty threshold
            (cond+0xF864 0) */
-        w32(COND + CONDUCTOR_FIELD_SESSION_VTABLE, TT_VT);
-        w32(WORLD + 0x64, TT_WORLD);
+        w32(COND + CONDUCTOR_FIELD_SESSION_KIND, GT4_SESSION_TIME_TRIAL);
+        w32(WORLD + WORLD_KIND, GT4_WORLD_FREE_RUN);
         w32(WORLD + 0xd68, 2);
         w32(COND + CONDUCTOR_FIELD_CONTACT_PENALTY_LIMIT, 0);
     }
@@ -1185,11 +1160,11 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
         gt4_career_session_rules(d->event_row, gt4_ptr(COND + CONDUCTOR_FIELD_RULES));
         /* 003BF6E8 (RaceMission): world 006815E0, mode 10, conductor
            00685DA0; otherwise the training's (003ECD40 their base) */
-        w32(WORLD + 0x64, d->license == 3   ? 0x006815e0u
-                          : d->license == 2 ? 0x00683c20u
-                          : d->license      ? 0x006807a8u
-                          : d->championship ? CHAMP_WORLD
-                                            : GT_WORLD);
+        w32(WORLD + WORLD_KIND, d->license == 3   ? GT4_WORLD_MISSION
+                                : d->license == 2 ? GT4_WORLD_TRAINING
+                                : d->license      ? GT4_WORLD_LICENSE
+                                : d->championship ? GT4_WORLD_CHAMPIONSHIP
+                                                  : GT4_WORLD_GT);
         w32(WORLD + 0xd68, d->license == 3 ? 10 : d->license ? 3 : d->championship ? 14 : 13);
         GT4_U32(RACE) = d->event_row[0x43];
         if (d->license) {
@@ -1204,9 +1179,9 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
             /* 003ED298 +0x38/+0x74 installs the training world/session.
                003ECC70 keeps the normal grid; only the student receives
                garage +0x178=0x100 (003ECB68 +0x40..0x48). */
-            w32(COND + CONDUCTOR_FIELD_SESSION_VTABLE, d->license == 3   ? GT4_MISSION_SESSION_VT
-                                                       : d->license == 2 ? GT4_TRAINING_SESSION_VT
-                                                                         : GT4_LICENSE_SESSION_VT);
+            w32(COND + CONDUCTOR_FIELD_SESSION_KIND, d->license == 3   ? GT4_SESSION_MISSION
+                                                     : d->license == 2 ? GT4_SESSION_TRAINING
+                                                                       : GT4_SESSION_LICENSE);
             for (int i = 0; i < d->cars; i++) {
                 if (d->license >= 2) {
                     if (!i)
@@ -1214,12 +1189,12 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
                     /* Guide entries retain 003B4B38 +0x11c..0x124
                        defaults; player options below only replace entry 0.
                        Confirmed in the B-5 slot-2 initial scene. */
-                    w32(entry_at[i] + 0x3450, 1);
-                    w32(entry_at[i] + 0x3454, 1);
+                    w32(entry_at[i] + ENTRY_STABILITY, 1);
+                    w32(entry_at[i] + ENTRY_TRACTION, 1);
                     if (i)
-                        w32(entry_at[i] + 0x3458, 1);
+                        w32(entry_at[i] + ENTRY_THIRD_AID, 1);
                 } else {
-                    w32(entry_at[i] + 0x3444, 0);
+                    w32(entry_at[i] + ENTRY_GRID_SLOT, 0);
                     w32(entry_at[i] + 0x198, 0x100u + (uint32_t)i);
                 }
             }
@@ -1243,9 +1218,9 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
            the aids' level (func_00110B70: 2 with both, 1 with TCS alone)
            as the stability aids (+0x3450) and traction control (+0x3454) */
         int level = d->assist_asm ? (d->assist_tcs ? 2 : 0) : d->assist_tcs != 0;
-        w32(entry_at[0] + 0x3448, d->manual != 0);
-        w32(entry_at[0] + 0x3450, level == 2);
-        w32(entry_at[0] + 0x3454, level != 0);
+        w32(entry_at[0] + ENTRY_MANUAL, d->manual != 0);
+        w32(entry_at[0] + ENTRY_STABILITY, level == 2);
+        w32(entry_at[0] + ENTRY_TRACTION, level != 0);
         /* the Time Trial's ghost drives the player's commands again: its
            car gets the same gearbox and aids, or its TCS / ASM answer them
            otherwise (TCS on, Escort WRC at Laguna Seca: 852 m off a lap,
@@ -1253,14 +1228,14 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
            nur_02/03 with the player's 0, 0 (both off in the slot-2 capture);
            which of the car's blocks those reach is not read */
         if (d->time_trial && d->cars == 2)
-            for (uint32_t o = 0x3448; o <= 0x3454; o += 4)
+            for (uint32_t o = ENTRY_MANUAL; o <= ENTRY_TRACTION; o += 4)
                 w32(entry_at[1] + o, GT4_U32(entry_at[0] + o));
     }
     if (d->split_battle) {
         int level = d->assist_asm_2p ? (d->assist_tcs_2p ? 2 : 0) : d->assist_tcs_2p != 0;
-        w32(entry_at[1] + 0x3448, d->manual_2p != 0);
-        w32(entry_at[1] + 0x3450, level == 2);
-        w32(entry_at[1] + 0x3454, level != 0);
+        w32(entry_at[1] + ENTRY_MANUAL, d->manual_2p != 0);
+        w32(entry_at[1] + ENTRY_STABILITY, level == 2);
+        w32(entry_at[1] + ENTRY_TRACTION, level != 0);
     }
     /* GT Mode's Free Run (00117668): RaceFreeRun (003B9A18), the Time
        Trial's own classes (RaceFreeRun / DynamicsConductorFreeRun, the
@@ -1269,15 +1244,15 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
        006856E0), mode 12; the two share the Arcade world's layout (base
        003D5CF8, the conductor at +0x125C0). */
     if (d->world_mode == 12) {
-        w32(WORLD + 0x64, 0x0067fc70u);
-        w32(COND + CONDUCTOR_FIELD_SESSION_VTABLE, 0x006856e0u);
+        w32(WORLD + WORLD_KIND, GT4_WORLD_PRACTICE);
+        w32(COND + CONDUCTOR_FIELD_SESSION_KIND, GT4_SESSION_PRACTICE);
     }
     /* Power & Speed (00115A90 -> 003BDD60): RaceMachineTest, world
        00680EE0 with DynamicsConductorMachineTest (003F6958, 00685BF0),
        mode 15; the test is the race's laps word (session.c) */
     if (d->world_mode == 15) {
-        w32(WORLD + 0x64, 0x00680ee0u);
-        w32(COND + CONDUCTOR_FIELD_SESSION_VTABLE, 0x00685bf0u);
+        w32(WORLD + WORLD_KIND, GT4_WORLD_MACHINE_TEST);
+        w32(COND + CONDUCTOR_FIELD_SESSION_KIND, GT4_SESSION_MACHINE_TEST);
     }
     if (d->world_mode)
         w32(WORLD + 0xd68, (uint32_t)d->world_mode);
@@ -1290,9 +1265,8 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
         w32(WORLD + 0xcc0, d->bspec ? 3 : 2);
         w32(WORLD + 0xcc8, d->bspec ? 3 : 2);
     }
-    /* world+0xE408: the pit menu (003DCA28's object, a pointer 0038B980
-       only tests); the host plays it */
-    w32(GT4_U32(RACE + 0x84) + 0xe408u, d->pit_menu ? 1 : 0);
+    /* the pit menu: the host plays it */
+    w32(WORLD + WORLD_PIT_MENU, d->pit_menu ? 1 : 0);
     if (!load_course(r, r->vol, d->course, msg, len))
         goto fail;
     if (r->frames == 0 && getenv("MOON_CONDUCTOR_GAP_DUMP")) {
@@ -1324,7 +1298,7 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
             gt4_mem_put(entry_at[i] + 0x20, setup, sizeof setup);
             /* 0043E098 serializes live wear +0x4a0 to body +0x498;
                0034D490 passes entry +0x3468 to 00361908/gt4_car_init. */
-            gt4_mem_put(entry_at[i] + 0x3468, d->owned_car[i] + 0x498, 0x20);
+            gt4_mem_put(entry_at[i] + ENTRY_WEAR, d->owned_car[i] + 0x498, 0x20);
             if (d->event_row && !i)
                 w32(entry_at[i] + 0x198, 0x100); /* 003EDCB0 +0x3c */
             continue;
@@ -1367,11 +1341,11 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
             int n = r->db.row(r->db.ctx, (uint32_t)(key >> 32), (uint32_t)key, 0, row, sizeof row);
             if (n > 0x25 && row[0x25]) {
                 /* 00443240, as gt4_career_vehicle_auto_gears */
-                gt4_mem_set(GARAGE_SCRATCH + 0x10000, 0, 0x2000);
-                gt4_car_record_rows(&r->db, setup, GARAGE_SCRATCH + 0x10000);
-                gt4_car_auto_ratios(GARAGE_SCRATCH + 0x10000, (int32_t)GT4_U8(setup + 0x12a) * 10,
-                                    GARAGE_SCRATCH + 0x14000, 1, GARAGE_SCRATCH + 0x10600);
-                gt4_mem_copy(setup + 0x110, GARAGE_SCRATCH + 0x14000, 24);
+                gt4_mem_set(GARAGE_SCRATCH, 0, 2 * GARAGE_SIZE);
+                gt4_car_record_rows(&r->db, setup, GARAGE_SCRATCH);
+                gt4_car_auto_ratios(GARAGE_SCRATCH, (int32_t)GT4_U8(setup + 0x12a) * 10,
+                                    GARAGE_SCRATCH + 0x680, 1, GARAGE_SCRATCH + 0x600);
+                gt4_mem_copy(setup + 0x110, GARAGE_SCRATCH + 0x680, 24);
             }
         }
         GT4_U8(setup + 0x165) = 1;
@@ -1463,10 +1437,11 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
        before the world starts the session: Practice's after-cars method
        (003F4F60) reads each entry's best lap there (+0x1198) */
     gt4_race_records_start(RACE);
+    gt4_mem_set(GARAGE_SCRATCH, 0, 2 * GARAGE_SIZE);
     gt4_race_init(COND,
                   d->disc_race_options ? (d->bspec ? 3 : 2)
                                        : GT4_U8(COND + CONDUCTOR_FIELD_DRIVING_MODE_U),
-                  &r->db, INIT_SCRATCH);
+                  &r->db, GARAGE_SCRATCH);
     if (d->license) { /* 003F5FA8 after 0034D490 */
         GT4_U32(RACE + 0x88) = 0xfffffffeu;
         GT4_U32(RACE + 0x8c) = 0x157529ffu;
@@ -1495,12 +1470,16 @@ gt4_race_run *gt4_race_run_open(const char *disc, const gt4_race_desc *d, char *
         snprintf(msg, len, "phantom car setup failed");
         goto fail;
     }
-    if (missing) {
-        snprintf(msg, len, "original function 0x%08x needed", missing);
+    if (gt4_phys_missing) {
+        snprintf(msg, len, "not supported: %s", gt4_phys_missing);
         goto fail;
     }
+    gt4_mem_free(GARAGE_SCRATCH);
+    GARAGE_SCRATCH = 0;
     return r;
 fail:
+    gt4_mem_free(GARAGE_SCRATCH);
+    GARAGE_SCRATCH = 0;
     gt4_race_run_close(r);
     return NULL;
 }
@@ -1523,7 +1502,10 @@ void gt4_race_run_close(gt4_race_run *r)
     gt4_course_gadgets_close(r->objects);
     free(r->tape);
     free(r->saved_tape);
-    gt4_ram_free(r->ram);
+    if (r->cond == COND)
+        memset(&objs, 0, sizeof objs);
+    for (int i = 0; i < r->n_owned; i++)
+        gt4_mem_free(r->owned[i]);
     free(r);
 }
 
@@ -3093,7 +3075,7 @@ static void phantom_contacts(gt4_race_run *r)
 {
     if (!r || !r->phantom_count || r->native_phantoms)
         return;
-    float e = GT4_F32(0x00846630u);
+    float e = GT4_F32(GT4_WORK(0x1170));
     if (!(e >= 0.f && e <= 1.f))
         e = 0.5f;
     for (int i = 0; i < r->cars; i++) {
@@ -3516,7 +3498,7 @@ static void phantom_bridge_update(gt4_race_run *r)
     }
 }
 
-#define MOON_AI_SETTINGS 0x00623e50u
+#define MOON_AI_SETTINGS GT4_TUNE(0x3e50)
 
 static void phantom_settings_dump(const char *when)
 {
@@ -3568,9 +3550,9 @@ static void phantom_profile_dump(gt4_race_run *r)
             GT4_U32(r->cond + 0x10024u + 8u), GT4_U32(r->cond + 0x10024u + 12u),
             GT4_U32(r->cond + 0x10024u + 16u), GT4_U32(r->cond + 0x10024u + 20u));
     fprintf(stderr, "profile table phantom : %08x %08x %08x %08x %08x %08x\n",
-            GT4_U32(PHANTOM_COND + 0x10024u), GT4_U32(PHANTOM_COND + 0x10024u + 4u),
-            GT4_U32(PHANTOM_COND + 0x10024u + 8u), GT4_U32(PHANTOM_COND + 0x10024u + 12u),
-            GT4_U32(PHANTOM_COND + 0x10024u + 16u), GT4_U32(PHANTOM_COND + 0x10024u + 20u));
+            GT4_U32(r->phantom_cond + 0x10024u), GT4_U32(r->phantom_cond + 0x10024u + 4u),
+            GT4_U32(r->phantom_cond + 0x10024u + 8u), GT4_U32(r->phantom_cond + 0x10024u + 12u),
+            GT4_U32(r->phantom_cond + 0x10024u + 16u), GT4_U32(r->phantom_cond + 0x10024u + 20u));
 }
 
 /* Measurement only: official 5 vs phantom 0, the same car in the same
@@ -3588,7 +3570,7 @@ static void phantom_side_trace(gt4_race_run *r)
         uint32_t car = cars[k], b = car + CAR_POSITION, obj = car + CAR_FIELD_DRIVER_MODEL;
         uint8_t *car_p = gt4_car_host(car);
         int player = (int)GT4C_U8(car_p, CAR_PLAYER);
-        float ratio = GT4_F32(0x01eeffa0u + (uint32_t)player * 4u);
+        float ratio = gt4_ai_corner_ratio[player % MOON_CONDUCTOR_CARS];
         int st = (int)GT4_U8(obj + 0x1e);
         int changed = st != prev_state[k] || shz_fabsf(ratio - prev_ratio[k]) > 1e-4f;
         if (!(r->frames % 30 == 0) && !changed)
@@ -3713,19 +3695,22 @@ static void r10_gap_trace(gt4_race_run *r)
     }
 }
 
-#define RATE_REC 0x01d00000u  /* the record, the parameters at +0x600 (0x1800) */
-#define RATE_GAR 0x01d02000u  /* the garage entry (0x680) */
-#define RATE_WEAR 0x01d02800u /* no wear (func_003433E8) */
-#define RATE_BUF 0x01d03000u
-#define RATE_RACE 0x006203c8u /* D_006203C8: the settings func_00364868 passes */
+/* Memory to rate a car by itself (rate_params): its record with the
+   parameters at +0x600, its garage entry, no wear (func_003433E8), a buffer
+   and the garage's scratch. */
+#define RATE_SIZE 0x2600u
+#define RATE_REC(m) (m)
+#define RATE_GAR(m) ((m) + 0x1800u)
+#define RATE_WEAR(m) ((m) + 0x1e80u)
+#define RATE_BUF(m) ((m) + 0x1ea0u)
+#define RATE_SCRATCH(m) ((m) + 0x1f00u)
+#define RATE_RACE GT4_TUNE(0x3c8) /* D_006203C8: the settings func_00364868 passes */
 
 /* Lab engine swap: one player-only transplant, applied after the race is
    built and before the physics step. No save/UI/credits. */
 
 /* Where the donor's own garage entry lives, and what the swap was, so the audio
    layer can open the donor's engine bank (label + soundNum) for that one car. */
-enum { DONOR_REC = 0x01e40000, DONOR_GAR = 0x01e41900, DONOR_WEAR = 0x01e42000,
-       DONOR_BUF = 0x01e43000, DONOR_SCRATCH = 0x01e44000 };
 static int engine_swap_active;
 static uint64_t engine_swap_car;
 static uint32_t engine_swap_garage;
@@ -3749,26 +3734,30 @@ void gt4_race_run_engine_donor_key(uint64_t key)
     engine_req_donor_key = key;
     engine_applied = 0;
 }
+/* A car's garage entry, unworn, in fresh memory m; 0 when the disc has none. */
+static int rate_garage(uint32_t m, uint64_t key, const gt4_specdb_src *db)
+{
+    gt4_mem_set(m, 0, RATE_SIZE);
+    GT4_U8(RATE_WEAR(m) + 0x14) = 1;
+    return gt4_garage_new(RATE_GAR(m), key, db, RATE_SCRATCH(m));
+}
+static void rate_params(uint32_t m)
+{
+    gt4_car_params(RATE_REC(m) + 0x600, RATE_REC(m), 0, 0, RATE_RACE, RATE_WEAR(m), RATE_BUF(m));
+}
 /* Build a full parameter block for any car on the disc from its key, using the
    same pipeline the grid's ratings use. Lab only. */
-static int build_donor_params(const gt4_specdb_src *db, uint64_t key, uint32_t *out)
+static int build_donor_params(gt4_race_run *r, uint64_t key, uint32_t *out, uint32_t *garage)
 {
-    /* Its own scratch: the ratings' block (0x01d00000) is live during a race, and
-       borrowing it killed the whole field (0 rpm, car never moved). */
-    gt4_ram_map(gt4_phys_ram, DONOR_REC, 0x1800); /* parameters in it are walked by pointer */
-    gt4_mem_set(DONOR_GAR, 0, 0x680);
-    gt4_mem_set(DONOR_SCRATCH, 0, 0x680);
-    if (!gt4_garage_new(DONOR_GAR, key, db, DONOR_SCRATCH))
+    int ok = 1;
+    uint32_t m = own(r, RATE_SIZE, &ok); /* kept: the sound reads the garage entry */
+    if (!ok || !rate_garage(m, key, &r->db))
         return 0;
-    gt4_mem_set(DONOR_WEAR, 0, 0x20);
-    GT4_U8(DONOR_WEAR + 0x14) = 1;
     gt4_surface_bumps(0);
-    gt4_mem_set(DONOR_REC, 0, 0x1800);
-    gt4_car_record(DONOR_REC, DONOR_GAR, 0, db);
-    gt4_orig_t0 = RATE_RACE;
-    gt4_orig_t1 = DONOR_WEAR;
-    gt4_car_params(DONOR_REC + 0x600, DONOR_REC, 0, 0, RATE_RACE, DONOR_WEAR, DONOR_BUF);
-    *out = DONOR_REC + 0x600;
+    gt4_car_record(RATE_REC(m), RATE_GAR(m), 0, &r->db);
+    rate_params(m);
+    *out = RATE_REC(m) + 0x600;
+    *garage = RATE_GAR(m);
     return 1;
 }
 void gt4_race_run_engine_request(int donor, float scale, int redline)
@@ -3820,8 +3809,8 @@ void gt4_race_run_engine_apply(gt4_race_run *r)
         }
     }
     if (engine_req_donor_key) {
-        uint32_t dp = 0;
-        if (build_donor_params(&r->db, engine_req_donor_key, &dp)) {
+        uint32_t dp = 0, garage = 0;
+        if (build_donor_params(r, engine_req_donor_key, &dp, &garage)) {
             uint32_t pp = GT4_U32(pc + CAR_PARAMS);
             uint32_t pd = pp + PARAMS_DRIVE, dd = dp + PARAMS_DRIVE;
             gt4_mem_copy(pp + PARAMS_ENGINE, dp + PARAMS_ENGINE, 0x100);
@@ -3835,7 +3824,7 @@ void gt4_race_run_engine_apply(gt4_race_run *r)
                the donor's garage entry below. Writing the donor's CAR key here
                made the sound fetch return nothing (engine=00000). */
             engine_swap_car = engine_req_donor_key;
-            engine_swap_garage = DONOR_GAR;
+            engine_swap_garage = garage;
             engine_swap_active = 1;
             fprintf(stderr, "engine: donor key=%016llx gears=%u\n",
                     (unsigned long long)engine_req_donor_key, (unsigned)GT4_U8(pd + 2));
@@ -3968,7 +3957,7 @@ int gt4_race_run_frame(gt4_race_run *r)
     }
     gt4_race_run_ai_craft(r);
     ai_mistake_step(r, 1.f / 60.f);
-    if (r->cars == 2 && GT4_U32(r->cond + CONDUCTOR_FIELD_SESSION_VTABLE) == TT_VT) {
+    if (r->cars == 2 && GT4_U32(r->cond + CONDUCTOR_FIELD_SESSION_KIND) == GT4_SESSION_TIME_TRIAL) {
         /* the Time Trial: the ghost's controller around the caller's */
         r->outer = gt4_phys_pad;
         ghost_run = r;
@@ -4051,9 +4040,9 @@ int gt4_race_run_frame(gt4_race_run *r)
             phantom_bridge_update(r);
             if (r->frames == 120 && getenv("MOON_PHANTOM_PROFILE_TRACE"))
                 phantom_settings_dump("pre-phantom");
-            gt4_race_before_step(PHANTOM_RACE);
+            gt4_race_before_step(r->phantom_race);
             gt4_step(r->phantom_cond, 0, STEP_BUF);
-            gt4_race_after_step(PHANTOM_RACE);
+            gt4_race_after_step(r->phantom_race);
             /* Each shard is its own six-car conductor; step them all. */
             for (int s = 1; s < phantom_shards_needed(r->phantom_count); s++) {
                 uint32_t cond = phantom_shard_cond(s), race = phantom_shard_race(s);
@@ -4324,7 +4313,7 @@ int gt4_race_run_frame(gt4_race_run *r)
     ai_diff_apply(r); /* re-apply after a pit exit, respawn or race restart */
     r->frames++;
     fesetenv(&env);
-    return !missing;
+    return !gt4_phys_missing;
 }
 
 /* The physics frame (x, y, z up) to the render frame (x, y up, z) */
@@ -4467,9 +4456,9 @@ int gt4_race_run_finished(const gt4_race_run *r)
 }
 int gt4_race_run_license_result(const gt4_race_run *r, int32_t *state, uint32_t *time)
 {
-    if (!r || (GT4_U32(r->cond + CONDUCTOR_FIELD_SESSION_VTABLE) != GT4_LICENSE_SESSION_VT &&
-               GT4_U32(r->cond + CONDUCTOR_FIELD_SESSION_VTABLE) != GT4_TRAINING_SESSION_VT &&
-               GT4_U32(r->cond + CONDUCTOR_FIELD_SESSION_VTABLE) != GT4_MISSION_SESSION_VT))
+    if (!r || (GT4_U32(r->cond + CONDUCTOR_FIELD_SESSION_KIND) != GT4_SESSION_LICENSE &&
+               GT4_U32(r->cond + CONDUCTOR_FIELD_SESSION_KIND) != GT4_SESSION_TRAINING &&
+               GT4_U32(r->cond + CONDUCTOR_FIELD_SESSION_KIND) != GT4_SESSION_MISSION))
         return 0;
     uint32_t race = GT4_U32(r->cond);
     if (state)
@@ -4493,7 +4482,7 @@ float gt4_race_run_mass(const gt4_race_run *r, int i)
     float m;
     if (!car)
         return 0;
-    gt4_ram_read(r->ram, car + CAR_MASS_A, &m, 4);
+    gt4_mem_get(&m, car + CAR_MASS_A, 4);
     return m;
 }
 
@@ -4552,7 +4541,7 @@ int gt4_race_run_hud(const gt4_race_run *r, int i, gt4_race_hud *out)
     out->count_frames =
         out->start_frames + (int32_t)GT4_U32(r->cond + CONDUCTOR_FIELD_UNK_CBFC_U + i * 4u);
     out->start_seconds = (int32_t)GT4_U32(GT4_U32(r->cond) + 0xb8);
-    out->grid_slot = (int32_t)GT4_U32(entry_at[i] + 0x3444);
+    out->grid_slot = (int32_t)GT4_U32(entry_at[i] + ENTRY_GRID_SLOT);
     out->intro_elapsed = r->frames / 60.f;
     out->aspec_points = r->aspec_points;
     { /* func_0036CDF8: the meters' scales */
@@ -4578,7 +4567,7 @@ int gt4_race_run_hud(const gt4_race_run *r, int i, gt4_race_hud *out)
     /* 003D80A8: each tyre's colour by the car's wheel layout (00359538:
        D_00620478 + params+0x30 * 0x54, kind 0..3) from its wheel's
        condition (003446D8: car + wheel * 0xEC + 0x215) through 003677F8 */
-    int kind = GT4_U8(0x00620478u + GT4_U8(GT4C_U32(car_p, CAR_PARAMS) + 0x30) * 0x54u);
+    int kind = GT4_U8(GT4_TUNE(0x478) + GT4_U8(GT4C_U32(car_p, CAR_PARAMS) + 0x30) * 0x54u);
     /* 003D80A8 +0x10..0x58: black unless the race wears its tyres
        (00367D40: cond+4 +0x68 or +0x69) and the player's car is watched */
     int shown = (GT4_U8(r->cond + CONDUCTOR_FIELD_TYRE_STATE + 0x68) ||
@@ -4765,7 +4754,7 @@ int gt4_race_run_setup(const gt4_race_run *r, int i, uint8_t out[0x178])
 {
     if (!r || !out || i < 0 || i >= r->cars || i >= 6)
         return 0;
-    gt4_ram_read(r->ram, entry_at[i] + 0x20, out, 0x178);
+    gt4_mem_get(out, entry_at[i] + 0x20, 0x178);
     return 1;
 }
 
@@ -4883,36 +4872,28 @@ static void rating_keep(gt4_car_ratings *r, const car_rated *c)
 }
 
 /* func_001305A0 / func_00130540 with func_00364868 */
-static void rate_car(car_rated *c, const gt4_specdb_src *db)
+static void rate_car(car_rated *c, uint32_t m, const gt4_specdb_src *db)
 {
     uint64_t key = c->key;
     c->rating = 0;
     c->power = c->weight = 0;
-    gt4_mem_set(RATE_GAR, 0, 0x680);
-    gt4_mem_set(GARAGE_SCRATCH, 0, 0x680);
-    if (!gt4_garage_new(RATE_GAR, key, db, GARAGE_SCRATCH))
+    if (!rate_garage(m, key, db))
         return; /* func_004443A8 failed */
-    gt4_mem_set(RATE_WEAR, 0, 0x20);
-    GT4_U8(RATE_WEAR + 0x14) = 1;
     gt4_surface_bumps(0);
-    gt4_mem_set(RATE_REC, 0, 0x1800);
-    gt4_car_record(RATE_REC, RATE_GAR, 0, db);
-    gt4_orig_t0 = RATE_RACE;
-    gt4_orig_t1 = RATE_WEAR;
-    gt4_car_params(RATE_REC + 0x600, RATE_REC, 0, 0, RATE_RACE, RATE_WEAR, RATE_BUF);
-    c->rating = GT4_F32(RATE_REC + 0x600 + 0xfe0); /* func_00364F00 */
-    c->power = (int)gt4_engine_peak_power(RATE_REC + 0x600, RATE_WEAR);
-    c->weight = (int)GT4_F32(RATE_REC + 0x600 + PARAMS_MASS) - 70;
+    gt4_car_record(RATE_REC(m), RATE_GAR(m), 0, db);
+    rate_params(m);
+    c->rating = GT4_F32(RATE_REC(m) + 0x600 + 0xfe0); /* func_00364F00 */
+    c->power = (int)gt4_engine_peak_power(RATE_REC(m) + 0x600, RATE_WEAR(m));
+    c->weight = (int)GT4_F32(RATE_REC(m) + 0x600 + PARAMS_MASS) - 70;
 }
 
-/* the ratings' own memory: the executable's data from the disc, the
-   physics pointed at it until left */
+/* the ratings' own memory and the tables as the disc has them, in place of
+   the race's until left */
 typedef struct {
-    gt4_ram *ram, *old_mem;
-    float (*old_call)(uint32_t, uint32_t, uint32_t, float, float);
-    int old_headless;
-    uint32_t old_scratch, old_t0, old_t1;
+    uint32_t mem;
+    gt4_tables *kept;
     const gt4_specdb_src *old_db;
+    const char *old_missing;
     gt4_vol *vol;
     gt4_spec_tables *tables;
     gt4_specdb_src db;
@@ -4924,27 +4905,26 @@ static int rate_enter(const gt4_car_ratings *r, rate_env *e)
     char msg[160];
     const char *err = NULL;
     memset(e, 0, sizeof *e);
-    e->old_mem = gt4_phys_ram;
-    e->old_call = gt4_orig_call;
-    e->old_headless = gt4_phys_headless;
-    e->old_scratch = gt4_phys_scratch;
     e->old_db = gt4_phys_specdb;
-    e->old_t0 = gt4_orig_t0;
-    e->old_t1 = gt4_orig_t1;
-    e->ram = gt4_ram_new();
-    if (!e->ram)
+    e->old_missing = gt4_phys_missing;
+    gt4_phys_missing = NULL;
+    e->kept = gt4_tables_push();
+    e->mem = e->kept ? gt4_mem_new(RATE_SIZE) : 0;
+    if (!e->mem)
         return 0;
-    gt4_ram_use(e->ram);
-    gt4_orig_call = no_original;
-    gt4_phys_headless = 1;
-    gt4_phys_scratch = PHYS_SCRATCH;
-    e->vol = gt4_ram_load_core(e->ram, r->disc, msg, sizeof msg) ? gt4_vol_open(r->disc, &err) : NULL;
+    snprintf(msg, sizeof msg, "out of memory");
+    {
+        gt4_tables *t = malloc(sizeof *t);
+        if (t && gt4_tables_load(t, r->disc, msg, sizeof msg)) {
+            gt4_tables_use(t);
+            e->vol = gt4_vol_open(r->disc, &err);
+        }
+        free(t);
+    }
     if (!e->vol) {
         fprintf(stderr, "car ratings: %s\n", err ? err : msg);
         return 0;
     }
-    gt4_ram_map(e->ram, 0x00620000u, 0x5000u); /* walked by pointer, like the parameters */
-    gt4_ram_map(e->ram, RATE_REC, 0x1800);
     e->tables = gt4_spec_tables_open(e->vol, NULL);
     e->db.row = gt4_spec_tables_row;
     e->db.ctx = e->tables;
@@ -4958,25 +4938,16 @@ static int rate_enter(const gt4_car_ratings *r, rate_env *e)
 
 static void rate_leave(rate_env *e)
 {
-    if (!e->ram)
-        return;
     if (e->vol)
         fesetenv(&e->env);
     gt4_spec_tables_close(e->tables);
     gt4_vol_close(e->vol);
-    gt4_ram_free(e->ram);
-    e->ram = NULL;
-    gt4_ram_use(e->old_mem);
-    gt4_orig_call = e->old_call;
-    gt4_phys_headless = e->old_headless;
-    gt4_phys_scratch = e->old_scratch;
+    gt4_mem_free(e->mem);
+    e->mem = 0;
+    gt4_tables_pop(e->kept);
+    e->kept = NULL;
     gt4_phys_specdb = e->old_db;
-    gt4_orig_t0 = e->old_t0;
-    gt4_orig_t1 = e->old_t1;
-    if (missing) {
-        fprintf(stderr, "car ratings: original function 0x%08x needed\n", missing);
-        missing = 0;
-    }
+    gt4_phys_missing = e->old_missing;
 }
 
 static int rate_cars(gt4_car_ratings *r, const uint64_t *keys, int n, float *out, int *power,
@@ -5006,7 +4977,7 @@ static int rate_cars(gt4_car_ratings *r, const uint64_t *keys, int n, float *out
             }
         }
         c.key = keys[i];
-        rate_car(&c, &e.db);
+        rate_car(&c, e.mem, &e.db);
         rating_keep(r, &c);
         if (out)
             out[i] = c.rating;
@@ -5038,26 +5009,22 @@ int gt4_car_ratings_setup(gt4_car_ratings *r, const uint8_t setup[0x178], float 
         rate_leave(&e);
         return 0;
     }
-    gt4_mem_set(RATE_GAR, 0, 0x680);
-    gt4_mem_put(RATE_GAR, setup, 0x178);
-    gt4_mem_set(RATE_WEAR, 0, 0x20);
-    GT4_U8(RATE_WEAR + 0x14) = 1;
+    uint32_t m = e.mem;
+    gt4_mem_put(RATE_GAR(m), setup, 0x178);
+    GT4_U8(RATE_WEAR(m) + 0x14) = 1;
     gt4_surface_bumps(0);
-    gt4_mem_set(RATE_REC, 0, 0x1800);
     /* func_003F3B68 takes the career's settings (D_0069F780) where the
        port's record reads them (D_00620CD8) */
-    gt4_mem_get(settings, 0x620cd8, sizeof settings);
-    gt4_mem_copy(0x620cd8, 0x69f780, sizeof settings);
-    gt4_car_record(RATE_REC, RATE_GAR, 0, &e.db);
-    gt4_mem_put(0x620cd8, settings, sizeof settings);
-    gt4_orig_t0 = RATE_RACE;
-    gt4_orig_t1 = RATE_WEAR;
-    gt4_car_params(RATE_REC + 0x600, RATE_REC, 0, 0, RATE_RACE, RATE_WEAR, RATE_BUF);
+    gt4_mem_get(settings, GT4_TUNE(0xcd8), sizeof settings);
+    gt4_mem_copy(GT4_TUNE(0xcd8), GT4_FIXED(GT4_FIX_CAREER), sizeof settings);
+    gt4_car_record(RATE_REC(m), RATE_GAR(m), 0, &e.db);
+    gt4_mem_put(GT4_TUNE(0xcd8), settings, sizeof settings);
+    rate_params(m);
     if (power) {
-        uint32_t drive = RATE_REC + 0x834;
-        float p = gt4_engine_peak_power(RATE_REC + 0x600, RATE_WEAR), extra = 0;
+        uint32_t drive = RATE_REC(m) + 0x834;
+        float p = gt4_engine_peak_power(RATE_REC(m) + 0x600, RATE_WEAR(m)), extra = 0;
         if (GT4_U8(drive) == 7) {
-            float a = (float)GT4_U8(0x62045a), b = (float)GT4_U8(0x62045b);
+            float a = (float)GT4_U8(GT4_TUNE(0x45a)), b = (float)GT4_U8(GT4_TUNE(0x45b));
             extra = ((a + a) + b) / gt4_f32(0x3f3c49ba);
         } else if (GT4_U8(drive + 0x13) == 4)
             extra = gt4_f32(0x41598a02);
@@ -5090,42 +5057,6 @@ int gt4_car_ratings_get(gt4_car_ratings *r, const uint64_t *keys, int n, float *
 int gt4_car_ratings_spec(gt4_car_ratings *r, uint64_t key, int *power, int *weight)
 {
     return rate_cars(r, &key, 1, NULL, power, weight);
-}
-
-/* Tests: the whole guest memory from a PCSX2 capture (eeMemory.bin) in
-   place of the race's, so a frozen race shows the captured moment. */
-int gt4_race_run_restore(gt4_race_run *r, const char *path)
-{
-    FILE *f;
-    uint8_t chunk[GT4_PAGE_SIZE];
-    uint32_t at = 0;
-    if (!r || !path || !(f = fopen(path, "rb")))
-        return 0;
-    /* the capture is the whole memory: pages it leaves zero stay zero */
-    gt4_ram_reset(r->ram);
-    gt4_ram_drop_core(r->ram);
-    gt4_ram_use(r->ram);
-    for (; at < RAM_SIZE; at += GT4_PAGE_SIZE) {
-        int any = 0;
-        if (fread(chunk, 1, sizeof chunk, f) != sizeof chunk)
-            break;
-        for (size_t k = 0; k < sizeof chunk && !any; k++)
-            any = chunk[k] != 0;
-        if (any)
-            gt4_ram_write(r->ram, at, chunk, sizeof chunk);
-    }
-    fclose(f);
-    if (at != RAM_SIZE)
-        return 0;
-    /* the conductor where the capture has it: its session table at +0x10140 */
-    for (uint32_t a = 0x00100000u; a + 0x10144u <= RAM_SIZE; a += 16)
-        if (gt4_phys_tab[(a + 0x10140u) >> GT4_PAGE_SHIFT] &&
-            (GT4_U32(a + 0x10140u) == RACE_VT ||
-             GT4_U32(a + 0x10140u) == 0x00685890u)) { /* Arcade, Time Trial */
-            r->cond = a;
-            break;
-        }
-    return 1;
 }
 
 const gt4_course_gadgets *gt4_race_run_objects(const gt4_race_run *r)

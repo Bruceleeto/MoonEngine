@@ -1,13 +1,8 @@
 #ifndef MOON_LICENSE_SESSION_H
 #define MOON_LICENSE_SESSION_H
 #include <stdint.h>
-/* RaceLicense's conductor (vtable 00685A40). Guest addresses use car.h. */
-#define GT4_LICENSE_SESSION_VT 0x00685a40u
-/* 003ED298 +0x74: inherited licence conductor with training overrides. */
-#define GT4_TRAINING_SESSION_VT 0x00685f50u
-/* RaceMission's conductor (003BF6E8 +0x10140): the training's table with
-   its own entries at 0x08, 0xa0, 0xc0, 0x110 and 0x160..0x190 */
-#define GT4_MISSION_SESSION_VT 0x00685da0u
+/* The licence tests' conductor, which the training's and the mission's
+   (GT4_SESSION_LICENSE, _TRAINING, _MISSION) build on. */
 int gt4_license_finish_mode(uint32_t cond, int failure);
 int gt4_license_stop(uint32_t car, float *fraction);
 int gt4_license_wait(uint32_t cond, int advance);

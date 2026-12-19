@@ -4,7 +4,7 @@
 
 #define K(bits) gt4_f32(bits)
 
-#define WORLD_MODE 0x00845bf0u /* func_003F7C80 */
+#define WORLD_MODE GT4_WORK(0x1130) /* func_003F7C80 */
 
 /* func_003522B0: at walking pace a tyre holds the car with a small force
    shaped by the wheel spin and the wheel-frame velocity. */

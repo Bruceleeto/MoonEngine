@@ -58,7 +58,7 @@ static void bspec_ext(void *user, const char *path, float x, float y, float w, f
         uint32_t cond = gt4_race_run_conductor(g->run),
                  entries = GT4_U32(GT4_U32(GT4_U32(cond) + 0x60) + 8);
         for (int i = 0; i < gt4_race_run_cars(g->run); i++)
-            if ((int)GT4_U32(GT4_U32(entries + (uint32_t)i * 4) + 0x3444) == path[7] - 'A') {
+            if ((int)GT4_U32(GT4_U32(entries + (uint32_t)i * 4) + ENTRY_GRID_SLOT) == path[7] - 'A') {
                 race_view_draw_icon(g->view, i, x, y, w, h);
                 break;
             }
@@ -82,7 +82,7 @@ static void bspec_ext(void *user, const char *path, float x, float y, float w, f
         uint32_t cond = gt4_race_run_conductor(g->run),
                  entries = GT4_U32(GT4_U32(GT4_U32(cond) + 0x60) + 8);
         for (int i = 0; i < 6 && i < gt4_race_run_cars(g->run); i++)
-            letter[i] = (int)GT4_U32(GT4_U32(entries + (uint32_t)i * 4) + 0x3444);
+            letter[i] = (int)GT4_U32(GT4_U32(entries + (uint32_t)i * 4) + ENTRY_GRID_SLOT);
         race_hud_draw_map_cars(g->hud, g->bspec_hud, x + w * .5f, y + h * .5f, fminf(w, h), letter,
                                race_bspec_selected(g->bspec_ui), color[3] / 128.f);
     }
@@ -162,7 +162,7 @@ static void bspec_frame(race_game *g, double dt)
             continue;
         rank[i] = c.rank;
         k->index = i;
-        k->grid = (int)GT4_U32(entry + 0x3444);
+        k->grid = (int)GT4_U32(entry + ENTRY_GRID_SLOT);
         snprintf(k->name, sizeof k->name, "%s", g->names[i]);
         k->lap = c.lap;
         k->last_lap = c.last_lap;

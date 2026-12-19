@@ -1,11 +1,23 @@
 #include "phys.h"
 
-float (*gt4_orig_call)(uint32_t addr, uint32_t a0, uint32_t a1, float f12, float f13);
-uint32_t gt4_orig_v0;
-uint32_t gt4_orig_a2, gt4_orig_a3, gt4_orig_t0, gt4_orig_t1, gt4_orig_t2, gt4_orig_t3;
-float gt4_orig_f14, gt4_orig_f15;
-int gt4_phys_unverified;
-int gt4_phys_headless;
+#include <stdio.h>
+#include <stdlib.h>
+
+const char *gt4_phys_missing;
+void gt4_unsupported(const char *what)
+{
+    if (!gt4_phys_missing)
+        fprintf(stderr, "race: not supported: %s\n", what);
+    gt4_phys_missing = what;
+}
+
+#ifdef MOON_RAM_CHECK
+void gt4_ptr_bad(uint32_t addr, const void *at)
+{
+    fprintf(stderr, "physics: access to %08x from %p\n", addr, at);
+    abort();
+}
+#endif
 
 /* 00359568: narrow by bisection while the interval spans at least four
    points, then scan; an exact midpoint hit returns the stored y directly.

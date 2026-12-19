@@ -181,10 +181,10 @@ float gt4_slip_fold(float a, float *side)
     return pi - a;
 }
 
-#define WORLD_MODE 0x00845bf0u   /* func_003F7C80 */
-#define CAMBER_RANGE 0x00620764u /* degrees */
-#define CAMBER_FORCE 0x00620768u
-#define AVERAGE_SLIP 0x00623e52u /* byte: store the average slip of the front wheels */
+#define WORLD_MODE GT4_WORK(0x1130)   /* func_003F7C80 */
+#define CAMBER_RANGE GT4_TUNE(0x764) /* degrees */
+#define CAMBER_FORCE GT4_TUNE(0x768)
+#define AVERAGE_SLIP GT4_TUNE(0x3e52) /* byte: store the average slip of the front wheels */
 
 /* func_00352408: side force of each tyre from its slip (the angle between
    where the wheel points and where it moves), limited by the grip. */

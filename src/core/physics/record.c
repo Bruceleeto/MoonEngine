@@ -18,10 +18,9 @@
 #define RU16(r, o) ((uint32_t)((r)[o] | (r)[(o) + 1] << 8))
 
 #define K(bits) gt4_f32(bits)
-#define GAME_SETTINGS 0x00620cd8u
+#define GAME_SETTINGS GT4_TUNE(0xcd8)
 
 const gt4_specdb_src *gt4_phys_specdb;
-uint32_t gt4_phys_scratch;
 
 static uint64_t key_at(uint32_t gar, uint32_t off)
 {
@@ -570,7 +569,7 @@ static void ascc(uint32_t gar, uint32_t rec, const uint8_t *row)
     if (!GT4_U8(gar + 0x157))
         W8(rec + 0x1b8, GU8(rec + 0x1b8) & 0xf0); /* func_003F16C0 */
     if (!GT4_U8(gar + 0x159))                     /* func_003F16D0 */
-        W8(rec + 0x1b8, GU8(rec + 0x1b8) & (GT4_U8(0x006224a8u) ? 0xcf : 0x0f));
+        W8(rec + 0x1b8, GU8(rec + 0x1b8) & (GT4_U8(GT4_TUNE(0x24a8)) ? 0xcf : 0x0f));
 }
 
 /* func_00443040: traction control (TCSC) */
@@ -769,8 +768,8 @@ void gt4_car_record(uint32_t rec, uint32_t gar, uint32_t mode, const gt4_specdb_
         W8(rec + 0x112, 0);
     }
     if (kind == 2 && mode - 2 < 2) {
-        uint32_t a0 = GT4_U8(0x006224a0u), a1 = GT4_U8(0x006224a1u), a2 = GT4_U8(0x006224a2u),
-                 a3 = GT4_U8(0x006224a3u);
+        uint32_t a0 = GT4_U8(GT4_TUNE(0x24a0)), a1 = GT4_U8(GT4_TUNE(0x24a1)), a2 = GT4_U8(GT4_TUNE(0x24a2)),
+                 a3 = GT4_U8(GT4_TUNE(0x24a3));
         W8(rec + 0xa8, 3);
         W16(rec + 0x66, GU16(rec + 0x66) + a1);
         W16(rec + 0x7e, GU16(rec + 0x7e) + a1);
@@ -780,8 +779,8 @@ void gt4_car_record(uint32_t rec, uint32_t gar, uint32_t mode, const gt4_specdb_
         W16(rec + 0x9c, GU16(rec + 0x9c) + a0);
         W8(rec + 0x94, GU8(rec + 0x94) + a3);
         W8(rec + 0x95, GU8(rec + 0x95) + a3);
-        W8(rec + 0x58, GT4_U8(0x006224a4u));
-        W8(rec + 0x70, GT4_U8(0x006224a5u));
+        W8(rec + 0x58, GT4_U8(GT4_TUNE(0x24a4)));
+        W8(rec + 0x70, GT4_U8(GT4_TUNE(0x24a5)));
     }
     if (!GS16(rec + 0x12))
         W16(rec + 0x12, GS16(rec + 0x10) / 2);
@@ -794,13 +793,13 @@ void gt4_car_record(uint32_t rec, uint32_t gar, uint32_t mode, const gt4_specdb_
     /* default steering curves (D_006A4028/30: six speeds, six angles) */
     if (!GU8(rec + 0x182)) {
         W8(rec + 0x182, 6);
-        gt4_mem_copy(rec + 0x19c, 0x006a4028u, 6);
-        gt4_mem_copy(rec + 0x1a2, 0x006a4030u, 6);
+        gt4_mem_copy(rec + 0x19c, GT4_FIXED(GT4_FIX_TYRES), 6);
+        gt4_mem_copy(rec + 0x1a2, GT4_FIXED(GT4_FIX_TYRES + 0x8), 6);
     }
     if (!GU8(rec + 0x195)) {
         W8(rec + 0x181, 6);
-        gt4_mem_copy(rec + 0x190, 0x006a4028u, 6);
-        gt4_mem_copy(rec + 0x196, 0x006a4030u, 6);
+        gt4_mem_copy(rec + 0x190, GT4_FIXED(GT4_FIX_TYRES), 6);
+        gt4_mem_copy(rec + 0x196, GT4_FIXED(GT4_FIX_TYRES + 0x8), 6);
     }
     if (!GU8(rec + 0x1aa))
         W8(rec + 0x1aa, 0x8c);
@@ -843,8 +842,8 @@ void gt4_car_record(uint32_t rec, uint32_t gar, uint32_t mode, const gt4_specdb_
         if (!GU8(t + 0xc)) {
             W8(t + 0xc, 6);
             for (uint32_t k = 0; k < 6; k++) {
-                W8(t + 0x50 + k, GT4_U8(0x00622420u + k));
-                W8(t + 0x56 + k, GT4_U8(0x00622428u + k));
+                W8(t + 0x50 + k, GT4_U8(GT4_TUNE(0x2420) + k));
+                W8(t + 0x56 + k, GT4_U8(GT4_TUNE(0x2428) + k));
             }
         }
         for (uint32_t k = 0; k < 32; k++)

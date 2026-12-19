@@ -2226,32 +2226,6 @@ static int race_game_start_impl(race_game *g, const char *course, const char *ca
         }
         colors = prepared_colors;
     }
-    /* tests: a PCSX2 capture's moment, frozen (render comparisons) */
-    if (getenv("MOON_RACE_SNAPSHOT")) {
-        static char snap[MOON_CONDUCTOR_CARS][48];
-        static const char *snap_cars[MOON_CONDUCTOR_CARS];
-        uint8_t *idi;
-        size_t ni = 0;
-        if (!gt4_race_run_restore(g->run, getenv("MOON_RACE_SNAPSHOT")))
-            fprintf(stderr, "race: cannot read the capture %s\n", getenv("MOON_RACE_SNAPSHOT"));
-        /* the captured lineup (race+0x60: the entries, each garage's car key at +0x20) */
-        vol = gt4_vol_open(g->disc, &err);
-        idi = vol ? gt4_vol_read(vol, "/specdb/GT4_US2560/GENERIC_CAR.idi", &ni) : NULL;
-        for (int i = 0; i < MOON_CONDUCTOR_CARS && i <= nothers; i++) {
-            uint32_t race = GT4_U32(gt4_race_run_conductor(g->run)), ents = GT4_U32(race + 0x60);
-            const char *s =
-                i < (int)GT4_U32(ents)
-                    ? gt4_specdb_label_for_id(idi, ni, GT4_U32(GT4_U32(ents + 0x24 + i * 4) + 0x20))
-                    : NULL;
-            snprintf(snap[i], sizeof snap[i], "%s", s ? s : (i ? others[i - 1] : car));
-            snap_cars[i] = snap[i];
-        }
-        free(idi);
-        gt4_vol_close(vol);
-        car = snap_cars[0];
-        others = snap_cars + 1;
-        colors = NULL;
-    }
     if (getenv("MOON_RACE_AUTOPILOT"))
         gt4_car_take_over(player, 5); /* tests: the model drives the player's car too */
     if (g->split && getenv("MOON_RACE_AUTOPILOT_2P"))
@@ -4079,7 +4053,7 @@ static void race_camera_audio_update(race_game *g, double dt)
         g->inspect_seeded = 0;
     }
     if (!top && !freecam && (!g->inspect_on || !g->inspect_seeded)) {
-        g->start_cam_on = getenv("MOON_RACE_SNAPSHOT") ? 0 : start_camera(g);
+        g->start_cam_on = start_camera(g);
         if (g->replaying)
             g->cue = race_audio_music_cue(g->audio, &g->cue_passed); /* 0033D170, each frame */
         if (g->replaying)
@@ -4260,7 +4234,7 @@ static void pit_frame(race_game *g, double dt)
             s.mode = g->pit_mode_allowed;
             uint32_t options = GT4_U32(world + 0x6c);
             /* 0038AB98 +244 -> 003C12A8: original mode-change gate. */
-            if (options && options < 0x2000000 - 0x974)
+            if (options)
                 s.mode = GT4_U32(options + 0x970) != 0;
             if (i == 0 && g->last_prepared && g->last_desc.event_row && g->last_desc.owned_car[0]) {
                 s.owned_filter = 1;
@@ -4390,7 +4364,7 @@ static void publish_photo_poses(race_game *g)
            code that blends it is not found */
         race_view_set_ghost(g->view, 0, .55f);
         if (!g->ghost_hidden &&
-            (gt4_race_run_ghost_on(g->run) || getenv("MOON_RACE_SNAPSHOT")) &&
+            gt4_race_run_ghost_on(g->run) &&
             gt4_race_run_pose(g->run, 1, pos, rot, wheels)) {
             race_view_set_opponent(g->view, 0, pos, rot, wheels);
             update_wheel_motion(g, 1, rot);
@@ -4577,8 +4551,6 @@ void race_game_update(race_game *g, double dt)
     g->acc += dt;
     if (g->acc > 0.1 + dt)
         g->acc = 0.1 + dt;
-    if (getenv("MOON_RACE_SNAPSHOT"))
-        g->acc = 0; /* tests: the captured moment stays */
     int stepped = 0;
     while (g->acc >= STEP) {
         /* 0033C490 +10..34: an event-10 stop is consumed on the next
@@ -4765,7 +4737,7 @@ void race_game_update(race_game *g, double dt)
         publish_photo_poses(g);
     /* Snapshot/initialization has no physics tick to publish its camera. */
     if (!stepped &&
-        (!g->audio || getenv("MOON_RACE_SNAPSHOT") || (g->cinema.on && !g->cinema.seeded)))
+        (!g->audio || (g->cinema.on && !g->cinema.seeded)))
         race_camera_audio_update(g, camera_dt);
 }
 

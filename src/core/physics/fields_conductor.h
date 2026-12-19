@@ -75,8 +75,6 @@
 #define CONDUCTOR_FIELD_UNK_1003C 0x1003C         /* race_game_hud.inc: race_game_draw_hud */
 #define CONDUCTOR_FIELD_UNK_1003C_U 0x1003Cu      /* session.c: race_start */
 #define CONDUCTOR_FIELD_UNK_1003E 0x1003E         /* license_session.c: gt4_license_wait */
-#define CONDUCTOR_FIELD_SESSION_VTABLE 0x10140    /* session virtual table; phys.h gt4_session */
-#define CONDUCTOR_FIELD_SESSION_VTABLE_U 0x10140u /* session virtual table; phys.h gt4_session */
 
 #define CONDUCTOR_FIELD_PIT_LINE_POINT_COUNT_U                                                     \
     0xda5cu /* func_0034C750 conductor+0xDA5C: signed pit-line point count; zero disables pits */

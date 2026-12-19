@@ -70,7 +70,7 @@ static int32_t economy(uint32_t car)
 {
     uint8_t *car_p = gt4_car_host(car);
     float d = GT4C_F32(car_p, CAR_ECONOMY_DIST), fuel = GT4C_F32(car_p, CAR_ECONOMY_FUEL), v;
-    uint32_t unit = GT4_U32(0x6244e8);
+    uint32_t unit = GT4_U32(GT4_TUNE(0x44e8));
     if (unit == 1)
         fuel = fuel * K(0x3e874251u);
     else if (unit == 2)
@@ -162,7 +162,7 @@ void gt4_license_finish(uint32_t c, uint32_t car, uint32_t elapsed)
             uint32_t target = GT4_U8(c + 0xf85d);
             if (passed && target) {
                 int32_t delta = economy(car) - (int32_t)target;
-                if (GT4_U32(0x6244e8) == 3)
+                if (GT4_U32(GT4_TUNE(0x44e8)) == 3)
                     delta = -delta;
                 if (delta < 0) {
                     passed = 0;

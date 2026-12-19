@@ -1,10 +1,7 @@
-/* The race session: the object the conductor is (its virtual table at
-   conductor+0x10140), which says how the race runs: laps, checkpoints,
-   where and how each car starts, the rules. Each kind of race is a class
-   of its own. Native methods for the supported session tables are
-   dispatched here. Unsupported entries use gt4_orig_call: gameplay
-   reports them through no_original; only oracle tests can execute the
-   original through that bridge. */
+/* The race session: the object the conductor is, which says how the race
+   runs: laps, checkpoints, where and how each car starts, the rules. Each
+   kind of race (GT4_SESSION_*) is a class of its own; gt4_session calls
+   their methods by number. */
 #include <fenv.h>
 #include "fields_conductor.h"
 #include "car.h"
@@ -13,13 +10,12 @@
 #include <string.h>
 
 #define K(bits) gt4_f32(bits)
-#define SESSION_VT 0x10140u
-#define TIME_TRIAL_VT 0x00685890u /* the Time Trial session's table */
-#define RACE_VT 0x00679ce8u       /* a race against other cars (Arcade) */
-#define PRACTICE_VT                                                                                \
-    0x006856e0u /* DynamicsConductorFreePractice (ctor 003F4EB8): GT Mode's Practice */
 
-int gt4_session_orig;
+static uint32_t session_kind(uint32_t cond)
+{
+    return GT4_U32(cond + CONDUCTOR_FIELD_SESSION_KIND);
+}
+
 gt4_tt_ghost_fn gt4_tt_ghost;
 void *gt4_tt_ghost_ctx;
 static uint32_t event_rest; /* the start/lap events' t2 and f12 (laps.c) */
@@ -106,7 +102,7 @@ static uint32_t course_ai_settings(uint32_t cond, uint32_t mode)
     uint32_t v = GT4_U32(course_of(cond) + 0xa0);
     if (v)
         return v;
-    return 0x00623dc0u + (mode == 2 || mode == 3 ? 64u : 0u);
+    return GT4_TUNE(0x3dc0) + (mode == 2 || mode == 3 ? 64u : 0u);
 }
 
 /* func_0034C338: the laps (virtual +0x130) are at least one and less than
@@ -141,8 +137,8 @@ static void start_hold(uint32_t cond, uint32_t i, uint32_t a2, uint32_t a3, uint
 {
     uint32_t race = GT4_U32(cond), entry = GT4_U32(GT4_U32(GT4_U32(race + 0x60) + 8) + i * 4), p;
     GT4_U32(a2) = 0;
-    GT4_U32(a3) = GT4_U32(entry + 0x3448);
-    p = GT4_U32(entry + 0x343c);
+    GT4_U32(a3) = GT4_U32(entry + ENTRY_MANUAL);
+    p = GT4_U32(entry + ENTRY_PROFILE);
     if (!GT4_U32(p + 0x1cc))
         GT4_U32(t0) = 2;
     else if (GT4_U32(race + 0xe0) && GT4_U32(p + 0x1d0))
@@ -231,7 +227,7 @@ static float car_distance(uint32_t cond, uint32_t car)
     uint8_t *b_p = (uint8_t *)gt4_ptr(b);
     float p[3];
     if ((int8_t)GT4C_U8(b_p, CAR_BLOCK_DRIVING_CONTROL_MODE) == 4) {
-        uint32_t t = 0x00622020u + GT4C_U8(b_p, CAR_BLOCK_PLAYER) * 12u;
+        uint32_t t = GT4_TUNE(0x2020) + GT4C_U8(b_p, CAR_BLOCK_PLAYER) * 12u;
         p[0] = GT4_F32(t);
         p[1] = GT4_F32(t + 8);
         p[2] = -GT4_F32(t + 4);
@@ -384,24 +380,10 @@ static void race_positions(uint32_t cond)
 }
 
 /* func_00357E80: the race clocks (+0xF89C always, +0xF898 unless stopped
-   at +0xCBE4; 50 a frame, up to 0x405F7DFD), and the lap records at the
-   start of a held race */
+   at +0xCBE4; 50 a frame, up to 0x405F7DFD) */
 static void race_clock(uint32_t cond)
 {
     uint32_t race = GT4_U32(cond), cap = 0x405f7dfdu, v;
-    if (GT4_U32(race + 0xbc) == 1 && gt4_session(cond, 0x38, 0, 0, 0, 0, 0, NULL) &&
-        GT4_U32(race + 0xe4)) {
-        for (uint32_t i = 0; (int32_t)i < (int32_t)GT4_U32(cond + CONDUCTOR_FIELD_CAR_COUNT_U);
-             i++) {
-            uint32_t car = car_at(cond, i);
-            uint8_t *car_p = gt4_car_host(car);
-            if (!gt4_phys_headless && gt4_car_records_times(car)) {
-                gt4_orig_a2 = 0;
-                gt4_orig_f14 = GT4C_F32(car_p, CAR_FIELD_COURSE_DISTANCE);
-                gt4_orig_call(0x00359b60u, car, 0, 1.0f, 0);
-            }
-        }
-    }
     if ((int32_t)GT4_U32(race + 0xbc) > 0)
         return; /* func_0034C210 */
     v = GT4_U32(cond + CONDUCTOR_FIELD_RUNNING_CLOCK_U) + 50;
@@ -502,18 +484,18 @@ static void race_order_reset(uint32_t cond)
     }
 }
 
-#define SET_B(o) ((float)(int32_t)GT4_U8(0x00622110u + (o)))
+#define SET_B(o) ((float)(int32_t)GT4_U8(GT4_TUNE(0x2110) + (o)))
 
 /* func_0035E968: a few driving settings as floats (D_006208B8). */
 static void drive_tables_a(void)
 {
     const float ten = K(0x41200000u), deg = K(0x3c8efa34u);
-    GT4_F32(0x006208b8u + 0x14) = SET_B(0xe9) * deg;
-    GT4_F32(0x006208b8u + 0x08) = SET_B(0xe6) * ten;
-    GT4_F32(0x006208b8u + 0x00) = SET_B(0xe4) * ten;
-    GT4_F32(0x006208b8u + 0x04) = SET_B(0xe5) * ten;
-    GT4_F32(0x006208b8u + 0x0c) = SET_B(0xe7) * deg;
-    GT4_F32(0x006208b8u + 0x10) = SET_B(0xe8) * deg;
+    GT4_F32(GT4_TUNE(0x8b8) + 0x14) = SET_B(0xe9) * deg;
+    GT4_F32(GT4_TUNE(0x8b8) + 0x08) = SET_B(0xe6) * ten;
+    GT4_F32(GT4_TUNE(0x8b8) + 0x00) = SET_B(0xe4) * ten;
+    GT4_F32(GT4_TUNE(0x8b8) + 0x04) = SET_B(0xe5) * ten;
+    GT4_F32(GT4_TUNE(0x8b8) + 0x0c) = SET_B(0xe7) * deg;
+    GT4_F32(GT4_TUNE(0x8b8) + 0x10) = SET_B(0xe8) * deg;
 }
 
 /* func_0035EA08: D_00843988 and D_008439A0 (three each of two bytes). */
@@ -521,10 +503,10 @@ static void drive_tables_b(void)
 {
     float a = SET_B(0xdc), b = SET_B(0xdd), c = SET_B(0xde), d = SET_B(0xdf);
     for (uint32_t k = 0; k < 3; k++) {
-        GT4_F32(0x00843988u + k * 4) = a;
-        GT4_F32(0x00843994u + k * 4) = b;
-        GT4_F32(0x008439a0u + k * 4) = c;
-        GT4_F32(0x008439acu + k * 4) = d;
+        GT4_F32(GT4_WORK(0x488) + k * 4) = a;
+        GT4_F32(GT4_WORK(0x494) + k * 4) = b;
+        GT4_F32(GT4_WORK(0x4a0) + k * 4) = c;
+        GT4_F32(GT4_WORK(0x4ac) + k * 4) = d;
     }
     drive_tables_a();
 }
@@ -536,7 +518,7 @@ static void drive_tables(uint32_t cond)
 {
     uint32_t lvl = GT4_U8(cond + CONDUCTOR_FIELD_COURSE_MODE_U), r; /* func_0034C968 */
     int row = 0;
-    const uint32_t A = 0x00843928u, C = 0x00843958u, D = 0x006208d0u;
+    const uint32_t A = GT4_WORK(0x428), C = GT4_WORK(0x458), D = GT4_TUNE(0x8d0);
     drive_tables_b();
     if (lvl == 0xff)
         lvl = 0;
@@ -568,7 +550,7 @@ static void drive_tables(uint32_t cond)
     GT4_F32(C + 0x28) = RB(0xf6);
     GT4_F32(C + 0x2c) = RB(0xf7);
     GT4_F32(C + 0x20) = RB(0xf4);
-    if (!GT4_U8(0x00622110u + r + 0xee)) {
+    if (!GT4_U8(GT4_TUNE(0x2110) + r + 0xee)) {
         GT4_F32(A + 0x20) = RB(0xee) + K(0x41f00000u);
         GT4_F32(C + 0x20) = RB(0xf4) + K(0x41200000u);
     }
@@ -591,7 +573,7 @@ static void practice_order_reset(uint32_t cond)
     for (uint32_t k = 0; k < 6; k++)
         GT4_U32(cond + CONDUCTOR_FIELD_POSITION_ORDER_U + k * 4) = 0xffffffffu;
     for (uint32_t i = 0; (int32_t)i < (int32_t)GT4_U32(cond + CONDUCTOR_FIELD_CAR_COUNT_U); i++) {
-        uint32_t slot = GT4_U32(GT4_U32(GT4_U32(GT4_U32(race + 0x60) + 8) + i * 4) + 0x3444);
+        uint32_t slot = GT4_U32(GT4_U32(GT4_U32(GT4_U32(race + 0x60) + 8) + i * 4) + ENTRY_GRID_SLOT);
         GT4_U8(car_at(cond, i) + 0x5b3) = (uint8_t)(slot + 1);
         GT4_U32(cond + CONDUCTOR_FIELD_POSITION_ORDER_U + slot * 4) = i;
     }
@@ -639,7 +621,7 @@ static void after_cars(uint32_t cond, const gt4_specdb_src *db)
 {
     uint32_t race = GT4_U32(cond), world = GT4_U32(race + 0x84);
     gt4_pit_tyres(cond, db);                         /* func_0035C4D8 */
-    if (GT4_U32(cond + SESSION_VT) == PRACTICE_VT) { /* the table's 0x10 and 0x18 */
+    if (session_kind(cond) == GT4_SESSION_PRACTICE) { /* the table's 0x10 and 0x18 */
         practice_order_reset(cond);
         practice_positions(cond);
     } else {
@@ -663,7 +645,7 @@ static void after_cars(uint32_t cond, const gt4_specdb_src *db)
     GT4_U8(race + 0x88 + 0x14) = 0;
     if (!GT4_U32(world + 0xcc8)) { /* func_0035F630 */
         drive_tables(cond);
-        GT4_U32(0x006208b0u) = 0;
+        GT4_U32(GT4_TUNE(0x8b0)) = 0;
     }
 }
 
@@ -684,17 +666,10 @@ void gt4_tt_after_cars(uint32_t cond, const gt4_specdb_src *db)
     after_cars(cond, db);
     lap_limits(cond);
     if (!GT4_U8(cond + CONDUCTOR_FIELD_DRIVING_MODE_U)) {
-        uint32_t t = GT4_U32(world + 0x64) + 0x240, rec, best;
-        if (GT4_U32(t + 4) == 0x003ea970u) { /* func_003EA8C8: the records object */
-            rec = GT4_U32(world + 0x10000u - 0xfacu) || GT4_U32(GT4_U32(world + 0x6c) + 0xe0)
-                      ? world + 0xe84cu
-                      : world + 0xe48cu;
-        } else {
-            rec = gt4_vcall(world, 0x64, 0x240, 0x100, 0, 0);
-        }
-        rec = GT4_U32(rec + 0x144);
-        best = GT4_U32(rec + 4) ? GT4_U32(rec + 0x60) : 0; /* func_00346A28 */
-        if (!GT4_U32(best + 0x10))
+        /* func_003EA8C8: the records object's best lap, when there is one */
+        uint32_t rec = GT4_U32(world + WORLD_RECORDS + 0x144),
+                 best = rec && GT4_U32(rec + 4) ? GT4_U32(rec + 0x60) : 0; /* func_00346A28 */
+        if (best && !GT4_U32(best + 0x10))
             GT4_U32(best + 0x10) = 0x157529ffu;
     }
     if (GT4_U32(cond + CONDUCTOR_FIELD_CAR_COUNT_U) == 2)
@@ -749,28 +724,19 @@ static int time_trial(uint32_t cond, uint32_t off, uint32_t a1, uint32_t a2, uin
         race_clock(cond);
         return 1; /* func_00357E80 */
     case 0xc8:
-        return gt4_phys_headless; /* func_003F59A0: the command into the replay */
-    /* headless: without the presentation's part (events, ghost, records) */
+        return 1; /* func_003F59A0: the command into the replay */
     case 0x98:
-        return gt4_phys_headless; /* func_003F5780 */
+        return 1; /* func_003F5780 */
     case 0xa0:
-        if (!gt4_phys_headless)
-            return 0;
         tt_start(cond, a1, a2);
         return 1;
     case 0xa8:
-        if (!gt4_phys_headless)
-            return 0;
         tt_lap(cond, a1, a2, t0, t1);
         return 1;
     case 0xb8:
-        if (!gt4_phys_headless)
-            return 0;
         *v0 = tt_finish(cond, a1, t0, t1);
         return 1;
     case 0x70: /* func_003F5EB0 */
-        if (!gt4_phys_headless)
-            return 0;
         {
             uint32_t car = car_at(cond, 0);
             uint8_t *car_p = gt4_car_host(car);
@@ -1009,16 +975,6 @@ static uint32_t race_catch_up(uint32_t cond, uint32_t b)
     return world_is_arcade(r) ? catch_up_setting(b, GT4_U32(r + 8)) : 1;
 }
 
-/* func_003C0E78: whether the race is a replay (the world's virtual
-   +0x298; 0 for the race worlds seen so far) */
-static int race_replay(uint32_t race)
-{
-    uint32_t world = GT4_U32(race + 0x84);
-    if (!world)
-        return 0;
-    return gt4_vcall(world, 0x64, 0x298, 0, 0, 0) != 0;
-}
-
 /* func_0034CE48 (the Arcade's method 0xE8, through func_00347838): how
    car i is held at the start (t0): a player's car 0, or 2 in race mode 4,
    or 1 when the world says so (func_003F1760); another's 2, or 4 in a
@@ -1026,7 +982,7 @@ static int race_replay(uint32_t race)
 static void race_hold(uint32_t cond, uint32_t i, uint32_t a2, uint32_t a3, uint32_t t0, uint32_t t1)
 {
     uint32_t race = GT4_U32(cond), entry = GT4_U32(GT4_U32(GT4_U32(race + 0x60) + 8) + i * 4);
-    if (GT4_U32(GT4_U32(entry + 0x343c) + 0x1cc)) {
+    if (GT4_U32(GT4_U32(entry + ENTRY_PROFILE) + 0x1cc)) {
         GT4_U32(t0) = 0;
         if (GT4_U8(cond + CONDUCTOR_FIELD_DRIVING_MODE_U) == 4)
             GT4_U32(t0) = 2;
@@ -1037,11 +993,9 @@ static void race_hold(uint32_t cond, uint32_t i, uint32_t a2, uint32_t a3, uint3
         }
     } else {
         GT4_U32(t0) = 2;
-        if (race_replay(race))
-            GT4_U32(t0) = 4;
     }
     GT4_U32(a2) = 0;
-    GT4_U32(a3) = GT4_U32(t0) < 2 ? GT4_U32(entry + 0x3448) : 0;
+    GT4_U32(a3) = GT4_U32(t0) < 2 ? GT4_U32(entry + ENTRY_MANUAL) : 0;
     GT4_U32(t1) = 0;
 }
 
@@ -1084,7 +1038,7 @@ static void race_start_at(uint32_t cond, uint32_t i, uint32_t a2, uint32_t a3, u
         return;
     entry = GT4_U32(GT4_U32(GT4_U32(race + 0x60) + 8) + i * 4);
     back +=
-        (int32_t)(GT4_U32(cond + CONDUCTOR_FIELD_CAR_COUNT_U) - GT4_U32(entry + 0x3444) - 1u) * gap;
+        (int32_t)(GT4_U32(cond + CONDUCTOR_FIELD_CAR_COUNT_U) - GT4_U32(entry + ENTRY_GRID_SLOT) - 1u) * gap;
     GT4_U32(a2) = back >= 0 ? 1 : 2;
     GT4_U32(a3) = (uint32_t)back;
     GT4_U32(t0) = (uint32_t)speed;
@@ -1140,8 +1094,7 @@ static uint32_t race_finish_line(uint32_t cond, uint32_t i, uint32_t lap, uint32
 static int race(uint32_t cond, uint32_t off, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t t0,
                 uint32_t t1, uint32_t t2, uint32_t *v0, float *f0)
 {
-    uint32_t e = GT4_U32(cond + SESSION_VT) + off,
-             self = cond + (uint32_t)(int32_t)(int16_t)GT4_U16(e);
+    uint32_t self = cond;
     switch (off) {
     case 0x30:
     case 0x80:
@@ -1304,7 +1257,6 @@ static int battle(uint32_t c, uint32_t off, uint32_t a1, uint32_t a2, uint32_t a
    1000 m, 0 / 3 the top speed (003F6A38: its count of marks); its marks
    D_00622490: 400, 1000, 6845 m (-1 past them). No laps counted; at the
    end each car's top speed (car +0x6CC) is kept and shown. */
-#define MACHINE_TEST_VT 0x00685bf0u
 static int machine_kind(uint32_t c)
 {
     int32_t l = (int32_t)GT4_U32(GT4_U32(c));
@@ -1347,10 +1299,10 @@ static void machine_top_speed(uint32_t c, uint32_t i, float speed)
     if (GT4_U8(b + CAR_BLOCK_VIBRATION_ON) || GT4_U8(b + CAR_BLOCK_UNK_632))
         return;
     if (!(GT4_U8(c + CONDUCTOR_FIELD_DRIVING_MODE_U) || GT4_U32(r + 0xec) || GT4_U32(r + 0xdc)))
-        GT4_F32(GT4_U32(GT4_U32(GT4_U32(r + 0x60) + 8) + i * 4) + 0x3464) = speed;
+        GT4_F32(GT4_U32(GT4_U32(GT4_U32(r + 0x60) + 8) + i * 4) + ENTRY_TOP_SPEED) = speed;
     if (GT4_U32(r + 0xdc))
         return;
-    uint32_t unit = GT4_U32(0x006244d8u);
+    uint32_t unit = GT4_U32(GT4_TUNE(0x44d8));
     float v = speed; /* 00472940 */
     if (unit == 0)
         v = speed * K(0x40666666u);
@@ -1784,13 +1736,13 @@ static int license(uint32_t c, uint32_t off, uint32_t a1, uint32_t a2, uint32_t 
 uint32_t gt4_session_x(uint32_t cond, uint32_t off, uint32_t a1, uint32_t a2, uint32_t a3,
                        uint32_t t0, uint32_t t1, uint32_t t2, float f12, float *f0)
 {
-    uint32_t e = GT4_U32(cond + SESSION_VT) + off, v0 = 0;
+    uint32_t v0 = 0;
     float f = 0;
     /* 00685F50: RaceTraining inherits the licence conductor. Route its
        distinct virtual methods to the existing native implementations;
        no dynamics arithmetic or car parameters are changed. */
     /* 00685DA0: RaceMission's conductor, the training's but for these */
-    if (!gt4_session_orig && GT4_U32(cond + SESSION_VT) == GT4_MISSION_SESSION_VT) {
+    if (session_kind(cond) == GT4_SESSION_MISSION) {
         int routed = 1;
         switch (off) {
         case 0x08:
@@ -1835,8 +1787,8 @@ uint32_t gt4_session_x(uint32_t cond, uint32_t off, uint32_t a1, uint32_t a2, ui
             return v0;
         }
     }
-    if (!gt4_session_orig && (GT4_U32(cond + SESSION_VT) == GT4_TRAINING_SESSION_VT ||
-                              GT4_U32(cond + SESSION_VT) == GT4_MISSION_SESSION_VT)) {
+    if ((session_kind(cond) == GT4_SESSION_TRAINING ||
+                              session_kind(cond) == GT4_SESSION_MISSION)) {
         int routed = 1;
         switch (off) {
         case 0x08:
@@ -1876,9 +1828,9 @@ uint32_t gt4_session_x(uint32_t cond, uint32_t off, uint32_t a1, uint32_t a2, ui
             return v0;
         }
     }
-    if (!gt4_session_orig && (GT4_U32(cond + SESSION_VT) == GT4_LICENSE_SESSION_VT ||
-                              GT4_U32(cond + SESSION_VT) == GT4_TRAINING_SESSION_VT ||
-                              GT4_U32(cond + SESSION_VT) == GT4_MISSION_SESSION_VT)) {
+    if ((session_kind(cond) == GT4_SESSION_LICENSE ||
+                              session_kind(cond) == GT4_SESSION_TRAINING ||
+                              session_kind(cond) == GT4_SESSION_MISSION)) {
         if (off == 0x190) {
             gt4_license_collision(cond, a1, a2, a3, f12);
             if (f0)
@@ -1891,10 +1843,10 @@ uint32_t gt4_session_x(uint32_t cond, uint32_t off, uint32_t a1, uint32_t a2, ui
             return v0;
         }
     }
-    if (!gt4_session_orig && off == 0x190 &&
-        (GT4_U32(cond + SESSION_VT) == TIME_TRIAL_VT || GT4_U32(cond + SESSION_VT) == RACE_VT ||
-         GT4_U32(cond + SESSION_VT) == 0x00679988u || GT4_U32(cond + SESSION_VT) == PRACTICE_VT ||
-         GT4_U32(cond + SESSION_VT) == MACHINE_TEST_VT)) {
+    if (off == 0x190 &&
+        (session_kind(cond) == GT4_SESSION_TIME_TRIAL || session_kind(cond) == GT4_SESSION_RACE ||
+         session_kind(cond) == GT4_SESSION_BATTLE || session_kind(cond) == GT4_SESSION_PRACTICE ||
+         session_kind(cond) == GT4_SESSION_MACHINE_TEST)) {
         penalty(cond, a1, a2, a3, f12);
         if (f0)
             *f0 = 0;
@@ -1904,45 +1856,41 @@ uint32_t gt4_session_x(uint32_t cond, uint32_t off, uint32_t a1, uint32_t a2, ui
         event_rest = off == 0xa0 ? a3 : t2;
         event_frac = f12;
     }
-    if (!gt4_session_orig && GT4_U32(cond + SESSION_VT) == TIME_TRIAL_VT &&
+    if (session_kind(cond) == GT4_SESSION_TIME_TRIAL &&
         time_trial(cond, off, a1, a2, a3, t0, t1, &v0, &f)) {
         if (f0)
             *f0 = f;
         return v0;
     }
-    if (!gt4_session_orig && GT4_U32(cond + SESSION_VT) == RACE_VT &&
+    if (session_kind(cond) == GT4_SESSION_RACE &&
         race(cond, off, a1, a2, a3, t0, t1, t2, &v0, &f)) {
         if (f0)
             *f0 = f;
         return v0;
     }
-    if (!gt4_session_orig && GT4_U32(cond + SESSION_VT) == 0x00679988u &&
+    if (session_kind(cond) == GT4_SESSION_BATTLE &&
         battle(cond, off, a1, a2, a3, t0, t1, t2, &v0, &f)) {
         if (f0)
             *f0 = f;
         return v0;
     }
-    if (!gt4_session_orig && GT4_U32(cond + SESSION_VT) == PRACTICE_VT &&
+    if (session_kind(cond) == GT4_SESSION_PRACTICE &&
         practice(cond, off, a1, a2, a3, t0, t1, t2, &v0, &f)) {
         if (f0)
             *f0 = f;
         return v0;
     }
-    if (!gt4_session_orig && GT4_U32(cond + SESSION_VT) == MACHINE_TEST_VT &&
+    if (session_kind(cond) == GT4_SESSION_MACHINE_TEST &&
         machine(cond, off, a1, a2, a3, t0, t1, t2, &v0, &f)) {
         if (f0)
             *f0 = f;
         return v0;
     }
-    gt4_orig_a2 = a2;
-    gt4_orig_a3 = a3;
-    gt4_orig_t0 = t0;
-    gt4_orig_t1 = t1;
-    gt4_orig_t2 = t2;
-    f = gt4_orig_call(GT4_U32(e + 4), cond + (uint32_t)(int32_t)(int16_t)GT4_U16(e), a1, f12, 0);
+    if (off != 0x198)
+        gt4_unsupported("session method");
     if (f0)
         *f0 = f;
-    return gt4_orig_v0;
+    return v0;
 }
 
 uint32_t gt4_session(uint32_t cond, uint32_t off, uint32_t a1, uint32_t a2, uint32_t a3,
@@ -1960,7 +1908,7 @@ float gt4_course_checkpoint(uint32_t course, uint32_t k)
 
 /* ---- the race's start (the Time Trial's method 0xD0) ---- */
 
-#define PB(o) ((float)(int32_t)GT4_U8(0x00620cd8u + (o)))
+#define PB(o) ((float)(int32_t)GT4_U8(GT4_TUNE(0xcd8) + (o)))
 
 static float d0_div(float a, float b)
 {
@@ -1986,32 +1934,32 @@ static void curve_set(uint32_t c, uint32_t n, uint32_t xs, uint32_t ys)
 static void view_settings(void)
 {
     float n = PB(0);
-    GT4_F32(0x00622308u) = n * K(0x3dccccccu);
-    if (GT4_U8(0x00620cd8u)) {
-        GT4_F32(0x00622310u) = PB(2) / n;
-        GT4_F32(0x0062230cu) = PB(1) / n;
+    GT4_F32(GT4_TUNE(0x2308)) = n * K(0x3dccccccu);
+    if (GT4_U8(GT4_TUNE(0xcd8))) {
+        GT4_F32(GT4_TUNE(0x2310)) = PB(2) / n;
+        GT4_F32(GT4_TUNE(0x230c)) = PB(1) / n;
     } else {
-        GT4_U32(0x0062230cu) = 0;
-        GT4_U32(0x00622310u) = 0;
+        GT4_U32(GT4_TUNE(0x230c)) = 0;
+        GT4_U32(GT4_TUNE(0x2310)) = 0;
     }
-    GT4_F32(0x00622314u) = GT4_U8(0x00620cd8u + 5) ? K(0x41200000u) / PB(5) : K(0x3f800000u);
-    GT4_F32(0x00622318u) = GT4_U8(0x00620cd8u + 6) ? K(0x41200000u) / PB(6) : K(0x3e800000u);
+    GT4_F32(GT4_TUNE(0x2314)) = GT4_U8(GT4_TUNE(0xcd8) + 5) ? K(0x41200000u) / PB(5) : K(0x3f800000u);
+    GT4_F32(GT4_TUNE(0x2318)) = GT4_U8(GT4_TUNE(0xcd8) + 6) ? K(0x41200000u) / PB(6) : K(0x3e800000u);
 }
 
 /* func_0035F808: the surfaces' bumps (D_00620938: the curve of speeds and
    heights, then per surface a wave length, height and two kinds). */
 void gt4_surface_bumps(uint32_t cond)
 {
-    const uint32_t B = 0x00620938u, Q = 0x00620cdcu;
-    uint32_t n = GT4_U8(0x00620cd8u + 0xb), lvl;
+    const uint32_t B = GT4_TUNE(0x938), Q = GT4_TUNE(0xcdc);
+    uint32_t n = GT4_U8(GT4_TUNE(0xcd8) + 0xb), lvl;
     view_settings();
     for (uint32_t k = 0; k < n; k++) {
         GT4_F32(B + 0xc + k * 4) =
-            (float)(int32_t)(GT4_U8(0x00620cd8u + 0xc + k) * 2) * K(0x3e8e38e3u);
+            (float)(int32_t)(GT4_U8(GT4_TUNE(0xcd8) + 0xc + k) * 2) * K(0x3e8e38e3u);
         GT4_F32(B + 0x2c + k * 4) = PB(0x14 + k) * K(0x3a83126eu);
     }
     curve_set(B, n, B + 0xc, B + 0x2c);
-    lvl = GT4_U8(cond + CONDUCTOR_FIELD_COURSE_MODE_U);
+    lvl = cond ? GT4_U8(cond + CONDUCTOR_FIELD_COURSE_MODE_U) : 0; /* 0: a car rated by itself */
     for (uint32_t s = 0; s < 0x18; s++) {
         uint32_t i = s;
         if (lvl == 3)
@@ -2030,11 +1978,11 @@ void gt4_surface_bumps(uint32_t cond)
 /* func_003F7BE0: the wheel's centring (D_00845BF0). */
 static void centring_settings(void)
 {
-    const uint32_t D = 0x00845bf0u;
-    GT4_U32(D) = GT4_U8(0x00620cd8u + 0xed);
-    GT4_U32(D + 4) = GT4_U8(0x00620cd8u + 0xee);
+    const uint32_t D = GT4_WORK(0x1130);
+    GT4_U32(D) = GT4_U8(GT4_TUNE(0xcd8) + 0xed);
+    GT4_U32(D + 4) = GT4_U8(GT4_TUNE(0xcd8) + 0xee);
     for (uint32_t k = 0; k < 2; k++) {
-        if (!GT4_U8(0x00620cd8u + 0xef + k))
+        if (!GT4_U8(GT4_TUNE(0xcd8) + 0xef + k))
             GT4_U32(D) = 0;
         GT4_F32(D + 8 + k * 4) = PB(0xef + k) * K(0x3ae4c385u);
         GT4_F32(D + 0x18 + k * 4) = PB(0xf3 + k);
@@ -2071,7 +2019,7 @@ static void slip_curves(uint32_t t, uint32_t src, int32_t a, int32_t b)
 static void shift_rows(void)
 {
     for (uint32_t r = 0; r < 5; r++) {
-        uint32_t s = 0x00622240u + r * 8, d = 0x00622268u + r * 0x20;
+        uint32_t s = GT4_TUNE(0x2240) + r * 8, d = GT4_TUNE(0x2268) + r * 0x20;
         GT4_U8(d) = GT4_U8(s);
         GT4_F32(d + 4) = (float)(int32_t)GT4_U8(s + 1) * K(0x3a83126eu);
         GT4_F32(d + 8) = (float)(int32_t)GT4_U8(s + 2) / K(0x42c80000u);
@@ -2089,13 +2037,15 @@ static void course_surfaces(uint32_t cond)
 {
     uint32_t t0 = GT4_U32(GT4_U32(GT4_U32(cond + CONDUCTOR_FIELD_COURSE_U) + 4) + 0x80),
              lvl = GT4_U8(cond + CONDUCTOR_FIELD_COURSE_MODE_U);
+    if (!t0)
+        return;
     for (uint32_t s = 0; s < 11; s++) {
         uint32_t i = s, row, e = t0 + s * 0x44;
         if (lvl == 3)
             i = s == 4 ? 11 : s; /* level 2 */
         if (lvl != 2 && lvl != 3 && lvl != 1 && s == 5)
             i = 12; /* level 0, not mode 1 */
-        row = 0x00620348u + i * 8;
+        row = GT4_TUNE(0x348) + i * 8;
         if (GT4_F32(e + 0x4dc) < K(0x3c23d70au))
             GT4_F32(e + 0x4dc) = K(0x3f800000u);
         GT4_F32(e + 0x4e0) = (float)(int32_t)GT4_U8(row) * K(0x3c23d70au);
@@ -2175,7 +2125,7 @@ static void tyre_limits(uint32_t t, uint32_t src)
 /* func_0034F6A0: the assists' and vibration's settings (D_00843630) */
 static void assist_settings(uint32_t p)
 {
-    const uint32_t D = 0x00843630u;
+    const uint32_t D = GT4_WORK(0x130);
     const float ten = K(0x41200000u), hundred = K(0x42c80000u), kmh = K(0x4031c71bu);
 #define P(o) ((float)(int32_t)GT4_U8(p + (o)))
     float a = P(0xe) / ten, b = (P(0xf) / ten) / hundred, c;
@@ -2222,7 +2172,7 @@ static void assist_settings(uint32_t p)
    surface class) from D_006224B0, the assists' settings and D_00844050. */
 static void tyre_surface_tables(void)
 {
-    const uint32_t S = 0x006224b0u;
+    const uint32_t S = GT4_TUNE(0x24b0);
     const float div = K(0x451f6000u);
     /* func_003FAA10: the rows' limits */
     for (uint32_t k = 0; k < 4; k++) {
@@ -2243,11 +2193,10 @@ static void tyre_surface_tables(void)
     range_order(S + 0x201, S + 0x203);
     if (!GT4_U8(S + 0x1e2))
         GT4_U8(S + 0x1e2) = 1;
-    /* the 12 tyre tables (0x843a20..0x844050), walked by pointer */
-    gt4_ram_map(gt4_phys_ram, 0x00843a20u, 0x630u);
+    /* the 12 tyre tables */
     for (uint32_t k = 0; k < 4; k++) {
         uint32_t src[3] = {S + k * 0x28, S + 0xa0 + k * 0x28, S + 0x140 + k * 0x28};
-        uint32_t dst[3] = {0x00843a20u + k * 0x84, 0x00843c30u + k * 0x84, 0x00843e40u + k * 0x84};
+        uint32_t dst[3] = {GT4_WORK(0x520) + k * 0x84, GT4_WORK(0x730) + k * 0x84, GT4_WORK(0x940) + k * 0x84};
         for (int j = 0; j < 3; j++) {
             uint32_t s = src[j], t = dst[j];
             gt4_mem_set(t, 0, 0x84);
@@ -2261,7 +2210,7 @@ static void tyre_surface_tables(void)
     }
     assist_settings(S + 0x1e0);
     {
-        uint32_t p = S + 0x1e0, D = 0x00844050u;
+        uint32_t p = S + 0x1e0, D = GT4_WORK(0xb50);
         GT4_F32(D + 0x10) = (float)(int32_t)GT4_U8(p + 0x24) * K(0x3dccccccu);
         GT4_F32(D + 0x00) = (float)(int32_t)GT4_U8(p + 0x20) * K(0x3dccccccu);
         GT4_F32(D + 0x0c) = (float)(int32_t)GT4_U8(p + 0x23) * K(0x4031c71bu);
@@ -2275,15 +2224,15 @@ static void speed_rows(void)
 {
     for (uint32_t r = 0; r < 5; r++)
         for (uint32_t k = 0; k < 24; k++)
-            GT4_F32(0x00845a10u + (r * 24 + k) * 4) =
-                (float)(int32_t)(int16_t)GT4_U16(0x00622330u + r * 48 + k * 2) * K(0x3c23d70au);
+            GT4_F32(GT4_WORK(0xf50) + (r * 24 + k) * 4) =
+                (float)(int32_t)(int16_t)GT4_U16(GT4_TUNE(0x2330) + r * 48 + k * 2) * K(0x3c23d70au);
 }
 
 /* func_003F3808: D_00845A00 from the options */
 static void sound_rates(void)
 {
-    const uint32_t D = 0x00845a00u;
-    uint32_t a = GT4_U8(0x00620cd8u + 0xac), b = GT4_U8(0x00620cd8u + 0xad);
+    const uint32_t D = GT4_WORK(0xf40);
+    uint32_t a = GT4_U8(GT4_TUNE(0xcd8) + 0xac), b = GT4_U8(GT4_TUNE(0xcd8) + 0xad);
     if (!a)
         a = 1;
     if (!b)
@@ -2297,7 +2246,7 @@ static void sound_rates(void)
 /* func_0034A4B8: D_006202C8 from D_006202B0, some by the race's level */
 static void pit_settings(uint32_t cond)
 {
-    const uint32_t S = 0x006202b0u, T = 0x006202c8u;
+    const uint32_t S = GT4_TUNE(0x2b0), T = GT4_TUNE(0x2c8);
     uint32_t lvl = GT4_U8(cond + CONDUCTOR_FIELD_COURSE_MODE_U);
     int32_t hi = GT4_U8(S + 0xc), lo = GT4_U8(S + 0xb);
     float a, b, c, d;
@@ -2378,49 +2327,20 @@ static void gearbox_choices(void)
     int mode = fegetround();
     fesetround(FE_TONEAREST);
     for (uint32_t k = 0; k < 5; k++) {
-        int32_t a = (int8_t)GT4_U8(0x00622088u + k), b = (int8_t)GT4_U8(0x006220a0u + k);
-        GT4_U8(0x006220a8u + k) = (uint8_t)((a * 128 + 0x3200) / 100);
-        GT4_F32(0x006220b0u + k * 4) = (float)(int32_t)GT4_U8(0x00622090u + k) / K(0x42c80000u);
-        GT4_F32(0x006220c8u + k * 4) = (float)(int32_t)GT4_U8(0x00622098u + k) / K(0x42c80000u);
-        GT4_F32(0x006220e0u + k * 4) = (float)(b + 100) / K(0x42c80000u);
+        int32_t a = (int8_t)GT4_U8(GT4_TUNE(0x2088) + k), b = (int8_t)GT4_U8(GT4_TUNE(0x20a0) + k);
+        GT4_U8(GT4_TUNE(0x20a8) + k) = (uint8_t)((a * 128 + 0x3200) / 100);
+        GT4_F32(GT4_TUNE(0x20b0) + k * 4) = (float)(int32_t)GT4_U8(GT4_TUNE(0x2090) + k) / K(0x42c80000u);
+        GT4_F32(GT4_TUNE(0x20c8) + k * 4) = (float)(int32_t)GT4_U8(GT4_TUNE(0x2098) + k) / K(0x42c80000u);
+        GT4_F32(GT4_TUNE(0x20e0) + k * 4) = (float)(b + 100) / K(0x42c80000u);
     }
     fesetround(mode);
 }
 
-/* func_003BFD00: whether the race's world is a RaceArcadeSingle (its
-   typeid function, table entry 0). Unknown classes use gt4_orig_call;
-   gameplay reports unsupported calls, while oracle tests can run the original. */
+/* func_003BFD00: whether the race's world is a RaceArcadeSingle. */
 static int world_is_arcade(uint32_t race)
 {
-    /* 003BFD00's RTTI target is RaceArcadeSingle. RaceSplitBattle
-       (00330578, 00676C48) derives from RaceSplitBattleBase instead. */
-    uint32_t world = GT4_U32(race + 0x84), fn;
-    if (!world)
-        return 0;
-    if (GT4_U32(world + 0x64) == 0x00676c48u)
-        return 0;
-    fn = GT4_U32(GT4_U32(world + 0x64) + 4);
-    if (fn == 0x005f64f0u)
-        return 1; /* RaceArcadeSingle */
-    if (fn == 0x005fb1b0u)
-        return 0; /* RaceFreeRun */
-    if (fn == 0x005fb110u)
-        return 0; /* RaceFreePractice (on RaceWorld, 0088F840) */
-    /* 005FEA58/005FEB48 register RaceGTmode/RaceChampionship with the
-       RaceWorld base (0088F840); neither inherits RaceArcadeSingle. */
-    if (fn == 0x005fea58u || fn == 0x005feb48u || fn == 0x005fb338u)
-        return 0; /* RaceLicense */
-    /* 005FE9B8/005FE958: RaceTraining -> RaceTrainingBase -> RaceWorld. */
-    if (fn == 0x005fe9b8u)
-        return 0;
-    /* 005FB728: RaceMission, also on RaceTrainingBase (005FE958). */
-    if (fn == 0x005fb728u)
-        return 0;
-    /* 005FB460 / 005FE4F0: RaceMachineTest on RaceSolitaire (0088F230). */
-    if (fn == 0x005fb460u)
-        return 0;
-    gt4_orig_call(0x003bfd00u, race, 0, 0, 0);
-    return gt4_orig_v0 != 0;
+    uint32_t world = GT4_U32(race + 0x84);
+    return world && GT4_U32(world + WORLD_KIND) == GT4_WORLD_ARCADE;
 }
 
 /* func_0034CA20: the race's start: the grid set (cond+0xF839, below the
@@ -2431,16 +2351,16 @@ static int world_is_arcade(uint32_t race)
    signed halfwords and two separate rounded multiplications at +0x118. */
 void gt4_tyre_wear_global(uint32_t t)
 {
-    if (!GT4_U8(0x00620b60u))
+    if (!GT4_U8(GT4_TUNE(0xb60)))
         return;
     for (unsigned i = 0; i < 8; i++)
-        GT4_F32(t + 0x30 + 4 * i) = (float)(int16_t)GT4_U16(0x00620b62u + 2 * i) * K(0x3a83126eu);
+        GT4_F32(t + 0x30 + 4 * i) = (float)(int16_t)GT4_U16(GT4_TUNE(0xb62) + 2 * i) * K(0x3a83126eu);
     GT4_F32(t + 0x4c) *= K(0x38d5fec0u);
-    GT4_F32(t + 0x50) = (float)GT4_U8(0x00620b72u) * K(0xbc23d70au);
+    GT4_F32(t + 0x50) = (float)GT4_U8(GT4_TUNE(0xb72)) * K(0xbc23d70au);
     for (unsigned i = 0; i < 3; i++)
-        GT4_F32(t + 0x54 + 4 * i) = (float)GT4_U8(0x00620b73u + i) * K(0x3c23d70au);
+        GT4_F32(t + 0x54 + 4 * i) = (float)GT4_U8(GT4_TUNE(0xb73) + i) * K(0x3c23d70au);
     GT4_F32(t + 0x60) = K(0x3f800000u);
-    GT4_F32(t + 0x64) = (float)GT4_U8(0x00620b76u) * K(0x3c23d70au);
+    GT4_F32(t + 0x64) = (float)GT4_U8(GT4_TUNE(0xb76)) * K(0x3c23d70au);
     GT4_U8(t + 0x69) = 1;
 }
 
@@ -2466,9 +2386,9 @@ void gt4_tyre_wear_rules(uint32_t t, uint32_t p)
     GT4_F32(t + 0xc) = (float)GT4_U8(p + 0x32) * K(0x3c23d70au);
     GT4_F32(t + 0x10) = (float)GT4_U8(p + 0x33) * K(0x461c4000u);
     GT4_F32(t + 0x14) = (float)GT4_U8(p + 0x34) * K(0x3c23d70au);
-    GT4_F32(t + 0x24) = (float)GT4_U8(0x00620cd8u + 0xbe) / K(0x42c80000u);
-    GT4_F32(t + 0x28) = (float)GT4_U8(0x00620cd8u + 0xc2) / K(0x42c80000u);
-    GT4_F32(t + 0x2c) = -(float)GT4_U8(0x00620cd8u + 0xc3) / K(0x42c80000u);
+    GT4_F32(t + 0x24) = (float)GT4_U8(GT4_TUNE(0xcd8) + 0xbe) / K(0x42c80000u);
+    GT4_F32(t + 0x28) = (float)GT4_U8(GT4_TUNE(0xcd8) + 0xc2) / K(0x42c80000u);
+    GT4_F32(t + 0x2c) = -(float)GT4_U8(GT4_TUNE(0xcd8) + 0xc3) / K(0x42c80000u);
     GT4_U8(t + 0x68) = 1;
 }
 
@@ -2510,7 +2430,7 @@ static void race_start(uint32_t cond, uint32_t a1)
     }
     gt4_surface_bumps(cond);                     /* func_0035F808 */
     centring_settings();                         /* func_003F7BE0 */
-    slip_curves(0x00620b00u, 0x00620af0u, 4, 2); /* func_00366100 */
+    slip_curves(GT4_TUNE(0xb00), GT4_TUNE(0xaf0), 4, 2); /* func_00366100 */
     shift_rows();                                /* func_003F2390 */
     course_surfaces(cond);                       /* func_00350A40 */
     tyre_surface_tables();                       /* func_00366D68 */
@@ -2590,15 +2510,13 @@ static void race_after_cars(uint32_t cond, const gt4_specdb_src *db)
    func_0034CA20 itself) for the rewritten tables; 0 for the others. */
 int gt4_session_start(uint32_t cond, uint32_t a1)
 {
-    uint32_t vt = GT4_U32(cond + SESSION_VT);
-    if (gt4_session_orig)
-        return 0;
-    if (vt == TIME_TRIAL_VT)
+    uint32_t vt = session_kind(cond);
+    if (vt == GT4_SESSION_TIME_TRIAL)
         tt_race_start(cond, a1);
-    else if (vt == RACE_VT || vt == PRACTICE_VT || vt == MACHINE_TEST_VT || vt == 0x00679988u ||
-             vt == GT4_LICENSE_SESSION_VT || vt == GT4_TRAINING_SESSION_VT ||
-             vt == GT4_MISSION_SESSION_VT) {
-        if (vt == GT4_TRAINING_SESSION_VT || vt == GT4_MISSION_SESSION_VT)
+    else if (vt == GT4_SESSION_RACE || vt == GT4_SESSION_PRACTICE || vt == GT4_SESSION_MACHINE_TEST || vt == GT4_SESSION_BATTLE ||
+             vt == GT4_SESSION_LICENSE || vt == GT4_SESSION_TRAINING ||
+             vt == GT4_SESSION_MISSION) {
+        if (vt == GT4_SESSION_TRAINING || vt == GT4_SESSION_MISSION)
             GT4_U8(cond + CONDUCTOR_FIELD_CONTACT_PENALTY_LIMIT) = 0; /* 003F7058 +0x10 */
         race_start(cond, a1);
     } else
@@ -2610,14 +2528,12 @@ int gt4_session_start(uint32_t cond, uint32_t a1)
    for the others. */
 int gt4_session_after_cars(uint32_t cond, const gt4_specdb_src *db)
 {
-    uint32_t vt = GT4_U32(cond + SESSION_VT);
-    if (gt4_session_orig)
-        return 0;
-    if (vt == TIME_TRIAL_VT)
+    uint32_t vt = session_kind(cond);
+    if (vt == GT4_SESSION_TIME_TRIAL)
         gt4_tt_after_cars(cond, db);
-    else if (vt == RACE_VT)
+    else if (vt == GT4_SESSION_RACE)
         race_after_cars(cond, db);
-    else if (vt == PRACTICE_VT) { /* func_003F4F60 */
+    else if (vt == GT4_SESSION_PRACTICE) { /* func_003F4F60 */
         uint32_t race = GT4_U32(cond);
         after_cars(cond, db);
         for (uint32_t i = 0; (int32_t)i < (int32_t)GT4_U32(cond + CONDUCTOR_FIELD_CAR_COUNT_U);
@@ -2625,8 +2541,8 @@ int gt4_session_after_cars(uint32_t cond, const gt4_specdb_src *db)
             best_lap(car_at(cond, i),
                      GT4_U32(GT4_U32(GT4_U32(GT4_U32(race + 0x60) + 8) + i * 4) + 0x1198));
         GT4_U8(cond + 0xcbe5u) = 1;
-    } else if (vt == 0x00679988u || vt == MACHINE_TEST_VT || vt == GT4_LICENSE_SESSION_VT ||
-               vt == GT4_TRAINING_SESSION_VT || vt == GT4_MISSION_SESSION_VT)
+    } else if (vt == GT4_SESSION_BATTLE || vt == GT4_SESSION_MACHINE_TEST || vt == GT4_SESSION_LICENSE ||
+               vt == GT4_SESSION_TRAINING || vt == GT4_SESSION_MISSION)
         after_cars(cond, db); /* 0034CD60 */
     else
         return 0;

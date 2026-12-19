@@ -193,7 +193,7 @@ float gt4_car_engine_drive(uint32_t car, float throttle)
    per 100 km, else km per litre), 0..999. */
 static uint32_t economy_value(float metres, float fuel)
 {
-    uint32_t unit = GT4_U32(0x006244d8u + 0x10);
+    uint32_t unit = GT4_U32(GT4_TUNE(0x44d8) + 0x10);
     float d = metres, v;
     if (unit == 1)
         fuel = fuel * K(0x3e874251u); /* func_00472A78 */
@@ -302,15 +302,15 @@ static float lsd_centre(uint32_t car, float clutch, float axle0, float axle1)
     uint8_t *car_p = gt4_car_host(car);
     uint32_t b = car + CAR_POSITION, params = GT4C_U32(car_p, CAR_PARAMS);
     uint8_t *b_p = (uint8_t *)gt4_ptr(b);
-    float grip = GT4C_F32(car_p, CAR_GRIP_USE), low = GT4_F32(0x0062030cu), ease = ONE, c, lock, sum;
+    float grip = GT4C_F32(car_p, CAR_GRIP_USE), low = GT4_F32(GT4_TUNE(0x30c)), ease = ONE, c, lock, sum;
     uint8_t state;
     if (grip < 0)
         grip = -grip;
     if (!(grip <= low)) {
         if (ONE <= grip)
-            ease = GT4_F32(0x00620314u);
+            ease = GT4_F32(GT4_TUNE(0x314));
         else
-            ease = ONE - ((ONE - GT4_F32(0x00620314u)) * (grip - low)) / (ONE - low);
+            ease = ONE - ((ONE - GT4_F32(GT4_TUNE(0x314))) * (grip - low)) / (ONE - low);
     }
     c = AXLE_SPEED(b, 1) - AXLE_SPEED(b, 0);
     if (c < 0)
@@ -318,7 +318,7 @@ static float lsd_centre(uint32_t car, float clutch, float axle0, float axle1)
     c = c * GT4_F32(params + PARAMS_DRIVE + 4);
     if (GT4C_U8(car_p, CAR_GEAR) == 0)
         clutch = -clutch;
-    if (GT4_U8(0x0062030au) && clutch < 0)
+    if (GT4_U8(GT4_TUNE(0x30a)) && clutch < 0)
         return -BIG;
     lock = GT4_F32(params + PARAMS_DRIVE + 8);
     if (lock != 0) {
@@ -386,7 +386,7 @@ static float extra_torque(int rpm, float throttle)
 static void charge_meter(uint32_t car, float e)
 {
     uint8_t *car_p = gt4_car_host(car);
-    int v = (int8_t)GT4C_U8(car_p, (BATTERY + 5)) + (int32_t)(e * GT4_F32(0x00843920u));
+    int v = (int8_t)GT4C_U8(car_p, (BATTERY + 5)) + (int32_t)(e * GT4_F32(GT4_WORK(0x420)));
     if (v < -100)
         v = -100;
     if (!(v < 101))
@@ -398,7 +398,7 @@ static void charge_meter(uint32_t car, float e)
 static float battery_store(uint32_t car, float e)
 {
     uint8_t *car_p = gt4_car_host(car);
-    float sum = GT4C_F32(car_p, BATTERY) + e, full = GT4_F32(0x008438dcu);
+    float sum = GT4C_F32(car_p, BATTERY) + e, full = GT4_F32(GT4_WORK(0x3dc));
     charge_meter(car, e);
     if (full < sum)
         e = e - (sum - full);
@@ -428,10 +428,10 @@ static float battery_draw(uint32_t car, float e)
 static float charge_level(uint32_t car)
 {
     uint8_t *car_p = gt4_car_host(car);
-    float c = GT4C_F32(car_p, BATTERY), hi = GT4_F32(0x008438fcu), lo;
+    float c = GT4C_F32(car_p, BATTERY), hi = GT4_F32(GT4_WORK(0x3fc)), lo;
     if (hi <= c)
         return ONE;
-    lo = GT4_F32(0x008438f8u);
+    lo = GT4_F32(GT4_WORK(0x3f8));
     if (c <= lo)
         return 0;
     return (c - lo) / (hi - lo);
@@ -442,7 +442,7 @@ static float charge_level(uint32_t car)
 static float hybrid_share(uint32_t car)
 {
     uint8_t *car_p = gt4_car_host(car);
-    float p = ENGINE_POWER(car), c = GT4_F32(0x008438c4u), t;
+    float p = ENGINE_POWER(car), c = GT4_F32(GT4_WORK(0x3c4)), t;
     p = p / ((p + c) + c);
     t = GT4C_F32(car_p, CAR_THROTTLE) / p;
     if (ONE < t)
@@ -454,7 +454,7 @@ static float hybrid_share(uint32_t car)
 static float motor_load(uint32_t car)
 {
     uint8_t *car_p = gt4_car_host(car);
-    float p = ENGINE_POWER(car), c = GT4_F32(0x008438c4u), want, l;
+    float p = ENGINE_POWER(car), c = GT4_F32(GT4_WORK(0x3c4)), want, l;
     uint8_t gear;
     p = p / ((p + c) + c);
     want = GT4C_U8(car_p, CAR_CLUTCH_STATE) == 2 ? GT4C_F32(car_p, CAR_THROTTLE_REQ)
@@ -464,9 +464,9 @@ static float motor_load(uint32_t car)
     l = ((want - p) + (want - p)) / (ONE - p);
     gear = GT4C_U8(car_p, CAR_GEAR);
     l = l * charge_level(car);
-    if (!((int8_t)GT4_U8(0x0062046du) < gear))
+    if (!((int8_t)GT4_U8(GT4_TUNE(0x46d)) < gear))
         l = 0;
-    else if (ONE < l && (gear < (int8_t)GT4_U8(0x0062046bu) || (int8_t)GT4_U8(0x0062046cu) < gear))
+    else if (ONE < l && (gear < (int8_t)GT4_U8(GT4_TUNE(0x46b)) || (int8_t)GT4_U8(GT4_TUNE(0x46c)) < gear))
         l = ONE;
     return l + K(0xbf800000u);
 }
@@ -489,21 +489,21 @@ static float hybrid_motor(uint32_t car)
             f = -f;
         regen = regen + f * K(0x3a832923u);
     }
-    if (GT4_F32(0x008438e4u) < regen)
-        regen = GT4_F32(0x008438e4u);
+    if (GT4_F32(GT4_WORK(0x3e4)) < regen)
+        regen = GT4_F32(GT4_WORK(0x3e4));
     battery_store(car, regen * dt);
     rpm = (float)(int16_t)GT4C_U16(car_p, CAR_ENGINE_RPM);
     if (0 < load) {
-        t = (GT4_F32(0x008438c4u) * power) / rpm;
-        if (GT4_F32(0x008438ccu) < t)
-            t = GT4_F32(0x008438ccu);
+        t = (GT4_F32(GT4_WORK(0x3c4)) * power) / rpm;
+        if (GT4_F32(GT4_WORK(0x3cc)) < t)
+            t = GT4_F32(GT4_WORK(0x3cc));
         e = (((t * rpm) / power) * load) * dt;
         t = t * load;
         return t * (battery_draw(car, e) / e);
     }
-    t = (GT4_F32(0x008438c4u) * power) / rpm;
-    if (GT4_F32(0x008438d4u) < t)
-        t = GT4_F32(0x008438d4u);
+    t = (GT4_F32(GT4_WORK(0x3c4)) * power) / rpm;
+    if (GT4_F32(GT4_WORK(0x3d4)) < t)
+        t = GT4_F32(GT4_WORK(0x3d4));
     e = -(((t * rpm) / power) * load) * dt;
     battery_store(car, e);
     return t * load;
@@ -518,13 +518,13 @@ float gt4_hybrid_idle(uint32_t car)
     float rpm = (float)(int16_t)GT4C_U16(car_p, CAR_ENGINE_RPM),
           throttle = GT4C_F32(car_p, CAR_THROTTLE);
     float cap, load, floor, torque = GT4C_F32(car_p, CAR_ENGINE_TORQUE), out;
-    if (ONE <= GT4C_F32(car_p, BATTERY) / GT4_F32(0x008438dcu))
+    if (ONE <= GT4C_F32(car_p, BATTERY) / GT4_F32(GT4_WORK(0x3dc)))
         return gt4_car_engine_drive(car, throttle);
-    cap = (GT4_F32(0x008438f4u) * K(0x46151b5cu)) / rpm;
-    load = torque * GT4_F32(0x008438f0u);
+    cap = (GT4_F32(GT4_WORK(0x3f4)) * K(0x46151b5cu)) / rpm;
+    load = torque * GT4_F32(GT4_WORK(0x3f0));
     if (cap < load)
         load = cap;
-    floor = (GT4_F32(0x008438e8u) - rpm) * GT4_F32(0x008438ecu) +
+    floor = (GT4_F32(GT4_WORK(0x3e8)) - rpm) * GT4_F32(GT4_WORK(0x3ec)) +
             (load + GT4C_F32(car_p, CAR_ENGINE_BRAKE)) / (torque + GT4C_F32(car_p, CAR_ENGINE_BRAKE));
     if (floor < 0)
         floor = 0;
@@ -616,7 +616,7 @@ static float split_fuel(uint32_t car, float w, float power)
         return 0;
     if (power <= 0)
         return 0;
-    return power * gt4_curve_eval(gt4_ptr(GT4C_U8(params_p, 0x247) == 1 ? 0x00620ba8u : 0x00620bf8u),
+    return power * gt4_curve_eval(gt4_ptr(GT4C_U8(params_p, 0x247) == 1 ? GT4_TUNE(0xba8) : GT4_TUNE(0xbf8)),
                                   RAD_TO_RPM(w));
 }
 
@@ -624,8 +624,8 @@ static float split_fuel(uint32_t car, float w, float power)
 static float split_demand(float speed, float pedal, float lo)
 {
     if (lo <= pedal)
-        return (gt4_curve_eval(gt4_ptr(0x00620c80u), speed) * (pedal - lo)) / (ONE - lo);
-    return (gt4_curve_eval(gt4_ptr(0x00620c90u), speed) * (pedal - lo)) / (0 - lo);
+        return (gt4_curve_eval(gt4_ptr(GT4_TUNE(0xc80)), speed) * (pedal - lo)) / (ONE - lo);
+    return (gt4_curve_eval(gt4_ptr(GT4_TUNE(0xc90)), speed) * (pedal - lo)) / (0 - lo);
 }
 
 /* func_003685A0: the pedal, with creep below 15 km/h. */
@@ -768,7 +768,7 @@ static float split_drive(uint32_t car)
             if (speed < K(0x419b8e38u) && !electric && epower < K(0x41200000u)) {
                 /* slow and light: the engine stays off */
             } else if (electric) {
-                target = gt4_curve_eval(gt4_ptr(0x00620ca0u), want);
+                target = gt4_curve_eval(gt4_ptr(GT4_TUNE(0xca0)), want);
                 if (top < target)
                     target = top;
             } else {
@@ -1050,15 +1050,15 @@ void gt4_hybrid_front(uint32_t car)
                                : GT4C_F32(b_p, CAR_BLOCK_THROTTLE));
     p = (p * (float)(int16_t)GT4C_U16(b_p, CAR_BLOCK_ENGINE_RPM)) * KW;
     load = motor_load(car);
-    p = ((p + GT4_F32(0x008438c4u) * load) * GT4_F32(0x00843904u)) / (ONE - GT4_F32(0x00843904u));
-    share = p / (GT4_F32(0x008438c0u) + GT4_F32(0x008438c0u));
+    p = ((p + GT4_F32(GT4_WORK(0x3c4)) * load) * GT4_F32(GT4_WORK(0x404))) / (ONE - GT4_F32(GT4_WORK(0x404)));
+    share = p / (GT4_F32(GT4_WORK(0x3c0)) + GT4_F32(GT4_WORK(0x3c0)));
     if (ONE < share)
         share = ONE;
     else if (share < K(0xbf800000u))
         share = K(0xbf800000u);
     {
         float c = charge_level(car);
-        c = c + GT4_F32(0x00843900u) * (ONE - c);
+        c = c + GT4_F32(GT4_WORK(0x400)) * (ONE - c);
         if (c < share)
             share = c;
     }
@@ -1072,27 +1072,27 @@ void gt4_hybrid_front(uint32_t car)
         if (f < 0)
             f = -f;
         f = (f * spin) * K(0x3a832923u);
-        if (GT4_F32(0x008438e0u) < f)
-            f = GT4_F32(0x008438e0u);
+        if (GT4_F32(GT4_WORK(0x3e0)) < f)
+            f = GT4_F32(GT4_WORK(0x3e0));
         battery_store(car, f * dt);
     }
     cap = ((GT4_F32(drive + DRIVE_RADIUS) * K(0x40c90fdau)) * K(0x411ccccc)) * K(0x44330cccu) /
           K(0x4230851eu);
 
     if (0 < share) {
-        lim = GT4_F32(0x008438d8u) * GT4_F32(0x008438c8u);
+        lim = GT4_F32(GT4_WORK(0x3d8)) * GT4_F32(GT4_WORK(0x3c8));
         t[0] = t[1] = share;
-        err = yaw_target(car) * GT4_F32(0x0084390cu) -
-              GT4C_F32(car_p, CAR_LAT_ACCEL) * GT4_F32(0x00843908u);
+        err = yaw_target(car) * GT4_F32(GT4_WORK(0x40c)) -
+              GT4C_F32(car_p, CAR_LAT_ACCEL) * GT4_F32(GT4_WORK(0x408));
         if (0 < err) {
-            err = err - GT4_F32(0x00843910u);
+            err = err - GT4_F32(GT4_WORK(0x410));
             if (!(err < 0)) {
                 yaw_split(share, err, ONE, &t[1], &t[0]);
                 if (t[0] < K(0xbf800000u))
                     t[0] = K(0xbf800000u);
             }
         } else if (err < 0) {
-            err = err + GT4_F32(0x00843910u);
+            err = err + GT4_F32(GT4_WORK(0x410));
             if (!(0 < err)) {
                 yaw_split(share, -err, ONE, &t[0], &t[1]);
                 if (t[1] < K(0xbf800000u))
@@ -1103,7 +1103,7 @@ void gt4_hybrid_front(uint32_t car)
             float spin = GT4_F32(gt4_car_wheel(car, i) + WHEEL_SPIN);
             w[i] = 0;
             if (!still[i]) {
-                float q = t[i] * ((GT4_F32(0x008438c0u) * cap) / spin);
+                float q = t[i] * ((GT4_F32(GT4_WORK(0x3c0)) * cap) / spin);
                 t[i] = spin < 0 ? -q : q;
                 if (lim < t[i])
                     t[i] = lim;
@@ -1129,7 +1129,7 @@ void gt4_hybrid_front(uint32_t car)
                 sum = w[0] + sum;
             if (0 < w[1])
                 sum = sum + w[1];
-            GT4C_F32(b_p, 0x51c) = sum / GT4_F32(0x008438c0u);
+            GT4C_F32(b_p, 0x51c) = sum / GT4_F32(GT4_WORK(0x3c0));
         }
         if (!GT4C_U8(b_p, CAR_BLOCK_GEAR)) {
             t[0] = -t[0];
@@ -1142,12 +1142,12 @@ void gt4_hybrid_front(uint32_t car)
         return;
     }
 
-    lim = GT4_F32(0x008438d8u) * GT4_F32(0x008438d0u);
+    lim = GT4_F32(GT4_WORK(0x3d8)) * GT4_F32(GT4_WORK(0x3d0));
     t[0] = t[1] = share;
-    err = yaw_target(car) * GT4_F32(0x00843918u) -
-          GT4C_F32(car_p, CAR_LAT_ACCEL) * GT4_F32(0x00843914u);
+    err = yaw_target(car) * GT4_F32(GT4_WORK(0x418)) -
+          GT4C_F32(car_p, CAR_LAT_ACCEL) * GT4_F32(GT4_WORK(0x414));
     if (0 < err) {
-        err = err - GT4_F32(0x0084391cu);
+        err = err - GT4_F32(GT4_WORK(0x41c));
         if (!(err < 0)) {
             float e = err * K(0x3f000000u), hi = t[0] * (e + ONE), lo = t[1] * (ONE - e);
             t[0] = hi;
@@ -1160,7 +1160,7 @@ void gt4_hybrid_front(uint32_t car)
                 t[1] = 0;
         }
     } else if (err < 0) {
-        err = err + GT4_F32(0x0084391cu);
+        err = err + GT4_F32(GT4_WORK(0x41c));
         if (!(0 < err)) {
             float e = err * K(0x3f000000u), lo = t[1] * (ONE - e), hi = t[0] * (e + ONE);
             t[1] = lo;
@@ -1178,7 +1178,7 @@ void gt4_hybrid_front(uint32_t car)
         float q = t[i];
         if (!still[i]) {
             float spin = GT4_F32(wh + WHEEL_SPIN);
-            q = q * ((GT4_F32(0x008438c0u) * cap) / spin);
+            q = q * ((GT4_F32(GT4_WORK(0x3c0)) * cap) / spin);
             if (spin < 0)
                 q = -q;
             if (q < -lim)
@@ -1196,13 +1196,13 @@ void gt4_hybrid_front(uint32_t car)
    hundredths. */
 static void converter_rates(void)
 {
-    if (GT4_U8(0x0062210cu))
+    if (GT4_U8(GT4_TUNE(0x210c)))
         return;
-    GT4_U8(0x0062210cu) = 1;
-    GT4_F32(0x006220f8u) = (float)(int32_t)GT4_U8(0x006220f4u) * K(0x3c23d70au);
-    GT4_F32(0x006220fcu) = (float)(int32_t)GT4_U8(0x006220f5u) * K(0x3c23d70au);
-    GT4_F32(0x00622104u) = (float)(int32_t)GT4_U8(0x00622100u) * K(0x3c23d70au);
-    GT4_F32(0x00622108u) = (float)(int32_t)GT4_U8(0x00622101u) * K(0x3c23d70au);
+    GT4_U8(GT4_TUNE(0x210c)) = 1;
+    GT4_F32(GT4_TUNE(0x20f8)) = (float)(int32_t)GT4_U8(GT4_TUNE(0x20f4)) * K(0x3c23d70au);
+    GT4_F32(GT4_TUNE(0x20fc)) = (float)(int32_t)GT4_U8(GT4_TUNE(0x20f5)) * K(0x3c23d70au);
+    GT4_F32(GT4_TUNE(0x2104)) = (float)(int32_t)GT4_U8(GT4_TUNE(0x2100)) * K(0x3c23d70au);
+    GT4_F32(GT4_TUNE(0x2108)) = (float)(int32_t)GT4_U8(GT4_TUNE(0x2101)) * K(0x3c23d70au);
 }
 
 /* func_003F2110: the automatic gearboxes (1, 2): the engine torque
@@ -1237,12 +1237,12 @@ static float torque_converter(uint32_t car)
                 else if (ONE < want)
                     want = ONE;
             }
-            rate = GT4_F32(0x006220fcu) + req * (GT4_F32(0x006220f8u) - GT4_F32(0x006220fcu));
+            rate = GT4_F32(GT4_TUNE(0x20fc)) + req * (GT4_F32(GT4_TUNE(0x20f8)) - GT4_F32(GT4_TUNE(0x20fc)));
         } else {
             uint8_t gear = GT4C_U8(car_p, CAR_GEAR);
             if (gear >= 2)
                 want = GT4_F32(drive + DRIVE_RATIOS + gear * 4);
-            rate = want < r ? GT4_F32(0x00622104u) : GT4_F32(0x00622108u);
+            rate = want < r ? GT4_F32(GT4_TUNE(0x2104)) : GT4_F32(GT4_TUNE(0x2108));
             if ((int8_t)GT4C_U8(car_p, CAR_56A) == 1 || GT4C_U8(car_p, CAR_56B) ||
                 !GT4C_U8(car_p, CAR_546))
                 flare = 1;
@@ -1280,7 +1280,7 @@ void gt4_car_clutch(uint32_t car)
     int gear, n, k, centre = 0;
 
     if (kind > 10) {
-        GT4_ORIG(0x0036d818u, car);
+        gt4_unsupported("drive kind");
         return;
     }
     if (GT4C_U8(car_p, CAR_CLUTCH_STATE))

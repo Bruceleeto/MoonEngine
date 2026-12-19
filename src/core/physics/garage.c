@@ -181,7 +181,7 @@ static int defaults(const gt4_specdb_src *db, uint32_t gar)
 }
 
 /* func_00443240: gear ratios from the top speed setting when the gearbox
-   has them (GEAR +0x25). scratch: guest memory as the original's frame
+   has them (GEAR +0x25). scratch: memory as the original's frame
    (row at +0, ratios at +0x30, a record at +0x50, 0x20 more after it). */
 static int auto_gear_ratios(const gt4_specdb_src *db, uint32_t gar, uint32_t scratch)
 {
@@ -200,7 +200,7 @@ static int auto_gear_ratios(const gt4_specdb_src *db, uint32_t gar, uint32_t scr
 }
 
 /* func_00444480: 1 when the car and its parts exist. scratch: 0x680
-   bytes of guest memory. */
+   bytes. */
 int gt4_garage_new(uint32_t gar, uint64_t car, const gt4_specdb_src *db, uint32_t scratch)
 {
     /* the parts row in the table order: the garage slot of each table */

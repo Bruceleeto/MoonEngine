@@ -15,7 +15,7 @@ uint32_t gt4_race_aspec_points(uint32_t race, int32_t i, const gt4_specdb_src *d
 {
     uint32_t entries = GT4_U32(race + 0x60), list = GT4_U32(entries + 8);
     int32_t n = (int32_t)GT4_U32(entries), mode;
-    uint32_t entry, world, fn;
+    uint32_t entry, world;
     float player_rating, sum = 0, adjustment = K(0x3cf5c28fu), delta, points;
     uint8_t row[0x100] = {0};
     if (i < 0 || i >= n)
@@ -25,9 +25,7 @@ uint32_t gt4_race_aspec_points(uint32_t race, int32_t i, const gt4_specdb_src *d
     if (n == 1)
         return 0;
     world = GT4_U32(race + 0x84);
-    fn = GT4_U32(GT4_U32(world + 0x64) + 0x2fc);
-    mode = fn == 0x005f6980u ? (int32_t)GT4_U32(world + 0xd68)
-                             : (int32_t)gt4_vcall(world, 0x64, 0x2f8, 0, 0, 0);
+    mode = (int32_t)GT4_U32(world + WORLD_MODE_NUMBER);
     if (mode == 10)
         return 250;
     if (db &&
@@ -81,7 +79,7 @@ static int race_over(uint32_t car)
     limit = GT4_U16(session + CONDUCTOR_FIELD_TIME_LIMIT_MINUTES_U) * 60000u; /* func_0034C140 */
     if (limit && !(time < limit))
         return 1; /* func_0034C158 */
-    laps = gt4_vcall(session, 0x10140u, 0x128, time, 0, 0);
+    laps = gt4_session(session, 0x128, time, 0, 0, 0, 0, NULL);
     if (!laps)
         return 0;
     lap = (int16_t)GT4C_U16(car_p, CAR_FIELD_LAP_COUNT);
@@ -100,7 +98,7 @@ void gt4_car_race_end(uint32_t car)
     int n = GT4_U8(layout + LAYOUT_WHEELS), out = 0;
 
     GT4C_U8(car_p, CAR_FIELD_UNK_6C6) = 0;
-    if (!gt4_vcall(session, 0x10140u, 0x180, session, 0, 0))
+    if (!gt4_session(session, 0x180, session, 0, 0, 0, 0, NULL))
         return;
     if ((GT4C_U8(car_p, CAR_FIELD_FLAGS_5B5) & 8) || GT4C_U8(car_p, CAR_5B6) || race_over(car))
         return;
@@ -130,7 +128,7 @@ void gt4_car_race_end(uint32_t car)
         }
     }
     if (!(int8_t)GT4C_U8(car_p, CAR_56A) &&
-        gt4_vcall(session, 0x10140u, 0x160, session, 0, 0) == 4) { /* func_0035FA50 */
+        gt4_session(session, 0x160, session, 0, 0, 0, 0, NULL) == 4) { /* func_0035FA50 */
         for (int i = 0; i < n; i++)
             if (GT4_U8(gt4_car_wheel(car, i) + 0x47)) {
                 out |= 2;
@@ -491,10 +489,6 @@ void gt4_race_before_step(uint32_t race)
             break;
         }
         GT4_U32(race + 0xbc) = GT4_U32(race + 0xb8) * 60u;
-        if (!gt4_phys_headless)
-            gt4_orig_call(0x003973d0u,
-                          GT4_U32(GT4_U32(GT4_U32(GT4_U32(race + 0x84) + 0x6c) + 0x80) + 4), 0,
-                          (float)(int32_t)GT4_U32(race + 0xb8), 0);
     }
     if (GT4_U32(race + 0xbc)) {
         GT4_U32(race + 0xbc) = GT4_U32(race + 0xbc) - 1;
@@ -586,15 +580,6 @@ static uint32_t car_of(uint32_t cond, uint32_t i)
 static uint32_t entry_of(uint32_t race, uint32_t i)
 {
     return GT4_U32(GT4_U32(GT4_U32(race + 0x60) + 8) + i * 4);
-}
-
-/* func_003C0E78: whether the race is a replay (the world's +0x298) */
-int gt4_race_replay(uint32_t race)
-{
-    uint32_t world = GT4_U32(race + 0x84);
-    if (!world)
-        return 0;
-    return gt4_vcall(world, 0x64, 0x298, 0, 0, 0) != 0;
 }
 
 /* func_0035DF80: race event `kind` for car i (the value), `extra` */
@@ -822,12 +807,12 @@ void gt4_race_entries_begin(uint32_t race, uint32_t cond)
         uint32_t e = GT4_U32(GT4_U32(list + 8) + i * 4),
                  car = cond + CONDUCTOR_FIELD_CARS_U + i * CAR_SIZE;
         GT4_U32(e + 0x18) = car;
-        GT4_U32(e + 0x2894) = car;
-        if (GT4_U32(e + 0x2880))
-            GT4_U32(GT4_U32(e + 0x2880) + 4) = car;
-        if (GT4_U32(e + 0x2880))
-            GT4_U32(GT4_U32(e + 0x2880)) = e + 0x2890;
-        GT4_U32(e + 0x3488) = 1;
+        GT4_U32(e + ENTRY_SHOWN + 4) = car;
+        if (GT4_U32(e + ENTRY_SHOWN_LINK))
+            GT4_U32(GT4_U32(e + ENTRY_SHOWN_LINK) + 4) = car;
+        if (GT4_U32(e + ENTRY_SHOWN_LINK))
+            GT4_U32(GT4_U32(e + ENTRY_SHOWN_LINK)) = e + ENTRY_SHOWN;
+        GT4_U32(e + ENTRY_MARKED) = 1;
         gt4_race_entry_reset(e, mode);
     }
 }

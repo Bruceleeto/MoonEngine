@@ -86,6 +86,10 @@ else ifeq ($(M32),1)
   CC  := $(CC) -m32 -msse2 -mfpmath=sse
   CXX := $(CXX) -m32 -msse2 -mfpmath=sse
   PKG := PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig $(PKG)
+else
+  # the physics keeps addresses in 32-bit words (phys_mem.h): its tables must sit low
+  CC  := $(CC) -fno-pie -no-pie
+  CXX := $(CXX) -fno-pie -no-pie
 endif
 ifneq ($(PLATFORM),dc)
 SDL_CFLAGS := $(shell $(PKG) --cflags sdl2)
@@ -192,7 +196,7 @@ MINIZ := third_party/miniz/miniz.c third_party/miniz/miniz_tdef.c \
   third_party/miniz/miniz_tinfl.c third_party/miniz/miniz_zip.c
 
 # Car and race physics: plain C floats, sqrt and trig through sh4zam.
-PHYSICS := guest_ram fpu_env curve mathf setup record garage runway lines init session laps \
+PHYSICS := phys_mem fpu_env curve mathf setup record garage runway lines init session laps \
   course_objects license_session engine car aero tyre drivetrain wheels clutch \
   gearbox body suspension chassis view surface ground collision walls driver ai \
   slip wear race misc step steer aids race_run ai_decision ai_race_craft ai_pace
@@ -440,7 +444,7 @@ $(DONE_UI): | $(DCMESH)
 	@rm -rf $(PC)/dc/ui && mkdir -p $(PC)/dc/ui
 	$(DCMESH) "$(DISC)" --ui $(PC)/dc/ui
 	$(call done,ui)
-# CORE.GT4 unpacked: guest_ram.c reads it page by page instead of keeping 6 MB;
+# CORE.GT4 unpacked: phys_mem.c reads its tables from it instead of unpacking 6 MB;
 # and its tables, for the loaders that unpack it all to copy a few (vol.h)
 $(DONE_CORE): $(DONE_FILES) | $(DCMESH)
 	$(DCMESH) "$(DISC)" --core $(PC)/root/CORE.BIN

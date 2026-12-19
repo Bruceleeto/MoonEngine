@@ -12,9 +12,9 @@
 #define GT4_S16(a) ((int32_t)(int16_t)GT4_U16(a))
 #define GT4_S8(a) ((int32_t)(int8_t)GT4_U8(a))
 
-#define GAME_SETTINGS 0x00620cd8u  /* D_00620CD8: game options and handicaps */
-#define AIR_DENSITY 0x00622308u    /* D_00622308 (float) */
-#define SPECIAL_TABLES 0x006205c8u /* D_006205C8: 3 x 0x78, for the layouts below */
+#define GAME_SETTINGS GT4_TUNE(0xcd8)  /* D_00620CD8: game options and handicaps */
+#define AIR_DENSITY GT4_TUNE(0x2308)    /* D_00622308 (float) */
+#define SPECIAL_TABLES GT4_TUNE(0x5c8) /* D_006205C8: 3 x 0x78, for the layouts below */
 
 /* func_0035A058: layouts with their own geometry table. */
 static int special_layout(uint32_t rec)
@@ -72,14 +72,14 @@ static void speed_curve(uint32_t c, uint32_t xs, uint32_t ys, uint32_t n, uint32
 static void assist_settings(void)
 {
     uint32_t cfg = GAME_SETTINGS, on = GT4_U8(cfg + 0x102) != 0;
-    GT4_U32(0x00620cb0u) = on;
+    GT4_U32(GT4_TUNE(0xcb0)) = on;
     if (!on)
         return;
     for (int t = 0; t < 2; t++) {
-        GT4_F32(0x00620cb8u + t * 4) = (float)(int32_t)GT4_U8(cfg + 0x105 + t) * K(0x3c23d70au);
-        GT4_F32(0x00620cc8u + t * 4) = (float)(int32_t)GT4_U8(cfg + 0x109 + t) * K(0x3c23d70au);
-        GT4_F32(0x00620cc0u + t * 4) = (float)(int32_t)GT4_U8(cfg + 0x107 + t) / 100.0f;
-        GT4_F32(0x00620cd0u + t * 4) = (float)(int32_t)GT4_U8(cfg + 0x10b + t) / 100.0f;
+        GT4_F32(GT4_TUNE(0xcb8) + t * 4) = (float)(int32_t)GT4_U8(cfg + 0x105 + t) * K(0x3c23d70au);
+        GT4_F32(GT4_TUNE(0xcc8) + t * 4) = (float)(int32_t)GT4_U8(cfg + 0x109 + t) * K(0x3c23d70au);
+        GT4_F32(GT4_TUNE(0xcc0) + t * 4) = (float)(int32_t)GT4_U8(cfg + 0x107 + t) / 100.0f;
+        GT4_F32(GT4_TUNE(0xcd0) + t * 4) = (float)(int32_t)GT4_U8(cfg + 0x10b + t) / 100.0f;
     }
 }
 
@@ -186,7 +186,7 @@ static float tyre_peak_slip(uint32_t t)
     }
 }
 
-#define TYRE_GRIP_SCALE 0x00620d97u /* D_00620CE7 + 0xB0: [3] percent */
+#define TYRE_GRIP_SCALE GT4_TUNE(0xd97) /* D_00620CE7 + 0xB0: [3] percent */
 
 /* func_003613D8: grip per surface, load sensitivity, and the tyre's base mu. */
 static void tyre_grip(uint32_t t, uint32_t src, float scale)
@@ -382,8 +382,8 @@ static void axle_travel(uint32_t p, uint32_t a, uint32_t rec, uint32_t i)
 }
 
 #define RPM_TO_RAD K(0x3dd6774eu) /* 2 pi / 60 */
-#define ROLLING_CURVE 0x00620938u /* D_00620938: gt4_curve against speed, then +0x4C a factor */
-#define CLASS_POWER 0x00622320u   /* D_00622320: [class][turbo] low, high (units of 10 PS) */
+#define ROLLING_CURVE GT4_TUNE(0x938) /* D_00620938: gt4_curve against speed, then +0x4C a factor */
+#define CLASS_POWER GT4_TUNE(0x2320)   /* D_00622320: [class][turbo] low, high (units of 10 PS) */
 
 /* func_0034F3F8's output (0x100 bytes, as the original's stack buffer):
    +0 peak power (PS), +4 peak torque (kgf m), +8 s16 rpm of the power peak,
@@ -550,20 +550,20 @@ static void power_class(uint32_t p, uint32_t cls, float power)
    the setting bytes at D_0062045A..D_00620474. */
 static void hybrid_constants(void)
 {
-#define HB(o) ((float)(int32_t)GT4_U8(0x00620400u + (o)))
-#define HF(o) GT4_F32(0x00843800u + (o))
+#define HB(o) ((float)(int32_t)GT4_U8(GT4_TUNE(0x400) + (o)))
+#define HF(o) GT4_F32(GT4_WORK(0x300) + (o))
     const float hundred = K(0x42c80000u), per = K(0x4474fffeu);
     float base = (HB(0x5a) + HB(0x5a)) + HB(0x5b), pw = HB(0x61) * base;
     HF(0xc0) = HB(0x5a);
     HF(0xc4) = HB(0x5b);
-    HF(0xc8) = (float)(int32_t)(GT4_U8(0x0062045cu) * 10);
-    HF(0xcc) = (float)(int32_t)(GT4_U8(0x0062045du) * 10);
-    HF(0xd0) = (float)(int32_t)(GT4_U8(0x0062045eu) * 10);
-    HF(0xd4) = (float)(int32_t)(GT4_U8(0x0062045fu) * 10);
+    HF(0xc8) = (float)(int32_t)(GT4_U8(GT4_TUNE(0x45c)) * 10);
+    HF(0xcc) = (float)(int32_t)(GT4_U8(GT4_TUNE(0x45d)) * 10);
+    HF(0xd0) = (float)(int32_t)(GT4_U8(GT4_TUNE(0x45e)) * 10);
+    HF(0xd4) = (float)(int32_t)(GT4_U8(GT4_TUNE(0x45f)) * 10);
     HF(0xd8) = HB(0x60) * K(0x3dccccccu);
     HF(0xdc) = pw;
-    HF(0xe0) = (float)(int32_t)(GT4_U8(0x00620462u) * 5);
-    HF(0xe4) = (float)(int32_t)(GT4_U8(0x00620463u) * 5);
+    HF(0xe0) = (float)(int32_t)(GT4_U8(GT4_TUNE(0x462)) * 5);
+    HF(0xe4) = (float)(int32_t)(GT4_U8(GT4_TUNE(0x463)) * 5);
     HF(0xe8) = HB(0x64) * hundred;
     HF(0xec) = HB(0x65) / K(0x47c35000u);
     HF(0xf0) = HB(0x66) / hundred;
@@ -592,7 +592,7 @@ static float car_rating(uint32_t p, const engine_summary *s)
     if (GT4_U8(d) == 7) { /* func_00356E08: the hybrid's motor */
         hybrid_constants();
         extra =
-            ((GT4_F32(0x008438c0u) + GT4_F32(0x008438c0u)) + GT4_F32(0x008438c4u)) / K(0x3f3c49bau);
+            ((GT4_F32(GT4_WORK(0x3c0)) + GT4_F32(GT4_WORK(0x3c0))) + GT4_F32(GT4_WORK(0x3c4))) / K(0x3f3c49bau);
     } else
         extra = GT4_U8(d + 0x13) == 4 ? K(0x41598a02u) : 0;
     power = power + extra;
@@ -824,9 +824,9 @@ static void engine_params(uint32_t e, uint32_t rec, int32_t cap_ps)
     }
 }
 
-#define DIFF_LETTERS 0x00620300u /* D_00620300: "frnmhvyt", the differential kinds */
-#define GEAR_TABLE 0x00620448u   /* D_00620448: 6 bytes per gear count 5..7 */
-#define ELECTRIC 0x00620308u     /* D_00620308..: settings of drive kind 5 */
+#define DIFF_LETTERS GT4_TUNE(0x300) /* D_00620300: "frnmhvyt", the differential kinds */
+#define GEAR_TABLE GT4_TUNE(0x448)   /* D_00620448: 6 bytes per gear count 5..7 */
+#define ELECTRIC GT4_TUNE(0x308)     /* D_00620308..: settings of drive kind 5 */
 
 /* func_0034AAD8: index of a differential letter (the letter when unknown). */
 static int8_t diff_kind(int8_t c)
@@ -882,8 +882,8 @@ static uint32_t drive_kind(uint32_t rec, uint32_t kind_at, uint32_t flag_at, uin
         GT4_F32(f_at) = GT4_F32(f_at) * K(0x3eb851edu);
         g = (float)(int32_t)(GT4_U8(ELECTRIC + 1) * 10) * K(0x411ccccc);
         GT4_F32(f_at) = GT4_F32(f_at) * ((float)(int32_t)GT4_U8(ELECTRIC) / 100.0f);
-        GT4_F32(0x0062030cu) = (float)(int32_t)GT4_U8(0x00620310u) / 100.0f;
-        GT4_F32(0x00620314u) = (float)(int32_t)GT4_U8(0x00620318u) / 100.0f;
+        GT4_F32(GT4_TUNE(0x30c)) = (float)(int32_t)GT4_U8(GT4_TUNE(0x310)) / 100.0f;
+        GT4_F32(GT4_TUNE(0x314)) = (float)(int32_t)GT4_U8(GT4_TUNE(0x318)) / 100.0f;
         GT4_F32(g_at) = g;
         return 5;
     }

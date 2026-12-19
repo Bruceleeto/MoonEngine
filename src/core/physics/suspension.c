@@ -8,14 +8,14 @@
 #define K(bits) gt4_f32(bits)
 #define ONE K(0x3f800000u)
 
-#define DAMPER_LINEAR 0x00620dd9u   /* byte */
-#define DAMPER_BLEND 0x00620cb0u    /* word: blend the dampers towards a square law */
-#define DAMPER_BUMP_V 0x00620cb8u   /* [axle] */
-#define DAMPER_BUMP_K 0x00620cc0u   /* [axle] */
-#define DAMPER_REB_V 0x00620cc8u    /* [axle] */
-#define DAMPER_REB_K 0x00620cd0u    /* [axle] */
-#define SIMPLE_TRANSFER 0x00620e11u /* byte: no lateral load transfer term */
-#define SETTINGS 0x00620cd8u
+#define DAMPER_LINEAR GT4_TUNE(0xdd9)   /* byte */
+#define DAMPER_BLEND GT4_TUNE(0xcb0)    /* word: blend the dampers towards a square law */
+#define DAMPER_BUMP_V GT4_TUNE(0xcb8)   /* [axle] */
+#define DAMPER_BUMP_K GT4_TUNE(0xcc0)   /* [axle] */
+#define DAMPER_REB_V GT4_TUNE(0xcc8)    /* [axle] */
+#define DAMPER_REB_K GT4_TUNE(0xcd0)    /* [axle] */
+#define SIMPLE_TRANSFER GT4_TUNE(0xe11) /* byte: no lateral load transfer term */
+#define SETTINGS GT4_TUNE(0xcd8)
 
 /* PS2 sqrt: of the magnitude, keeping a zero's sign. */
 static float ps2_sqrt(float x)
@@ -202,7 +202,7 @@ static float spring_rate(uint32_t car, int i)
 static float active_lift(uint32_t car, int i)
 {
     uint8_t *car_p = gt4_car_host(car);
-    uint32_t a = 0x00622268u + GT4_U8(GT4C_U32(car_p, CAR_PARAMS) + 0x1076) * 32u;
+    uint32_t a = GT4_TUNE(0x2268) + GT4_U8(GT4C_U32(car_p, CAR_PARAMS) + 0x1076) * 32u;
     uint8_t type = GT4_U8(a);
     if (type == 2) {
         float v = GT4C_F32(car_p, CAR_SPEED), hi = GT4_F32(a + 0x1c), lo;
@@ -214,7 +214,7 @@ static float active_lift(uint32_t car, int i)
         return (GT4_F32(a + 0x14) * (v - lo)) / (hi - lo);
     }
     if (type == 3) {
-        if (!GT4_U8(0x00620288u + GT4_U8(gt4_car_wheel(car, i) + 0x89)))
+        if (!GT4_U8(GT4_TUNE(0x288) + GT4_U8(gt4_car_wheel(car, i) + 0x89)))
             return GT4_F32(a + 0x14);
         return 0;
     }
@@ -227,7 +227,7 @@ static float active_lift(uint32_t car, int i)
 static float active_damp(uint32_t car, int i, float at)
 {
     uint8_t *car_p = gt4_car_host(car);
-    uint32_t params = GT4C_U32(car_p, CAR_PARAMS), a = 0x00622268u + GT4_U8(params + 0x1076) * 32u, b;
+    uint32_t params = GT4C_U32(car_p, CAR_PARAMS), a = GT4_TUNE(0x2268) + GT4_U8(params + 0x1076) * 32u, b;
     uint8_t *params_p = (uint8_t *)gt4_ptr(params);
     int axle = i >> 1;
     float bump = 0, f = 0, lift, x, d;

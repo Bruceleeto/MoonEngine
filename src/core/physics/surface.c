@@ -10,10 +10,9 @@
 #define K(bits) gt4_f32(bits)
 #define ONE K(0x3f800000u)
 
-#define SURFACE_FLAGS 0x006224b0u  /* 3 tables of 40-byte records per class: +0x00, +0xa0, +0x140 */
-#define SURFACE_CURVES 0x00843a40u /* built at run time: curve blocks of 0x84 bytes per class */
-#define LOOSE_SURFACE 0x00844050u  /* gain, spin curve points */
-#define CLASS_TABLE 0x0069f7b0u
+#define SURFACE_FLAGS GT4_TUNE(0x24b0)  /* 3 tables of 40-byte records per class: +0x00, +0xa0, +0x140 */
+#define SURFACE_CURVES GT4_WORK(0x540) /* built at run time: curve blocks of 0x84 bytes per class */
+#define LOOSE_SURFACE GT4_WORK(0xb50)  /* gain, spin curve points */
 
 static float ps2_sqrt(float x)
 {
@@ -23,11 +22,14 @@ static float ps2_sqrt(float x)
 /* surface kind -> class: 0 plain, 1 and 2 two rough classes */
 static int surface_class(uint8_t kind)
 {
-    uint32_t t;
-    if ((uint8_t)(kind - 2) >= 0x15)
+    switch (kind) {
+    case 2: case 3: case 4: case 5: case 13: case 14:
+        return 1;
+    case 6: case 20: case 21: case 22:
+        return 2;
+    default:
         return 0;
-    t = GT4_U32(CLASS_TABLE + (kind - 2) * 4);
-    return t == 0x00367240u ? 1 : t == 0x00367248u ? 2 : 0;
+    }
 }
 
 /* One table: two curves (x chosen by flag +0x00, y by flag +0x1f), their

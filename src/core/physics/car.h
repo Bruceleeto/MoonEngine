@@ -321,7 +321,7 @@ enum {
 };
 
 /* Drive layout table (D_00620478): 84 bytes per layout; byte 1 = wheel count. */
-#define GT4_LAYOUTS 0x00620478u
+#define GT4_LAYOUTS GT4_TUNE(0x478)
 static inline uint32_t gt4_car_layout(uint32_t car)
 {
     return GT4_LAYOUTS + GT4_U8(GT4_U32(car + CAR_PARAMS) + PARAMS_LAYOUT) * 84u;
@@ -401,7 +401,6 @@ void gt4_race_after_step(uint32_t race);                          /* func_003C03
 void gt4_race_entry_reset(uint32_t entry, uint32_t mode);         /* func_003B4E88 */
 void gt4_race_records_start(uint32_t race);                       /* func_003C0108 */
 void gt4_race_entries_begin(uint32_t race, uint32_t cond);        /* func_00387FB0's entries */
-int gt4_race_replay(uint32_t race);                               /* func_003C0E78 */
 void gt4_race_event(uint32_t race, int32_t kind, uint32_t i, int32_t extra); /* func_0035DF80 */
 void gt4_race_gap(uint32_t race, uint32_t i, uint32_t gap);                  /* func_0035E078 */
 void gt4_race_behind(uint32_t cond, uint32_t i, uint32_t laps);              /* func_0035E8E8 */
@@ -445,7 +444,7 @@ void gt4_ai_reset_lab_commit(void);
 void gt4_ai_abort_pass(uint32_t car);
 void gt4_car_driver(uint32_t car, uint32_t buf);
 void gt4_step(uint32_t conductor, int replay, uint32_t buf);
-/* func_0034DB30 */ /* func_00349FD0 (buf: 0x40 bytes of guest memory) */
+/* func_0034DB30 */ /* func_00349FD0 (buf: 0x40 bytes) */
 
 int gt4_wheel_axle(uint32_t layout, int i);
 uint32_t gt4_tyre_params(uint32_t params, int i, uint8_t surface);
@@ -531,9 +530,9 @@ void gt4_race_init_extra_car(uint32_t cond, uint32_t race, uint32_t i, uint32_t 
                              uint32_t car, const gt4_specdb_src *db, uint32_t scratch); /* func_0034D490 */
 void gt4_car_record_rows(const gt4_specdb_src *db, uint32_t gar,
                          uint32_t rec); /* func_004413C8 (no clear) */
-/* func_00354FF8: gear ratios x1000 at out for a top speed (km/h); buf: 0x18 bytes of guest memory */
+/* func_00354FF8: gear ratios x1000 at out for a top speed (km/h); buf: 0x18 bytes */
 void gt4_car_auto_ratios(uint32_t rec, int32_t top, uint32_t out, int clear, uint32_t buf);
-/* func_00363B10 (init.c); buf: 0x60 bytes of guest memory */
+/* func_00363B10 (init.c); buf: 0x60 bytes */
 uint32_t gt4_car_init(uint32_t car, uint32_t rec, uint32_t ground, uint32_t a3, uint32_t t0,
                       uint32_t t1, uint32_t idx, uint32_t kind, const float pos[4], int32_t start,
                       int32_t speed, uint32_t wear, uint32_t buf);
@@ -541,15 +540,29 @@ uint32_t gt4_car_init(uint32_t car, uint32_t rec, uint32_t ground, uint32_t a3, 
 void gt4_lines_setup(uint32_t lines, uint32_t course);  /* func_0046B0A8 */
 int gt4_lines_clear(uint32_t lines);                    /* func_0046B9F0 */
 float gt4_course_distance(uint32_t course, uint32_t q); /* func_003955E8: q = x, y, z, ground id */
-/* func_003E5818: a course's RNW4 block copied to guest memory at rnw, offsets made addresses */
+/* func_003E5818: a course's RNW4 block copied to rnw, offsets made addresses */
 void gt4_runway_relocate(uint32_t rnw);
-/* func_00444480: a new car's garage entry (0x178 bytes); scratch: 0x680 bytes of guest memory */
+/* func_00444480: a new car's garage entry (0x178 bytes); scratch: 0x680 bytes */
 int gt4_garage_new(uint32_t gar, uint64_t car, const gt4_specdb_src *db, uint32_t scratch);
-/* What the host gives the step: the SpecDB (the pit stop's tyre change)
-   and 0x7F0 bytes of guest memory (that, the steering wheel's state for
-   the force feedback and the wheels' effects). Missing host inputs can reach
-   gt4_orig_call: gameplay reports unsupported calls through no_original;
-   only oracle tests can execute the original through that bridge. */
+/* A race entry: the garage entry at +0x20 (0x178 bytes), the records from
+   +0x1158, and these. */
+#define ENTRY_SHOWN_LINK 0x1200u /* the link its presentation object is reached by */
+#define ENTRY_SHOWN 0x1210u /* that object: +0 marked, +4 its car, +0x64 the exhaust's pulses */
+#define ENTRY_PROFILE 0x1290u /* the driver's profile */
+#define ENTRY_GRID_SLOT 0x1294u
+#define ENTRY_MANUAL 0x1298u /* the gearbox: 0 automatic */
+#define ENTRY_SHIFT_KIND 0x129cu
+#define ENTRY_STABILITY 0x12a0u /* the stability aids allowed */
+#define ENTRY_TRACTION 0x12a4u /* traction control allowed */
+#define ENTRY_THIRD_AID 0x12a8u
+#define ENTRY_RECORD_1A5 0x12acu /* kept from a recording */
+#define ENTRY_TOP_SPEED 0x12b0u /* a machine test's result */
+#define ENTRY_WEAR 0x12c0u /* the car's wear, 0x20 bytes */
+#define ENTRY_NO_WEAR (ENTRY_WEAR + 0x14u) /* in it: 1 keeps the car as it is */
+#define ENTRY_MARKED 0x12e0u
+#define ENTRY_SIZE 0x1300u
+
+/* What the host gives the step: the SpecDB (the pit stop's tyre change). */
 /* The car's controller as the host (the platform, in the game) answers
    it, in place of the controller object of the original (its table at
    *(car+0xC)+0xD0), car by car: a hook returns 1 when it answered for
@@ -572,11 +585,11 @@ typedef struct {
     int (*write)(void *ctx, uint32_t car, const uint8_t *out);
 } gt4_phys_pads;
 extern gt4_phys_pads gt4_phys_pad;
-/* 1 when the car's controller object is the game's own class and has
-   nothing to do for table entry off (no device, or held) */
-int gt4_pad_idle(uint32_t car, uint32_t off, uint32_t fn);
 extern const gt4_specdb_src *gt4_phys_specdb;
-extern uint32_t gt4_phys_scratch;
+/* Whether a conductor is one of the phantom field's (race_run.c). */
+int gt4_phantom_conductor(uint32_t cond);
+/* Measurement only: each player's last corner speed ratio (ai.c). */
+extern float gt4_ai_corner_ratio[6];
 void gt4_tyre_blocks(uint32_t params, uint32_t rec, uint32_t which); /* func_00361570 */
 void gt4_tyre_static_load(uint32_t params, uint32_t which);          /* func_00361798 */
 void gt4_wheel_fresh(uint32_t car, int i);                           /* func_00362E58 */
@@ -609,7 +622,7 @@ void gt4_drive_settings(uint32_t cond);                            /* func_00347
 int gt4_session_start(uint32_t cond, uint32_t a1);
 int gt4_session_after_cars(uint32_t cond, const gt4_specdb_src *db);
 int gt4_position_order_cross(uint32_t cond_a, uint32_t a, uint32_t cond_b, uint32_t b);
-/* func_00361908 (buf: 0x20 bytes of guest memory) */
+/* func_00361908 (buf: 0x20 bytes) */
 void gt4_car_params(uint32_t params, uint32_t rec, int32_t mode, uint32_t kind, uint32_t race,
                     uint32_t entry, uint32_t buf);
 float gt4_engine_peak_power(uint32_t params, uint32_t wear); /* func_0034F3F8's peak power (PS) */

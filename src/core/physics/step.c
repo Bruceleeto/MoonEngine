@@ -1,9 +1,7 @@
 /* One physics step for every car (func_0034DB30): each subsystem runs over
    all cars before the next one starts, in the game's order. `replay` skips
-   the first car and the session-wide parts. Unsupported paths use
-   gt4_orig_call: gameplay installs no_original, which reports unsupported
-   calls; only oracle tests can run the original through the bridge. `buf`
-   is 0x40 bytes of guest memory for the controller's driver command. */
+   the first car and the session-wide parts. `buf`
+   is 0x40 bytes for the controller's driver command. */
 #include "car.h"
 #include "fields_conductor.h"
 #include "race_run.h"
@@ -27,34 +25,17 @@ static uint32_t order(uint32_t conductor, int k)
     return GT4_U32(conductor + ORDER + (uint32_t)k * 4);
 }
 
-static uint32_t orig1(uint32_t addr, uint32_t a0)
-{
-    gt4_orig_call(addr, a0, 0, 0, 0);
-    return gt4_orig_v0;
-}
-static uint32_t orig2(uint32_t addr, uint32_t a0, uint32_t a1)
-{
-    gt4_orig_call(addr, a0, a1, 0, 0);
-    return gt4_orig_v0;
-}
-
-/* The session's virtual table (conductor + 0x10140). */
+/* The session's methods. */
 static uint32_t session_call(uint32_t c, uint32_t off, uint32_t a1, uint32_t a2)
 {
-    return gt4_vcall(c, 0x10140u, off, a1, a2, 0);
+    return gt4_session(c, off, a1, a2, 0, 0, 0, NULL);
 }
 
 /* Car against car (session entry 0x20) for cars a and b; returns f0.
    The race sessions' (func_00365790) is rewritten. */
 static float cars_contact(uint32_t c, uint32_t a, uint32_t b, float k)
 {
-    uint32_t e = GT4_U32(c + CONDUCTOR_FIELD_SESSION_VTABLE_U) + 0x20;
-    if (GT4_U32(e + 4) == 0x00365790u)
-        return gt4_race_rubber_band(c + (uint32_t)(int32_t)(int16_t)GT4_U16(e),
-                                    car_at(c, a) + 0x104, car_at(c, b) + 0x104, k);
-    gt4_orig_a2 = car_at(c, b) + 0x104;
-    return gt4_orig_call(GT4_U32(e + 4), c + (uint32_t)(int32_t)(int16_t)GT4_U16(e),
-                         car_at(c, a) + 0x104, k, 0);
+    return gt4_race_rubber_band(c, car_at(c, a) + 0x104, car_at(c, b) + 0x104, k);
 }
 
 #define EACH(...)                                                                                  \
@@ -67,16 +48,6 @@ void gt4_step(uint32_t c, int replay, uint32_t buf)
 {
     int first, n, all = GT4_U8(c + CONDUCTOR_FIELD_DRIVING_MODE) == 2;
     uint32_t race = GT4_U32(c);
-
-    if (!gt4_phys_headless) {
-        if (gt4_race_replay(race))
-            GT4_ORIG(0x003f1148u, c); /* replay */
-        for (int i = 0; i < ncars(c); i++) {
-            uint32_t car = car_at(c, (uint32_t)i);
-            if (all || GT4_U8(car + CAR_VIBRATION_ON))
-                GT4_ORIG(0x0035be60u, car); /* pad vibration */
-        }
-    }
 
     if (GT4_U8(c + CONDUCTOR_FIELD_DRIVING_MODE)) {
         /* slowed time: step only when a car's time is due */
@@ -134,10 +105,6 @@ void gt4_step(uint32_t c, int replay, uint32_t buf)
     EACH(gt4_car_drivetrain(car))
     EACH(gt4_car_brake_heat(car))
     EACH(if ((int8_t)GT4_U8(car + 0x710) != 2) GT4_U32(car + 0x70c) = 0) /* func_00350308 */
-    if (!gt4_phys_headless && gt4_race_replay(race))
-        GT4_ORIG(0x003f12b0u, c); /* replay */
-    if (!gt4_phys_headless && gt4_race_replay(race))
-        GT4_ORIG(0x003f1368u, c);
     EACH({
         uint8_t t = GT4_U8(car + 0x735);
         if (t) {
@@ -230,19 +197,12 @@ void gt4_step(uint32_t c, int replay, uint32_t buf)
                                gt4_ptr(GT4_U32(car + CAR_SESSION) + CONDUCTOR_FIELD_UNK_CA58_U +
                                        GT4_U8(car + CAR_PLAYER) * 16u)))
             continue;
-        if (!gt4_phys_headless && !gt4_pad_idle(car, 0x30, 0x00426ea0u))
-            GT4_ORIG(0x00354a78u, car);
     }
     for (int i = first; i < n; i++) { /* func_003F3368 */
         uint32_t car = car_at(c, (uint32_t)i);
         GT4_U8(car + CAR_FIELD_UNK_6C4) =
             K(0x3f666666u) < GT4_F32(car + CAR_THROTTLE) && GT4_U8(car + CAR_62A) == 11;
     }
-    if (!gt4_phys_headless && !GT4_U32(GT4_U32(race + 0x84) + 0xcc8))
-        GT4_ORIG(0x0035f658u, c); /* the car the view follows */
-    if (!gt4_phys_headless)
-        for (int i = first; i < n; i++)
-            GT4_ORIG(0x003f71c8u, car_at(c, (uint32_t)i)); /* engine sound (car+0x9A0) */
     for (int i = first; i < n; i++) {
         uint32_t car = car_at(c, (uint32_t)i);
         if (GT4_U8(GT4_U32(car + CAR_PARAMS) + 0x32) == 3) {

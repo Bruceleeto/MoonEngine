@@ -8,10 +8,10 @@
 #define K(bits) gt4_f32(bits)
 
 #define COLUMN                                                                                     \
-    0x00845bf0u /* u32 mode (0 off, 1, 2), u32 load scaling, [2] limit, [2] gain, [2] damping */
+    GT4_WORK(0x1130) /* u32 mode (0 off, 1, 2), u32 load scaling, [2] limit, [2] gain, [2] damping */
 #define COMPLIANCE                                                                                 \
-    0x00620af0u /* u8 on; +0x10.. limit, gain, damping; curves at +0x34, +0x50, +0x64 */
-#define SURFACE_STEER 0x00620288u
+    GT4_TUNE(0xaf0) /* u8 on; +0x10.. limit, gain, damping; curves at +0x34, +0x50, +0x64 */
+#define SURFACE_STEER GT4_TUNE(0x288)
 
 enum {
     WHEEL_COLUMN_RATE = 0x18,
@@ -85,7 +85,7 @@ void gt4_car_steer_geometry(uint32_t car)
     for (int i = 0; i < n; i++) {
         uint32_t w = gt4_car_wheel(car, i);
         if (GT4_U8(layout + LAYOUT_KIND) == 1)
-            GT4_F32(w + WHEEL_STEER) = gt4_orig_call(0x003f7e20u, car, (uint32_t)i, 0, 0);
+            gt4_unsupported("two wheels");
         else
             GT4_F32(w + WHEEL_STEER) = wheel_angle(params, i, GT4C_F32(car_p, CAR_56C));
     }

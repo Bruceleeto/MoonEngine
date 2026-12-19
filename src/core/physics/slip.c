@@ -8,9 +8,9 @@
 
 #define K(bits) gt4_f32(bits)
 
-#define SLIP_TABLE 0x00620cd8u /* +0xb6.. per direction: on, start %, range (in 1/57.6) */
-#define SLIP_FADE_BRAKE 0x00620d8cu
-#define SLIP_FADE_DRIVE 0x00620d8du
+#define SLIP_TABLE GT4_TUNE(0xcd8) /* +0xb6.. per direction: on, start %, range (in 1/57.6) */
+#define SLIP_FADE_BRAKE GT4_TUNE(0xd8c)
+#define SLIP_FADE_DRIVE GT4_TUNE(0xd8d)
 
 /* func_00351358: factor from start% at rest to 1 at `range` km/h of wheel
    ground speed, for driving (1) or braking (0). */

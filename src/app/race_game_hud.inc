@@ -145,8 +145,8 @@ static void split_hud(race_game *g, double dt)
         {
             uint32_t car = gt4_race_run_car(g->run, i);
             s.oil_sign = race_hud_oil_sign_settings(GT4_F32(car + CAR_ENGINE_WEAR + 8),
-                                           GT4_F32(0x00620340u), GT4_U8(0x00620DA4u),
-                                           GT4_U8(0x00620DB0u));
+                                           GT4_F32(GT4_TUNE(0x340)), GT4_U8(GT4_TUNE(0xda4)),
+                                           GT4_U8(GT4_TUNE(0xdb0)));
         }
         s.aid = r.aid;
         s.brake_lock = r.brake_lock;
@@ -1631,8 +1631,6 @@ void race_game_draw_hud(race_game *g, double dt)
         return;
     }
     g->pad = plat_pad_id(0) >= 0;
-    if (getenv("MOON_RACE_SNAPSHOT"))
-        return; /* tests: the captured scene alone */
     if (getenv("MOON_RACE_FILM"))
         return; /* P: clean filming frame */
     /* the replay: the display off as replay_display_enable's default
@@ -1738,8 +1736,8 @@ void race_game_draw_hud(race_game *g, double dt)
     {
         uint32_t car = gt4_race_run_car(g->run, watched_car(g));
         s.oil_sign = race_hud_oil_sign_settings(GT4_F32(car + CAR_ENGINE_WEAR + 8),
-                                       GT4_F32(0x00620340u), GT4_U8(0x00620DA4u),
-                                           GT4_U8(0x00620DB0u));
+                                       GT4_F32(GT4_TUNE(0x340)), GT4_U8(GT4_TUNE(0xda4)),
+                                           GT4_U8(GT4_TUNE(0xdb0)));
     }
     s.aid = r.aid;
     s.brake_lock = r.brake_lock;

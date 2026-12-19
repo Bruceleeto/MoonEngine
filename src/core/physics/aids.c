@@ -15,7 +15,7 @@
 #define K(bits) gt4_f32(bits)
 #define F(o) GT4_F32(car + (o))
 
-#define AID_TABLE 0x00620cd8u /* global switches and levels */
+#define AID_TABLE GT4_TUNE(0xcd8) /* global switches and levels */
 
 enum {
     CAR_UNDERSTEER = 0x574,   /* 0..1, filtered (rate at +0x578) */
@@ -113,7 +113,7 @@ static void balance(uint32_t car)
             mode = GT4C_U8(car_p, CAR_56A);
             if (!((uint8_t)(mode - 1) < 2) && !GT4C_U8(car_p, CAR_56B) &&
                 (int8_t)GT4C_U8(car_p, CAR_FIELD_UNK_55) && GT4_U8(AID_TABLE + 0x134)) {
-                under = under * GT4_F32(0x006202a4u);
+                under = under * GT4_F32(GT4_TUNE(0x2a4));
                 if (1.0f < under)
                     under = 1.0f;
             }
@@ -140,7 +140,7 @@ static void balance(uint32_t car)
                 float b = (float)(int32_t)GT4_U8(AID_TABLE + 0xe0) * K(0x3dccccccu);
                 over = ((v * (b - a) + a) * (over - limit)) / (K(0x3fc90fd9u) - limit);
                 if ((int8_t)GT4C_U8(car_p, CAR_FIELD_UNK_55) && GT4_U8(AID_TABLE + 0x135))
-                    over = over * GT4_F32(0x006202a8u);
+                    over = over * GT4_F32(GT4_TUNE(0x2a8));
                 if (1.0f < over)
                     over = 1.0f;
             }
@@ -254,7 +254,7 @@ static void traction_control(uint32_t car, uint32_t s)
         best = best * fade;
     best = best * GT4_F32(s + 0x2c);
     if ((GT4C_U32(car_p, CAR_FIELD_THROTTLE_MODE) & 0xffff0000u) == 0x10000u)
-        best = best * GT4_F32(0x006220e0u + GT4C_U8(car_p, 0x81) * 4u); /* func_003F1E40 */
+        best = best * GT4_F32(GT4_TUNE(0x20e0) + GT4C_U8(car_p, 0x81) * 4u); /* func_003F1E40 */
     speed = F(CAR_SPEED);
     if (GT4_U8(AID_TABLE + 0x146)) {
         float from = (float)(int32_t)GT4_U8(AID_TABLE + 0x147) * K(0x4031c71bu);
@@ -298,11 +298,11 @@ static int abs_available(uint32_t s)
 {
     if (GT4_U16(s + 0x30))
         return 1;
-    if (!GT4_U8(0x006224a6u))
+    if (!GT4_U8(GT4_TUNE(0x24a6)))
         return 0;
     if (GT4_U8(s + 0x32))
         return 1;
-    if (GT4_U8(0x006224a8u))
+    if (GT4_U8(GT4_TUNE(0x24a8)))
         return 0;
     return GT4_U8(s + 0x33) != 0;
 }
@@ -342,10 +342,10 @@ static void stability(uint32_t car, uint32_t s, abs_work *a, int on)
                     a->side_add[2 + outside] = a->side_add[2 + outside] + b;
             }
         }
-        if ((GT4_U8(0x006224a7u) || F(CAR_THROTTLE_REQ) == 0) && GT4_U8(s + 0x32)) {
+        if ((GT4_U8(GT4_TUNE(0x24a7)) || F(CAR_THROTTLE_REQ) == 0) && GT4_U8(s + 0x32)) {
             float b = (under - GT4_F32(s + 0x14)) * GT4_F32(s + 0x10);
             if (0 < b) {
-                if (GT4_U8(0x006224a6u))
+                if (GT4_U8(GT4_TUNE(0x24a6)))
                     flags |= 2;
                 if (GT4_U8(s + 0x1c))
                     a->side_add[inside] = a->side_add[inside] + b;
@@ -373,7 +373,7 @@ static void stability(uint32_t car, uint32_t s, abs_work *a, int on)
             float f = gt4_select(1.0f - (under - K(0x3dccccccu)) * GT4_F32(s + 0x18) < 0, 0.0f,
                                  1.0f - (under - K(0x3dccccccu)) * GT4_F32(s + 0x18));
             if (f < 1.0f) {
-                if (GT4_U8(0x006224a6u) && !GT4_U8(0x006224a8u))
+                if (GT4_U8(GT4_TUNE(0x24a6)) && !GT4_U8(GT4_TUNE(0x24a8)))
                     flags |= 2;
                 if (GT4_U8(s + 0x1e)) {
                     a->side_slip[outside] = a->side_slip[outside] * f;
@@ -386,10 +386,10 @@ static void stability(uint32_t car, uint32_t s, abs_work *a, int on)
             }
         }
     }
-    if ((flags & 2) && GT4_U8(0x00620e10u) && !((uint8_t)(GT4C_U8(car_p, CAR_56A) - 1) < 2) &&
+    if ((flags & 2) && GT4_U8(GT4_TUNE(0xe10)) && !((uint8_t)(GT4C_U8(car_p, CAR_56A) - 1) < 2) &&
         !GT4C_U8(car_p, CAR_56B)) {
-        float k = gt4_select(1.0f - under * GT4_F32(0x006202a0u) < 0, 0.0f,
-                             1.0f - under * GT4_F32(0x006202a0u));
+        float k = gt4_select(1.0f - under * GT4_F32(GT4_TUNE(0x2a0)) < 0, 0.0f,
+                             1.0f - under * GT4_F32(GT4_TUNE(0x2a0)));
         F(CAR_THROTTLE) = F(CAR_THROTTLE) * k;
     }
     if (flags)
@@ -530,7 +530,7 @@ static int pit_limit(uint32_t car, uint32_t *out)
         return 0;
     limit = GT4_U8(block + 0x6e);
     if (!limit) {
-        limit = gt4_vcall(session, 0x10140u, 0x30, session, 0, 0)
+        limit = gt4_session(session, 0x30, session, 0, 0, 0, 0, NULL)
                     ? GT4_U8(block + 0x4e)
                     : GT4_U8(session + GT4C_U8(car_p, CAR_PLAYER) + 0xf866u);
         if (!limit)

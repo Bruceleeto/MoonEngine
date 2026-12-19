@@ -326,7 +326,7 @@ static void car_planes(uint32_t h, float out[5][4], float position[3], float vel
     for (int j = 0; j < 5; j++) {
         float local[3];
         for (int i = 0; i < 3; i++)
-            local[i] = GT4_F32(0x006a3978 + j * 16 + i * 4);
+            local[i] = GT4_F32(GT4_FIXED(GT4_FIX_GADGET) + j * 16 + i * 4);
         out[j][0] = c * local[0] + s * local[2];
         out[j][1] = local[1];
         out[j][2] = -s * local[0] + c * local[2];

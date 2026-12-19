@@ -44,7 +44,7 @@ void gt4_car_keep_state(uint32_t car)
     GT4C_F32(car_p, CAR_FIELD_PREVIOUS_COURSE_DISTANCE) = GT4C_F32(car_p, CAR_FIELD_COURSE_DISTANCE);
 }
 
-#define BRAKE_HEAT 0x00845a00u /* gain, cooling, cooling speed offset, level offset */
+#define BRAKE_HEAT GT4_WORK(0xf40) /* gain, cooling, cooling speed offset, level offset */
 
 /* func_003F38D8: brake temperature (WHEEL + 0xa4, 0..1): heating from the
    braking torque at the wheel's speed, cooling with speed. */
@@ -81,7 +81,7 @@ void gt4_car_brake_heat(uint32_t car)
 /* func_00579330 with func_00578598: the game's random generator (state at
    D_00874D50) and its conversion to a float in [0, 1) done on the bits (the
    R5900's leading-sign count, PLZCW). */
-#define RANDOM_STATE 0x00874d50u
+#define RANDOM_STATE GT4_ADDR(&gt4_tab.random)
 static float random01(void)
 {
     uint32_t x = GT4_U32(RANDOM_STATE) * 17u + 0x11u, r, lz, e, m;
@@ -284,10 +284,10 @@ static void msg_say(uint32_t car, uint32_t code, uint32_t time)
         GT4_U8(m + 6) = (uint8_t)code;
         GT4_U8(m + 1) = (uint8_t)(now << 4 | code);
     }
-    GT4_U8(m + 2) = (uint8_t)(time != 0xffffffffu ? time : GT4_U8(0x00620880u + code));
-    if (GT4_U8(0x006208a0u + now) == GT4_U8(0x006208a0u + code))
+    GT4_U8(m + 2) = (uint8_t)(time != 0xffffffffu ? time : GT4_U8(GT4_TUNE(0x880) + code));
+    if (GT4_U8(GT4_TUNE(0x8a0) + now) == GT4_U8(GT4_TUNE(0x8a0) + code))
         return;
-    GT4_U8(m + 3) = GT4_U8(0x006208a0u + now) ? 0x24 : 0x18;
+    GT4_U8(m + 3) = GT4_U8(GT4_TUNE(0x8a0) + now) ? 0x24 : 0x18;
 }
 
 /* func_0035C9B0 */
@@ -403,10 +403,10 @@ void gt4_car_messages(uint32_t car)
     }
     if ((int8_t)GT4_U8(m + 3) > 0) {
         GT4_U8(m + 3) = (uint8_t)(GT4_U8(m + 3) - 1);
-        if (!GT4_U8(0x006208a0u + msg_now(car)) && (int8_t)GT4_U8(m + 3) < 0x19)
+        if (!GT4_U8(GT4_TUNE(0x8a0) + msg_now(car)) && (int8_t)GT4_U8(m + 3) < 0x19)
             GT4_U8(m + 3) = 0;
     }
-    dir = (int8_t)GT4_U8(0x00620890u + msg_now(car)); /* func_0035C938 */
+    dir = (int8_t)GT4_U8(GT4_TUNE(0x890) + msg_now(car)); /* func_0035C938 */
     if (dir != 1 && dir != -1)
         dir = 0;
     if (!msg_phase(GT4_U8(m + 4))) {
@@ -427,7 +427,7 @@ void gt4_car_messages(uint32_t car)
     }
     if (GT4_U8(m + 5))
         return;
-    if ((int8_t)GT4_U8(0x00620890u + msg_now(car)) != 2 && !msg_phase(GT4_U8(m + 4)))
+    if ((int8_t)GT4_U8(GT4_TUNE(0x890) + msg_now(car)) != 2 && !msg_phase(GT4_U8(m + 4)))
         return; /* func_0035C980 */
     {
         uint32_t c = GT4_U8(m + 4) + 1u;
@@ -462,7 +462,10 @@ void gt4_car_idle_count(uint32_t car)
    (conductor+0xCCA4, low nibble; func_003F40A8 / func_003F4450). */
 void gt4_cars_relations(uint32_t obj)
 {
-    uint32_t cond = GT4_U32(obj), n = GT4_U32(cond + CONDUCTOR_FIELD_CAR_COUNT_U);
+    uint32_t cond = GT4_U32(obj), n;
+    if (!cond)
+        return;
+    n = GT4_U32(cond + CONDUCTOR_FIELD_CAR_COUNT_U);
     for (uint32_t i = 0; (int32_t)i < (int32_t)n; i++)
         for (uint32_t j = 0; (int32_t)j < (int32_t)n; j++) {
             uint32_t k = i * 6 + j, cnt = obj + 4 + k * 2, tij = obj + 0x4c + k,

@@ -6018,9 +6018,9 @@ int main(int argc, char **argv)
         }
         if (!strcmp(argv[i], "--time-trial")) {
             race_time_trial = race_preview = race_drive = 1;
-            pre_race_preview = !getenv("MOON_RACE_SNAPSHOT");
+            pre_race_preview = 1;
             continue;
-        } /* a capture: straight to its moment */
+        }
         if (!strcmp(argv[i], "--pre-race")) {
             pre_race_preview = race_preview = race_drive = 1;
             continue;

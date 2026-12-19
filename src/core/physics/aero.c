@@ -4,10 +4,10 @@
 #define K(bits) gt4_f32(bits)
 
 /* Slipstream constants (D_0062230C..D_00622318). */
-#define SLIP_DRAG_MIN 0x0062230cu /* drag factor in full slipstream (0.5) */
-#define SLIP_DOWN_MIN 0x00622310u /* downforce factor in full slipstream (1.0) */
-#define SLIP_RISE 0x00622314u     /* per second, times the target (2.0) */
-#define SLIP_FALL 0x00622318u     /* per second (0.5) */
+#define SLIP_DRAG_MIN GT4_TUNE(0x230c) /* drag factor in full slipstream (0.5) */
+#define SLIP_DOWN_MIN GT4_TUNE(0x2310) /* downforce factor in full slipstream (1.0) */
+#define SLIP_RISE GT4_TUNE(0x2314)     /* per second, times the target (2.0) */
+#define SLIP_FALL GT4_TUNE(0x2318)     /* per second (0.5) */
 
 /* func_003F2DB8: some aero kinds add a share of the downforce scale to the
    rear value, weighted by CAR_698. */

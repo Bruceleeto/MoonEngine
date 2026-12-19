@@ -6,11 +6,11 @@
 #define K(bits) gt4_f32(bits)
 #define STEP K(0x3c888888u) /* 1/60, fixed */
 
-#define VIEW_YAW_K 0x0069f4c8u
-#define VIEW_YAW_DAMP 0x0069f4d0u
-#define VIEW_SWAY_ON 0x006202b0u /* byte */
-#define VIEW_BOB_ON 0x006202b5u  /* byte */
-#define VIEW_SPRINGS 0x006202c8u /* limit, gain, stiffness, damping; twice */
+#define VIEW_YAW_K GT4_FIXED(GT4_FIX_VIEW)
+#define VIEW_YAW_DAMP GT4_FIXED(GT4_FIX_VIEW + 0x8)
+#define VIEW_SWAY_ON GT4_TUNE(0x2b0) /* byte */
+#define VIEW_BOB_ON GT4_TUNE(0x2b5)  /* byte */
+#define VIEW_SPRINGS GT4_TUNE(0x2c8) /* limit, gain, stiffness, damping; twice */
 
 /* Per-player view block: session + 0xcab8 + player * 0x30. */
 static uint32_t view_block(uint32_t car)
@@ -100,7 +100,7 @@ static int vibration_mode(uint32_t car)
     if (mode == 4)
         return GT4C_U8(car_p, CAR_5B6) ? 0 : 2;
     c = GT4C_U32(car_p, 0);
-    if (!GT4_U32(c + 0xe0) && !GT4_U32(GT4_U32(c + 0x84) + 0x10000 - 0xfb0))
+    if (!GT4_U32(c + 0xe0) && !GT4_U32(GT4_U32(c + 0x84) + WORLD_VIEWED))
         return 1;
     if (mode == 2)
         return 0;
@@ -243,7 +243,7 @@ void gt4_car_vibration_engine(uint32_t car)
         e = e * K(0x3f000000u);
     if (quiet)
         e = e * K(0x3f000000u);
-    q = clamp127(cvtw((e * K(0x42fe0000u)) * GT4_F32(0x00843694u)));
+    q = clamp127(cvtw((e * K(0x42fe0000u)) * GT4_F32(GT4_WORK(0x194))));
     GT4C_U8(b_p, CAR_BLOCK_VIBRATION) = (uint8_t)(((int32_t)GT4C_U8(b_p, CAR_BLOCK_VIBRATION) + q) / 2);
     if (over < 0)
         over = 0;
@@ -255,11 +255,11 @@ void gt4_car_vibration_engine(uint32_t car)
     x = (K(0x3f800000u) - x) * K(0x3f199999u) + K(0x3eccccccu);
     if (quiet)
         x = x * K(0x3f000000u);
-    q = clamp127(cvtw((x * K(0x42fe0000u)) * GT4_F32(0x00843698u)));
+    q = clamp127(cvtw((x * K(0x42fe0000u)) * GT4_F32(GT4_WORK(0x198))));
     GT4C_U8(b_p, CAR_BLOCK_UNK_605) = (uint8_t)(((int32_t)GT4C_U8(b_p, CAR_BLOCK_UNK_605) + q) / 2);
     GT4C_U8(b_p, CAR_BLOCK_UNK_606) = (uint8_t)clamp127(
-        cvtw((float)(int32_t)GT4C_U8(b_p, CAR_BLOCK_UNK_606) * GT4_F32(0x0084369cu)));
-    GT4C_F32(b_p, CAR_BLOCK_UNK_504) = GT4C_F32(b_p, CAR_BLOCK_UNK_504) * GT4_F32(0x008436a0u);
+        cvtw((float)(int32_t)GT4C_U8(b_p, CAR_BLOCK_UNK_606) * GT4_F32(GT4_WORK(0x19c))));
+    GT4C_F32(b_p, CAR_BLOCK_UNK_504) = GT4C_F32(b_p, CAR_BLOCK_UNK_504) * GT4_F32(GT4_WORK(0x1a0));
 }
 
 void (*gt4_wheel_smoke)(void *user, uint32_t car, uint32_t e);
@@ -276,7 +276,7 @@ static void wheel_effects(uint32_t car, int i, const float *p, uint32_t vel)
     uint8_t *car_p = gt4_car_host(car);
     uint32_t w = gt4_car_wheel(car, i), g = car + CAR_GROUND + (uint32_t)i * GROUND_SIZE;
     uint8_t *w_p = (uint8_t *)gt4_ptr(w);
-    uint32_t e = gt4_phys_scratch + 0x7a0;
+    uint32_t e = GT4_SCRATCH(0x7a0);
     GT4_U32(e) = (uint32_t)i;
     GT4_U32(e + 4) = GT4C_U8(w_p, 0x89);
     GT4_F32(e + 8) = p[0];
@@ -295,16 +295,6 @@ static void wheel_effects(uint32_t car, int i, const float *p, uint32_t vel)
         gt4_wheel_smoke(gt4_wheel_smoke_user, car, e);
     if (gt4_wheel_leaves && (GT4_U8(g + 0x33) & 0x20))
         gt4_wheel_leaves(gt4_wheel_smoke_user, car, e, vel);
-    if (gt4_phys_headless)
-        return;
-    gt4_orig_a2 = GT4C_U8(car_p, (CAR_POSITION + 0x440));
-    gt4_orig_a3 = g + 0xc;
-    gt4_orig_call(0x00395c70u, GT4C_U32(car_p, CAR_COURSE), e, 0, 0);
-    if (GT4_U8(g + 0x33) & 0x20) {
-        gt4_orig_a2 = vel;
-        gt4_orig_a3 = g + 0xc;
-        gt4_orig_call(0x00395c98u, GT4C_U32(car_p, CAR_COURSE), e, 0, 0);
-    }
 }
 
 /* func_003668F0: the effects at each wheel's contact point; params+0x32 =
@@ -316,11 +306,7 @@ void gt4_car_wheel_effects(uint32_t car)
     uint32_t b = car + CAR_POSITION, lay = gt4_car_layout(car), vel;
     uint8_t *b_p = (uint8_t *)gt4_ptr(b);
     float p[3];
-    if (!gt4_phys_scratch) {
-        GT4_ORIG(0x003668f0u, car);
-        return;
-    }
-    vel = gt4_phys_scratch + 0x7e0;
+    vel = GT4_SCRATCH(0x7e0);
     GT4_F32(vel) = GT4C_F32(car_p, CAR_VELOCITY);
     GT4_F32(vel + 4) = GT4C_F32(car_p, 0x650);
     GT4_F32(vel + 8) = -GT4C_F32(car_p, 0x64c);

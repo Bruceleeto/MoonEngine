@@ -35,9 +35,9 @@ typedef struct {
     float b_hi1, b_hi0;            /* b > b_hi0: loss up to b_change at b_hi1 */
 } gt4_wear_params;
 
-#define GT4_WEAR_PARAMS 0x00620320u
-#define GT4_GAME_SETTINGS 0x00620cd8u
-#define GT4_ENGINE_BRAKE_ALT 0x00620e14u /* byte: alternative engine braking */
+#define GT4_WEAR_PARAMS GT4_TUNE(0x320)
+#define GT4_GAME_SETTINGS GT4_TUNE(0xcd8)
+#define GT4_ENGINE_BRAKE_ALT GT4_TUNE(0xe14) /* byte: alternative engine braking */
 
 /* func_0034E9A0: torque at `speed` (rad/s); wear NULL = no wear. */
 float gt4_engine_torque(const gt4_engine *e, float speed, const gt4_engine_wear *wear);

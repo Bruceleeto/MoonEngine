@@ -44,10 +44,10 @@ static void damage_light(uint32_t car, int lit, int hold)
         GT4_U8(s + 6) = (uint8_t)lit;
         GT4_U8(s + 1) = (uint8_t)((cur << 4) | lit);
     }
-    GT4_U8(s + 2) = hold != -1 ? (uint8_t)hold : GT4_U8(0x00620880u + (uint32_t)lit);
-    if (GT4_U8(0x006208a0u + (uint32_t)cur) == GT4_U8(0x006208a0u + (uint32_t)lit))
+    GT4_U8(s + 2) = hold != -1 ? (uint8_t)hold : GT4_U8(GT4_TUNE(0x880) + (uint32_t)lit);
+    if (GT4_U8(GT4_TUNE(0x8a0) + (uint32_t)cur) == GT4_U8(GT4_TUNE(0x8a0) + (uint32_t)lit))
         return;
-    GT4_U8(s + 3) = GT4_U8(0x006208a0u + (uint32_t)cur) ? 0x24 : 0x18;
+    GT4_U8(s + 3) = GT4_U8(GT4_TUNE(0x8a0) + (uint32_t)cur) ? 0x24 : 0x18;
 }
 
 /* func_0035CF88: the light for a knock from another car, by contact
@@ -214,11 +214,11 @@ enum {
     CAR_VIEW_SHAKE = 0x714,
 };
 
-#define SHAKE_ON 0x006202bau    /* byte: kick the view on hits */
-#define SHAKE_PARAM 0x006202c8u /* +0x20 threshold, +0x24 cap, +0x28 base, +0x30 gain */
-#define RESTITUTION 0x00846634u
-#define CAR_RESTITUTION 0x00846630u
-#define FRICTION 0x0084663cu
+#define SHAKE_ON GT4_TUNE(0x2ba)    /* byte: kick the view on hits */
+#define SHAKE_PARAM GT4_TUNE(0x2c8) /* +0x20 threshold, +0x24 cap, +0x28 base, +0x30 gain */
+#define RESTITUTION GT4_WORK(0x1174)
+#define CAR_RESTITUTION GT4_WORK(0x1170)
+#define FRICTION GT4_WORK(0x117c)
 #define SHAKE_BLOCK 0xcab8u /* conductor: 0x30 bytes per car */
 
 static uint32_t point(uint32_t h, int k)
@@ -1561,10 +1561,10 @@ static float ee_div(float a, float b)
 static void solver_constants(float k)
 {
     float a = k * 0.0f, b = k * K(0x40e00000u), c = k * K(0x3e4ccccc);
-    GT4_F32(0x00846634u) = a + K(0x3d4ccccc);
-    GT4_F32(0x00846638u) = K(0x41200000u) - b;
-    GT4_F32(0x0084663cu) = c + K(0x3f000000u);
-    GT4_F32(0x00846630u) = a + K(0x3f000000u);
+    GT4_F32(GT4_WORK(0x1174)) = a + K(0x3d4ccccc);
+    GT4_F32(GT4_WORK(0x1178)) = K(0x41200000u) - b;
+    GT4_F32(GT4_WORK(0x117c)) = c + K(0x3f000000u);
+    GT4_F32(GT4_WORK(0x1170)) = a + K(0x3f000000u);
 }
 
 /* func_0045C170: car i's hull h: its eight-sided outline (corners at
@@ -1583,7 +1583,7 @@ static void hull_setup(uint32_t h, uint32_t i, uint32_t course, uint32_t car, fl
     GT4_F32(h + 0x494) = hl = l * K(0x3f000000u);
     GT4_F32(h + 0x498) = ht;
     GT4_U32(h + 0x488) = course;
-    mass = m * GT4_F32(0x00846638u); /* func_0045C0D8 */
+    mass = m * GT4_F32(GT4_WORK(0x1178)); /* func_0045C0D8 */
     inv_h = ee_div(K(0x3f800000u), ht);
     x0 = w - cf;  /* f9 */
     x1 = cf - hl; /* f7 */

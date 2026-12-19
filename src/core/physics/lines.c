@@ -9,7 +9,7 @@
 #include <string.h>
 
 #define LINE_MAGIC 0x4e4c4441u /* "ADLN" */
-#define LINE_ORDER 0x00624018u /* D_00624018: the order the lines are built in */
+#define LINE_ORDER GT4_TUNE(0x4018) /* D_00624018: the order the lines are built in */
 #define PI K(0x40490fdau)
 #define TWO_PI K(0x40c90fdau)
 #define K(bits) gt4_f32(bits)

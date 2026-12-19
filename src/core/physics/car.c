@@ -114,11 +114,11 @@ static void pit_service(uint32_t car)
             if (choose) {
                 if (!gt4_phys_specdb) {
                     GT4C_U16(b_p, CAR_BLOCK_PIT_SERVICE_COUNTDOWN) = (uint16_t)(t + 1);
-                    GT4_ORIG(0x0035c0b8u, car);
+                    gt4_unsupported("pit tyres without the SpecDB");
                     return;
                 }
                 {
-                    uint32_t rec = gt4_phys_scratch, gar = gt4_phys_scratch + 0x600;
+                    uint32_t rec = GT4_SCRATCH(0), gar = GT4_SCRATCH(0x600);
                     uint32_t entry =
                         GT4_U32(GT4_U32(GT4_U32(GT4C_U32(car_p, 0) + 0x60) + 8) + player * 4) + 0x20;
                     gt4_mem_copy(gar, entry, 0x178); /* func_004441B8 */

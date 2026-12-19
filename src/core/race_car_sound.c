@@ -11,7 +11,7 @@
 #define K(bits) gt4_f32(bits##u)
 #define F(o) (*(float *)(f->b + (o)))
 #define I(o) (*(int32_t *)(f->b + (o)))
-#define C(o) GT4_F32(0x00843630u + (o)) /* D_00843630: the sound constants */
+#define C(o) GT4_F32(GT4_WORK(0x130) + (o)) /* D_00843630: the sound constants */
 
 const uint8_t gt4_car_wheel_effect[11] = {25, 24, 26, 21, 22, 55, 59, 27, 57, 58, 58};
 const uint8_t gt4_car_tone_effect[5] = {28, 29, 19, 12, 71};
@@ -20,7 +20,7 @@ const uint8_t gt4_car_tone_effect[5] = {28, 29, 19, 12, 71};
    times 0x3C23D70A, five camera modes of 24 levels. */
 static float level(int mode, int k)
 {
-    return (float)(int16_t)GT4_U16(0x00622330u + (uint32_t)(mode * 48 + k * 2)) * K(0x3c23d70a);
+    return (float)(int16_t)GT4_U16(GT4_TUNE(0x2330) + (uint32_t)(mode * 48 + k * 2)) * K(0x3c23d70a);
 }
 
 static uint32_t wheel_at(uint32_t car, int w)
@@ -39,7 +39,7 @@ static int sound_kind(uint32_t car)
     if (k == 4)
         return GT4_U8(a1 + 0x4b2) ? 0 : 2;
     uint32_t a0 = GT4C_U32(car_p, 0);
-    if (!GT4_U32(a0 + 0xe0) && !GT4_U32(GT4_U32(a0 + 0x84) + 0xf050u))
+    if (!GT4_U32(a0 + 0xe0) && !GT4_U32(GT4_U32(a0 + 0x84) + WORLD_VIEWED))
         return 1;
     if (k == 2)
         return 0;
@@ -88,25 +88,25 @@ static float wind(uint32_t car, float *pitch)
     return C(0x2c) < f6 ? C(0x2c) : f6;
 }
 
-/* func_00350DA0: the driven shaft's rpm, by the drive (jump table 0069F650) */
+/* func_00350DA0: the driven shaft's rpm, by the drive */
 static float shaft(uint32_t car)
 {
     uint8_t *car_p = gt4_car_host(car);
     uint32_t p = GT4C_U32(car_p, 0x10) + 0x234;
     unsigned kind = GT4_U8(p);
-    if (kind >= 11)
-        return 0;
-    uint32_t branch = GT4_U32(0x0069f650u + kind * 4);
     float r = GT4C_F32(car_p, 0x634), f = GT4C_F32(car_p, 0x630);
-    if (branch == 0x00350dd8u)
+    switch (kind) {
+    case 0: case 4: case 5: case 6: case 7:
         return r;
-    if (branch == 0x00350de0u)
+    case 1: case 2: case 9:
         return f;
-    if (branch == 0x00350de8u)
+    case 3: case 10:
         return (f + r) * K(0x3f000000);
-    if (branch == 0x00350e08u)
+    case 8:
         return r + GT4_F32(p + 4) * (f - r);
-    return 0;
+    default:
+        return 0;
+    }
 }
 
 /* func_0034FED0 (turbine2): electric (00356D88), hybrid (00369510) or
@@ -259,8 +259,8 @@ void gt4_car_sound_setup_race(gt4_car_sound_setup *s, uint32_t cond, unsigned mo
             s->wheel_on[slot[k]] = 1;
     /* 00391A60 -> 0039A7A0: D_006A0250 [mode][3] {falloff, near} */
     for (int k = 0; k < 3; k++) {
-        s->falloff[k] = GT4_F32(0x006a0250u + mode * 24 + k * 8);
-        s->near[k] = GT4_F32(0x006a0254u + mode * 24 + k * 8);
+        s->falloff[k] = GT4_F32(GT4_FIXED(GT4_FIX_FALLOFF) + mode * 24 + k * 8);
+        s->near[k] = GT4_F32(GT4_FIXED(GT4_FIX_FALLOFF + 0x4) + mode * 24 + k * 8);
     }
     s->master = master;
 }
@@ -375,8 +375,8 @@ void gt4_car_sound_frame_build(gt4_car_sound_frame *frame, gt4_car_sound_state *
        when the car model posts it (003B6B78: the interface +0x64, read
        and cleared, and the model's exhaust count, vt+0x148). Native
        003D6D30 presentation clock posts it before this sound frame. */
-    uint32_t fire = GT4_U32(entry + 0x2890 + 0x64);
-    GT4_U32(entry + 0x2890 + 0x64) = 0;
+    uint32_t fire = GT4_U32(entry + ENTRY_SHOWN + 0x64);
+    GT4_U32(entry + ENTRY_SHOWN + 0x64) = 0;
     if (!replaying && fire) {
         int r = (int)(random & 1) + 1;
         if (r == 1)
@@ -631,10 +631,10 @@ void gt4_car_sound_requests(const gt4_car_sound_frame *frame, gt4_car_sound_stat
     /* +0x7A4..+0x824: one-shots over D_006213E4 (0.001), D_00621418 */
     for (int i = 0; i < 11; i++) {
         float v = F(0x2a0 + i * 4);
-        if (!(GT4_F32(0x006213e4u) <= v))
+        if (!(GT4_F32(GT4_TUNE(0x13e4)) <= v))
             continue;
-        uint32_t e = GT4_U32(0x00621418u + (uint32_t)i * 8),
-                 at = GT4_U32(0x0062141cu + (uint32_t)i * 8);
+        uint32_t e = GT4_U32(GT4_TUNE(0x1418) + (uint32_t)i * 8),
+                 at = GT4_U32(GT4_TUNE(0x141c) + (uint32_t)i * 8);
         float g = v * att[at]; /* 00392EB8 */
         if (g == 0)
             continue;
