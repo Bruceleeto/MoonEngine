@@ -26,6 +26,9 @@
 #define DCM_MAGIC 0x384d4344u /* "DCM8" */
 #define DCM_CAM_POINTS 7 /* views 0 (bumper), 1 (chase) .. 6 (roof) */
 enum { DCM_WORLD, DCM_FAR, DCM_SKY, DCM_GLOW, DCM_SETS }; /* glow: a car's lamps on the road */
+/* a course has three more: where its road shines (the alpha, on black), and
+   the mirrored scenery it shines with and that one's sky (dcm_sheen) */
+enum { DCM_MASK = DCM_SETS, DCM_SHEEN, DCM_SHEEN_SKY, DCM_ALL_SETS };
 /* a car's other sets: the dark patch under it, and the shape that is laid
    flat along the sun for its shadow */
 enum { DCM_CONTACT = DCM_FAR, DCM_CAST = DCM_SKY };
@@ -107,6 +110,8 @@ typedef struct {
                                    the next ones alternate */
 #define DCM_STRIP_LAMP_OFF 32u  /* the lamps with the brake released */
 #define DCM_STRIP_LAMP_ON 64u   /* and pressed */
+#define DCM_STRIP_NO_DEPTH 128u /* a course's layer that keeps no depth: some float a few
+                                   centimetres over the road and would hide its sheen */
 typedef struct {
     uint16_t len;   /* vertices, >= 3 */
     int16_t tex;    /* texture index, -1 none */
@@ -131,8 +136,19 @@ typedef struct {
 /* A course file's sets are packed (magic DCM_PACKED): after the groups and
    strips come dcm_grid[ngroups], a u32 count, that many ARGB colours, and
    dcm_pvert[nverts]. A position is the grid's origin + p * step, the same
-   step for every group that fits it so that neighbours meet exactly. */
-#define DCM_PACKED 0x394d4344u /* "DCM9" */
+   step for every group that fits it so that neighbours meet exactly.
+   A dcm_sheen follows its header, and it has DCM_ALL_SETS sets. */
+#define DCM_PACKED 0x424d4344u /* "DCMB" */
+/* The road's sheen (race_view.c's course_sheen): the scenery's picture, w by h
+   texels, blurred blur times, times rgb, goes on the road by the mask's
+   alpha: added, or with mix in place of the road's colour. And the tyres'
+   smoke and spray: a texture, how much brighter and stronger it is stored. */
+typedef struct {
+    uint32_t w, h, blur, mix; /* w 0: no sheen */
+    float rgb[3], fog_distance, fog_max, fog_rgb[3];
+    int32_t smoke_tex; /* -1 none */
+    float smoke_gain, smoke_again;
+} dcm_sheen;
 typedef struct {
     float origin[3], step, uv_step;
 } dcm_grid;

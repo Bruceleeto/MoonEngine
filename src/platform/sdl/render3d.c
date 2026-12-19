@@ -3179,6 +3179,7 @@ int r3d_begin_target_view(int size)
     return 1;
 }
 
+int r3d_sheen_mix;
 void r3d_end_target_add(const float rgb[3], int blur)
 {
     r3d_end_target_add_road(rgb, blur, NULL);
@@ -3278,7 +3279,7 @@ void r3d_end_target_add_road(const float rgb[3], int blur, const r3d_view *road)
         (void)road;
         glEnable(GL_BLEND);
         glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-        glBlendFuncSeparate(GL_DST_ALPHA, GL_ONE, GL_ONE, GL_ZERO);
+        glBlendFuncSeparate(GL_DST_ALPHA, r3d_sheen_mix ? GL_ONE_MINUS_DST_ALPHA : GL_ONE, GL_ONE, GL_ZERO);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glDisable(GL_BLEND);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);

@@ -19,6 +19,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "race_smoke.h"
+
 #define NEAR_CLIP 0.2f
 #define FAR_CLIP 4000.0f /* metres: groups wholly beyond are skipped */
 
@@ -70,7 +72,10 @@ struct dc_course {
     uint8_t *shown; /* this frame's world models */
     int nmodels;
     dc_tex *tex;
-    dc_set set[DCM_SETS];
+    dc_set set[DCM_ALL_SETS];
+    dcm_sheen sheen;
+    pvr_ptr_t picture; /* what its road shines with, picture_w by _h; NULL none */
+    int picture_w, picture_h;
     uint32_t parts; /* a car: 1 << DCM_* of the parts its world set has */
     dcm_fit fit;
     dc_course *wheel, *wing; /* fitted parts, NULL its own */
@@ -125,9 +130,10 @@ static void gs_blend(uint8_t alpha, int *src, int *dst)
     *dst = blend_factor(d == 1, (a == 1) - (b == 1));
 }
 
-static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst, int cull)
+static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst, int cull,
+                                          int no_depth)
 {
-    uint16_t key = (uint16_t)((pass | src << 2 | dst << 5 | cull << 8) + 1);
+    uint16_t key = (uint16_t)((pass | src << 2 | dst << 5 | cull << 8 | no_depth << 9) + 1);
     for (int i = 0; i < t->nvar; i++)
         if (t->var[i].key == key)
             return &t->var[i].hdr;
@@ -159,6 +165,8 @@ static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst,
     cxt.gen.culling = cull ? PVR_CULLING_CW : PVR_CULLING_NONE;
     /* layers lie on the surfaces they decorate: equal depth passes */
     cxt.depth.comparison = PVR_DEPTHCMP_GEQUAL;
+    if (no_depth)
+        cxt.depth.write = PVR_DEPTHWRITE_DISABLE;
     if (pass == PASS_TR) {
         cxt.gen.alpha = PVR_ALPHA_ENABLE;
         cxt.blend.src = src;
@@ -316,7 +324,9 @@ void dc_course_free(dc_course *c)
     free(c->lamps);
     free(c->vision);
     free(c->shown);
-    for (int s = 0; s < DCM_SETS; s++) {
+    if (c->picture)
+        pvr_mem_free(c->picture);
+    for (int s = 0; s < DCM_ALL_SETS; s++) {
         free(c->set[s].pass);
         free(c->set[s].g);
         free(c->set[s].s);
@@ -506,8 +516,17 @@ static dc_course *load(const char *path, const paint_file *paint)
     dc_course *c = f ? calloc(1, sizeof *c) : NULL;
     dcm_header h;
     if (!c || !read_all(f, &h, sizeof h) || (h.magic != DCM_MAGIC && h.magic != DCM_PACKED && h.magic != DCM_CAR) ||
-        h.ntex > 65535 || h.ncam > DCM_CAM_POINTS || (h.magic == DCM_CAR && !read_all(f, &c->fit, sizeof c->fit)))
+        h.ntex > 65535 || h.ncam > DCM_CAM_POINTS || (h.magic == DCM_CAR && !read_all(f, &c->fit, sizeof c->fit)) ||
+        (h.magic == DCM_PACKED && !read_all(f, &c->sheen, sizeof c->sheen)))
         goto fail;
+    if (h.magic != DCM_PACKED)
+        c->sheen.smoke_tex = -1;
+    if (c->sheen.w >= 32 && c->sheen.w <= 256 && c->sheen.h >= 32 && c->sheen.h <= 256) {
+        /* many blurs: a picture of half the size, spread by the filter */
+        c->picture_w = (int)(c->sheen.blur >= 4 ? c->sheen.w / 2 : c->sheen.w);
+        c->picture_h = (int)(c->sheen.blur >= 4 ? c->sheen.h / 2 : c->sheen.h);
+        c->picture = pvr_mem_malloc((size_t)(c->picture_w * c->picture_h * 2));
+    }
     c->lamps = h.lamp_size ? malloc(h.lamp_size) : NULL;
     if (h.lamp_size && (!c->lamps || !read_all(f, c->lamps, h.lamp_size)))
         goto fail;
@@ -618,7 +637,7 @@ static dc_course *load(const char *path, const paint_file *paint)
         c->nmodels = (int)h.nmodels;
         gt4_course_vision_open(&c->sight, vision, h.vision_size, h.nmodels);
     }
-    for (int s = 0; s < DCM_SETS; s++) {
+    for (int s = 0; s < (h.magic == DCM_PACKED ? DCM_ALL_SETS : DCM_SETS); s++) {
         dc_set *d = &c->set[s];
         if (!read_all(f, &d->n, sizeof d->n))
             goto fail;
@@ -715,6 +734,7 @@ static int one_list; /* dc_render_translucent */
    car's, and only what is nearer passes: where the flattened car lies over
    itself it darkens the floor once. 0: not a shadow. */
 static float flat_z;
+static int set_mask; /* the sheen's mask: its alpha added to the frame's */
 static void header(const pvr_poly_hdr_t *h)
 {
     if (h == last_hdr)
@@ -993,7 +1013,9 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                                  (a & 255) * (b & 255) / 255;
                 }
             int src = PVR_BLEND_SRCALPHA, dst = PVR_BLEND_INVSRCALPHA;
-            if (pass == PASS_TR) {
+            if (set_mask)
+                src = dst = PVR_BLEND_ONE;
+            else if (pass == PASS_TR) {
                 gs_blend(s->blend, &src, &dst);
                 if (env) {
                     src = PVR_BLEND_SRCALPHA;
@@ -1012,7 +1034,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                     sv[j].argb = pack(c, (uint32_t)((float)(sv[j].argb >> 24) * set_opacity) << 24);
                 }
             header(strip_header(t && t->vram ? t : &untextured, set_opacity != 1 ? PASS_TR : pass, src,
-                                dst, cull));
+                                dst, cull, pass == PASS_TR && s->flags & DCM_STRIP_NO_DEPTH ? 1 : 0));
             fog_mode = !set_fog || fog_near <= 0 ? FOG_OFF
                        : pass == PASS_TR && dst == PVR_BLEND_ONE ? FOG_FADE
                        : t && t->vram ? FOG_OFFSET : FOG_MIX;
@@ -1066,6 +1088,11 @@ static model_light lights[128];
 static int nlights;
 static queued queue[256];
 static int nqueue;
+static int sheen_at; /* before which of them the road's sheen is drawn, -1 none */
+static const dc_course *sheen_of, *smoke_of;
+enum { SMOKE = 400 };
+static race_smoke_quad smoke[SMOKE];
+static int nsmoke, smoke_add;
 
 static void enqueue(const dc_course *c, const dc_set *d, const float m[12], float scale)
 {
@@ -1098,7 +1125,8 @@ void dc_render_begin(const dc_cam *cam, dc_stats *stats)
         cam_m[k * 4 + 3] = -(a[0] * cam->eye[0] + a[1] * cam->eye[1] + a[2] * cam->eye[2]);
         sky_m[k * 4 + 3] = 0;
     }
-    nqueue = nlights = 0;
+    nqueue = nlights = nsmoke = 0;
+    sheen_at = -1;
     frame_no++;
     SWP_VOID(SWP_TEXTURES, close_gaps());
     fog_near = 0;
@@ -1148,6 +1176,10 @@ void dc_render_course(const dc_course *c)
     enqueue(c, &c->set[DCM_SKY], sky_m, 1.0f);
     enqueue(c, &c->set[DCM_FAR], cam_m, 256.0f);
     enqueue(c, &c->set[DCM_WORLD], cam_m, 256.0f);
+    if (c->picture) { /* after the world, before the cars' shadows */
+        sheen_at = nqueue;
+        sheen_of = c;
+    }
 }
 
 /* The lights race_lights.c found for a car, turned into its space. */
@@ -1403,10 +1435,169 @@ static void header_again(void)
     last_hdr = NULL;
 }
 
+/* ---- the road's sheen and the tyres' smoke -------------------------------- */
+
+static int picture_ready; /* for this frame */
+
+/* The mirrored scenery from the same eye into the course's small picture, in a
+   scene of its own before the frame's (race_view.c's road_sheen). */
+static void draw_picture(const dc_course *c)
+{
+    static const int lists[PASSES] = {PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY};
+    float keep[8] = {focal, focal_y, centre_x, centre_y, half_w, half_h, fog_near, fog_floor};
+    float col[3], wide = (float)c->picture_w, tall = (float)c->picture_h;
+    const dcm_sheen *h = &c->sheen;
+    memcpy(col, fog_col, sizeof col);
+    /* the haze's colour is one register for the whole PVR: each scene's
+       drawing must be over before the next one's is set */
+    pvr_wait_render_done();
+    if (pvr_scene_begin_rtt(c->picture, (uint32_t)c->picture_w, (uint32_t)c->picture_h,
+                            (uint32_t)c->picture_w))
+        return;
+    focal *= wide / 640;
+    focal_y *= tall / 480;
+    centre_x = half_w = wide / 2;
+    centre_y = half_h = tall / 2;
+    fog_near = h->fog_distance;
+    fog_floor = h->fog_max < 0 ? 0 : h->fog_max > 1 ? 1 : h->fog_max;
+    memcpy(fog_col, h->fog_rgb, sizeof fog_col);
+    pvr_fog_vertex_color(fog_col[0], fog_col[1], fog_col[2]);
+    set_part = -1;
+    set_lamps = 0;
+    set_bright = set_opacity = 1;
+    for (int pass = 0; pass < PASSES; pass++) {
+        pvr_list_begin(lists[pass]);
+        last_hdr = NULL;
+        depth_scale = 1;
+        set_fog = 0;
+        draw_set(c, &c->set[DCM_SHEEN_SKY], sky_m, pass, NULL, NULL);
+        depth_scale = 256;
+        set_fog = 1;
+        draw_set(c, &c->set[DCM_SHEEN], cam_m, pass, NULL, NULL);
+        flush();
+        pvr_list_finish();
+    }
+    pvr_scene_finish();
+    pvr_wait_ready();
+    pvr_wait_render_done();
+    focal = keep[0], focal_y = keep[1], centre_x = keep[2], centre_y = keep[3];
+    half_w = keep[4], half_h = keep[5], fog_near = keep[6], fog_floor = keep[7];
+    memcpy(fog_col, col, sizeof col);
+    pvr_fog_vertex_color(fog_col[0], fog_col[1], fog_col[2]);
+    picture_ready = 1;
+}
+
+/* a square over the whole screen, whatever is there */
+static void cover(const dc_course *c, int src, int dst, uint32_t argb, float blur)
+{
+    pvr_poly_cxt_t cxt;
+    pvr_poly_hdr_t h;
+    if (c) {
+        pvr_poly_cxt_txr(&cxt, PVR_LIST_TR_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED,
+                         c->picture_w, c->picture_h, c->picture, PVR_FILTER_BILINEAR);
+        cxt.txr.uv_clamp = PVR_UVCLAMP_UV;
+        cxt.txr.alpha = PVR_TXRALPHA_DISABLE;
+        cxt.txr.env = PVR_TXRENV_MODULATE;
+    } else
+        pvr_poly_cxt_col(&cxt, PVR_LIST_TR_POLY);
+    cxt.gen.culling = PVR_CULLING_NONE;
+    cxt.gen.alpha = PVR_ALPHA_ENABLE;
+    cxt.depth.comparison = PVR_DEPTHCMP_ALWAYS;
+    cxt.depth.write = PVR_DEPTHWRITE_DISABLE;
+    cxt.blend.src = src;
+    cxt.blend.dst = dst;
+    pvr_poly_compile(&h, &cxt);
+    pvr_vertex_t v[4];
+    memset(v, 0, sizeof v);
+    for (int i = 0; i < 4; i++) {
+        v[i].flags = i == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+        v[i].x = i & 1 ? 640 : 0;
+        v[i].y = i & 2 ? 480 : 0;
+        v[i].z = 1;
+        v[i].u = c && i & 1 ? 1 - blur / (float)c->picture_w : 0;
+        v[i].v = c && i & 2 ? 1 - blur / (float)c->picture_h : 0;
+        v[i].argb = argb;
+    }
+    header_again();
+    pvr_prim(&h, sizeof h);
+    pvr_prim(v, sizeof v);
+    dc_render_sent += 4;
+}
+
+/* The frame's alpha (the PVR keeps it while a tile is drawn) is cleared, the
+   mask added to it, and the picture put on by it: as the GS does. */
+static void draw_sheen(const dc_course *c)
+{
+    const dcm_sheen *h = &c->sheen;
+    cover(NULL, PVR_BLEND_DESTCOLOR, PVR_BLEND_ZERO, 0x00ffffffu, 0);
+    set_mask = 1;
+    set_fog = 0;
+    set_part = -1;
+    set_lamps = 0;
+    set_bright = set_opacity = 1;
+    depth_scale = 256 * 1.001f;
+    draw_set(c, &c->set[DCM_MASK], cam_m, PASS_TR, NULL, NULL);
+    flush();
+    set_mask = 0;
+    cover(c, PVR_BLEND_DESTALPHA, h->mix ? PVR_BLEND_INVDESTALPHA : PVR_BLEND_ONE,
+          pack(h->rgb, 0xff000000u), h->blur && h->blur < 4 ? (float)h->blur - .5f : 0);
+    last_hdr = NULL;
+}
+
+void dc_render_smoke(const dc_course *c, const struct race_smoke *s)
+{
+    float rows[9];
+    if (!c || !s || c->sheen.smoke_tex < 0 || c->sheen.smoke_tex >= c->ntex)
+        return;
+    for (int k = 0; k < 3; k++) {
+        rows[k] = cur_cam.r[k];
+        rows[3 + k] = cur_cam.u[k];
+        rows[6 + k] = -cur_cam.f[k];
+    }
+    nsmoke = race_smoke_quads(s, cur_cam.eye, rows, smoke, SMOKE);
+    smoke_add = race_smoke_blend(s) == 0x48;
+    smoke_of = c;
+}
+
+static void draw_smoke(void)
+{
+    if (!nsmoke)
+        return;
+    const dcm_sheen *h = &smoke_of->sheen;
+    dc_tex *t = &smoke_of->tex[h->smoke_tex];
+    if (!tex_need(smoke_of, t) || !t->vram)
+        return;
+    header_again();
+    depth_scale = 256;
+    fog_mode = FOG_OFF;
+    header(strip_header(t, PASS_TR, PVR_BLEND_SRCALPHA, smoke_add ? PVR_BLEND_ONE : PVR_BLEND_INVSRCALPHA,
+                        0, 1));
+    for (int i = 0; i < nsmoke; i++) {
+        const race_smoke_quad *q = &smoke[i];
+        float c[3], a = q->rgba[3] / h->smoke_again * 255;
+        if (-q->xyz[0][2] < NEAR_CLIP || -q->xyz[1][2] < NEAR_CLIP || -q->xyz[2][2] < NEAR_CLIP ||
+            -q->xyz[3][2] < NEAR_CLIP)
+            continue;
+        for (int k = 0; k < 3; k++)
+            c[k] = q->rgba[k] / h->smoke_gain;
+        for (int k = 0; k < 4; k++) {
+            cv o = {q->xyz[k][0], q->xyz[k][1], -q->xyz[k][2], q->uv[k][0], q->uv[k][1],
+                    pack(c, (uint32_t)(a > 255 ? 255 : a) << 24), 0};
+            emit(&o, k == 3);
+        }
+    }
+    flush();
+    last_hdr = NULL;
+}
+
 static void draw_pass(int pass)
 {
     last_hdr = NULL;
-    for (int i = 0; i < nqueue; i++) {
+    for (int i = 0; i <= nqueue; i++) {
+        if (pass == PASS_TR && i == sheen_at && picture_ready)
+            draw_sheen(sheen_of);
+        if (i == nqueue)
+            break;
         depth_scale = queue[i].depth_scale;
         set_fog = queue[i].depth_scale != 1.0f;
         set_part = queue[i].part;
@@ -1423,6 +1614,8 @@ static void draw_pass(int pass)
                  queue[i].is_shadow ? queue[i].shadow : NULL);
         swp_pop();
     }
+    if (pass == PASS_TR)
+        draw_smoke();
     flush();
     flat_z = 0;
     set_bright = set_opacity = 1;
@@ -1459,7 +1652,11 @@ void dc_render_translucent(void)
 
 void dc_render_lists(void)
 {
+    if (sheen_at >= 0)
+        draw_picture(sheen_of);
+    dc_video_begin_scene();
     draw_lists(1);
+    picture_ready = 0;
 }
 
 void dc_chase_cam(const float pos[3], const float rot[9], dc_cam *cam)

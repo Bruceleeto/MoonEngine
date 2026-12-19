@@ -369,7 +369,7 @@ $(EXTRACT): $(OBJ)/tools/assets/gt4_extract.o $(BENCH_LIB)
 # V_* are the versions of what is made: raise one when its converter's output
 # changes, and make assets makes that kind again, here and in everyone's pc/.
 V_FILES := 3
-V_CRS := 1
+V_CRS := 2
 V_CAR := 2
 V_PAINT := 1
 V_FITTED := 1

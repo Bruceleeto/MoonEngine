@@ -43,7 +43,14 @@ struct race_view {
     int cam_on, hide_car;
     float eye[3], rows[9], sx, sy, near_clip, far_clip;
     double seconds;
+    const struct race_smoke *smoke;
 };
+
+void race_view_set_smoke(race_view *v, const struct race_smoke *s)
+{
+    if (v)
+        v->smoke = s;
+}
 
 static int last_draws;
 
@@ -464,6 +471,8 @@ static int draw_scene(race_view *v, int cars)
                         e->brake, e->shadow_on ? e->sun : 1, e->shadow_on ? e->level : 1);
         last_draws++;
     }
+    if (cars)
+        dc_render_smoke(v->course, v->smoke);
     dc_render_lists();
 #ifdef MOON_DCSIM
     if (frames++ > 2) { /* the first ones fill it */

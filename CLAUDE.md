@@ -90,8 +90,19 @@ renderer, and an offline asset converter.
   course and car by `make assets`; `DC_COURSES="tsukuba"` for some) and draws
   with `dc_render.c`. One PVR frame: the 3D's opaque and cut-out lists, then
   the translucent list, left open for the 2D (`dc_video_take_lists`: nothing
-  2D may be drawn before the scene). Not drawn: driver, smoke, leaves, pit
+  2D may be drawn before the scene). Not drawn: driver, leaves, pit
   crew, assist lines, ghost cars.
+- Dreamcast wet road and spray (`draw_picture`, `draw_sheen`, `draw_smoke` in
+  `dc_render.c`; `dcm_sheen` in `dcm.h`): the mirrored scenery is drawn into a
+  small picture in a PVR scene of its own before the frame's
+  (`pvr_scene_begin_rtt`; so the frame's scene begins late,
+  `dc_video_begin_scene`), the mask set's alpha is added to the frame's alpha
+  in the translucent list, and the picture goes on by it (DESTALPHA). About 90
+  courses have one; `tsukuba_wet` is the only wet one and mixes (0x54) instead
+  of adding. The PC's looks brighter: it blends in linear light, the Dreamcast
+  as the GS did. Layers that keep no depth are marked (`DCM_STRIP_NO_DEPTH`):
+  they float over the road and hid the mask. Smoke is the course's own texture
+  and `race_smoke.c`'s quads.
 - Dreamcast menu cars: `dc_showroom.c` (the PC's `showroom.c` rewritten): room
   and reflection maps from `pc/dc/menu/studio<n>.dcm` (`gt4_dcmesh --studio`),
   cars from `pc/dc/car`. They are drawn into the 2D's open translucent list
@@ -219,9 +230,9 @@ speed, and audio last.
   too; setting and photo_shoot need a garage car (the PC refuses as well) and
   are untested, as is a whole career (buy, tune, race, save).
 - Not converted by `make assets`: drivers and pit crew
-  (pc/vol/character, pit), tyre smoke and effect textures, race car icons,
+  (pc/vol/character, pit), effect textures other than smoke, race car icons,
   photo places, movies, sound.
-- Not drawn in a race: driver, pit crew, smoke, leaves, exhaust flames, hot
+- Not drawn in a race: driver, pit crew, leaves, exhaust flames, hot
   brakes, assist line, ghost cars, mirror, split screen, car icons.
 
 ## To do
@@ -260,14 +271,16 @@ speed, and audio last.
   and smooth gradients. PAL8 is 1 byte a texel, about 4x VQ (256x256: 64 KB
   against 18). Don't shrink textures to pay for it.
 - Dreamcast kerbs fade to grey in the distance: mipmaps chosen too early,
-  suspected, not confirmed; `mipmap_bias` in `strip_header` is the knob. The road's sheen
-  (`course_sheen`) and blurred wheel textures are not drawn.
+  suspected, not confirmed; `mipmap_bias` in `strip_header` is the knob.
+  Blurred wheel textures are not drawn.
 - `fesetround` toggles in ~25 non-physics files; double hunt
   (`-Wdouble-promotion`); branchless clamps for per-vertex lighting.
 
 ## Rules
 
 - Never add Claude attribution to commits or PRs.
+- PVR effect references (the user's): `/home/bruce/Downloads/SH4DER-PVR-main`
+  (`wiki/effects`, `wiki/errata`), `/home/bruce/Downloads/DMS-Engine`.
 - `AGENTS.md` is inherited from the upstream project.
 - `tests/` and `tools/c/` are not built by the Makefile (they belonged to the
   old CMake setup).

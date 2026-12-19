@@ -26,8 +26,10 @@ typedef struct { float frame_rate; } pvr_stats_t;
 enum { PVR_LIST_OP_POLY, PVR_LIST_OP_MOD, PVR_LIST_TR_POLY, PVR_LIST_TR_MOD, PVR_LIST_PT_POLY };
 enum { PVR_BINSIZE_0 = 0, PVR_BINSIZE_8 = 8, PVR_BINSIZE_16 = 16, PVR_BINSIZE_32 = 32 };
 enum { PVR_BLEND_ZERO, PVR_BLEND_ONE, PVR_BLEND_DESTCOLOR, PVR_BLEND_INVDESTCOLOR, PVR_BLEND_SRCALPHA,
-       PVR_BLEND_INVSRCALPHA };
+       PVR_BLEND_INVSRCALPHA, PVR_BLEND_DESTALPHA,
+    PVR_BLEND_INVDESTALPHA };
 enum { PVR_UVCLAMP_NONE, PVR_UVCLAMP_V, PVR_UVCLAMP_U, PVR_UVCLAMP_UV };
+#define PVR_TXRFMT_NONTWIDDLED (1 << 26)
 enum { PVR_TXRENV_REPLACE, PVR_TXRENV_MODULATE, PVR_TXRENV_DECALALPHA, PVR_TXRENV_MODULATEALPHA };
 enum { PVR_CULLING_NONE, PVR_CULLING_SMALL, PVR_CULLING_CCW, PVR_CULLING_CW };
 enum { PVR_FILTER_NONE, PVR_FILTER_BILINEAR = 2 };
@@ -53,6 +55,7 @@ size_t pvr_mem_available(void);
 int pvr_wait_ready(void);
 int pvr_wait_render_done(void);
 void pvr_scene_begin(void);
+int pvr_scene_begin_rtt(pvr_ptr_t txr, uint32_t w, uint32_t h, uint32_t stride);
 int pvr_scene_finish(void);
 int pvr_get_stats(pvr_stats_t *s);
 static inline int pvr_list_begin(int l) { (void)l; return 0; }

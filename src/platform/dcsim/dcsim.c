@@ -325,6 +325,11 @@ int pvr_wait_render_done(void)
     return 0;
 }
 void pvr_scene_begin(void) {}
+int pvr_scene_begin_rtt(pvr_ptr_t txr, uint32_t w, uint32_t h, uint32_t stride)
+{
+    (void)w, (void)h, (void)stride;
+    return txr ? 0 : -1;
+}
 int pvr_scene_finish(void)
 {
     pass(16666667);

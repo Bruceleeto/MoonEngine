@@ -242,6 +242,7 @@ int r3d_begin_target_view(int size);
    the picture is copied half a texel across (each pixel the mean of four,
    func_003411D0's loop), and it is stretched over the view from its first
    size - (blur - 0.5) texels, sampled linearly. */
+extern int r3d_sheen_mix; /* the next one takes the place of what is there instead */
 void r3d_end_target_add(const float rgb[3], int blur);
 /* P: angle-weighted rough road reflection; NULL retains the original path. */
 void r3d_end_target_add_road(const float rgb[3], int blur, const r3d_view *road);

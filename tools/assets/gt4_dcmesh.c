@@ -663,7 +663,8 @@ static int use_material(set_out *o, const gt4_vertex *v, float scale)
     return (int)o->nm;
 }
 
-enum { SET_COURSE, SET_CAR, SET_SHADOW, SET_GLOW /* a shadow's frame, its own blend */ };
+enum { SET_COURSE, SET_CAR, SET_SHADOW, SET_GLOW /* a shadow's frame, its own blend */, SET_MASK };
+static int mirrored; /* build_set's course set is for the sheen's picture: all its colours doubled */
 static void build_set(const gt4_model *m, int what, set_out *o)
 {
     int lit = what == SET_CAR;
@@ -697,6 +698,8 @@ static void build_set(const gt4_model *m, int what, set_out *o)
         /* layers that only write the frame's alpha: reflectivity() reads them */
         if ((tri->state.color_mask & 0xffffff) == 0xffffff && what < SET_SHADOW)
             continue;
+        if (what == SET_MASK && tri->state.color_mask >> 24 == 0xff)
+            continue;
         if (lit && tri->lamp)
             key.flags |= tri->lamp == 2 ? DCM_STRIP_LAMP_ON : DCM_STRIP_LAMP_OFF;
         int env = lit && tri->kind == 2 && tri->texture == -2;
@@ -729,6 +732,8 @@ static void build_set(const gt4_model *m, int what, set_out *o)
         key.flags |= (uint8_t)((blend ? DCM_STRIP_BLEND : 0) | (cut ? DCM_STRIP_ALPHA_TEST : 0));
         if (tri->state.cull && what < SET_SHADOW)
             key.flags |= DCM_STRIP_CULL;
+        if (blend && !tri->state.depth_write && (what == SET_COURSE || what == SET_MASK))
+            key.flags |= DCM_STRIP_NO_DEPTH;
         key.blend = ga;
         key.fixed_alpha = tri->state.fixed_alpha;
         float gain = 1, again = 1;
@@ -747,7 +752,7 @@ static void build_set(const gt4_model *m, int what, set_out *o)
             /* the course's colours come out doubled (world.color_scale);
                untextured: the PS2 vertex colour as is; a car's flat ones
                are the colour itself */
-            float s = what != SET_COURSE ? 1 / gain : textured ? 2.0f / gain : 1.0f;
+            float s = what == SET_MASK ? 0 : what != SET_COURSE ? 1 / gain : textured || mirrored ? 2.0f / gain : 1.0f;
             in[j] = (dcm_vert){v->p[0], v->p[1], v->p[2], im ? image_u(im, v->uv[0]) : v->uv[0],
                                im ? image_v(im, v->uv[1]) : v->uv[1],
                                argb(v->rgb[0] * s, v->rgb[1] * s, v->rgb[2] * s,
@@ -768,7 +773,7 @@ static void build_set(const gt4_model *m, int what, set_out *o)
         }
         /* a new group where the source model changes */
         int far = 0; /* too long for its grid */
-        for (int k = 0; k < 3 && o->ng && what == SET_COURSE; k++) {
+        for (int k = 0; k < 3 && o->ng && (what == SET_COURSE || what == SET_MASK); k++) {
             float lo = fminf((&in[0].x)[k], fminf((&in[1].x)[k], (&in[2].x)[k])),
                   hi = fmaxf((&in[0].x)[k], fmaxf((&in[1].x)[k], (&in[2].x)[k]));
             const dcm_group *g = &o->g[o->ng - 1];
@@ -1354,6 +1359,12 @@ static int write_packed(FILE *f, const set_out *o, const dcm_grid *grid)
     return ok;
 }
 
+static struct { /* a course's, for write_dcm */
+    gt4_model *set[DCM_ALL_SETS - DCM_SETS];
+    dcm_sheen h;
+    tex1_image *smoke;
+    int smoke_count;
+} extra;
 static int fitted_part; /* write_dcm's world set is a wheel or a wing, lit as a car */
 static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const char *name,
                      const car_model *car, const dcm_light *light, const tex1_image *env,
@@ -1384,10 +1395,23 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
         memcpy(h.hub, car->hub, sizeof h.hub);
     }
     nuses = 0;
-    set_out o[DCM_SETS];
+    set_out o[DCM_ALL_SETS];
+    int nsets = packed ? DCM_ALL_SETS : DCM_SETS;
     for (int s = 0; s < DCM_SETS; s++)
         build_set(sets[s], !car && !fitted_part ? SET_COURSE : s == DCM_WORLD ? SET_CAR
                           : s == DCM_GLOW ? SET_GLOW : SET_SHADOW, &o[s]);
+    for (int s = DCM_SETS; s < nsets; s++) {
+        mirrored = s != DCM_MASK;
+        build_set(extra.set[s - DCM_SETS], s == DCM_MASK ? SET_MASK : SET_COURSE, &o[s]);
+        mirrored = 0;
+    }
+    if (packed) {
+        extra.h.smoke_tex = extra.smoke ? use_texture(&extra.smoke[0], TEX_BLEND, 0, 0) : -1;
+        if (extra.h.smoke_tex >= 0) {
+            extra.h.smoke_gain = uses[extra.h.smoke_tex].gain;
+            extra.h.smoke_again = uses[extra.h.smoke_tex].again;
+        }
+    }
     h.light.env_tex = -1;
     if (light)
         h.light = *light;
@@ -1404,6 +1428,7 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
     tex_bytes = 0;
     tex_job *jobs = calloc(h.ntex + 1, sizeof *jobs);
     int ok = jobs && fwrite(&h, sizeof h, 1, f) == 1 && (!car || fwrite(&fit, sizeof fit, 1, f) == 1) &&
+             (!packed || fwrite(&extra.h, sizeof extra.h, 1, f) == 1) &&
              (!lamp_size || fwrite(lamps, lamp_size, 1, f) == 1) &&
              (!vision_size || fwrite(vision, vision_size, 1, f) == 1);
     tex_failed = 0;
@@ -1418,8 +1443,8 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
     for (unsigned i = 0; ok && i < h.ntex; i++)
         ok = write_texture(f, &jobs[i]);
     free(jobs);
-    static const char *names[DCM_SETS] = {"world", "far", "sky", "glow"};
-    for (int s = 0; s < DCM_SETS && ok; s++) {
+    static const char *names[DCM_ALL_SETS] = {"world", "far", "sky", "glow", "mask", "sheen", "sheen's sky"};
+    for (int s = 0; s < nsets && ok; s++) {
         set_out *q = &o[s];
         unsigned before = q->nv;
         dcm_grid *grid = packed ? pack_set(q) : NULL;
@@ -1431,9 +1456,10 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
              fwrite(q->s, sizeof *q->s, q->ns, f) == q->ns && fwrite(q->v, sizeof *q->v, q->nv, f) == q->nv;
         if (ok && q->nm)
             ok = fwrite(q->n, sizeof *q->n, q->nv, f) == q->nv && fwrite(q->m, sizeof *q->m, q->nm, f) == q->nm;
-        if (sets[s])
+        const gt4_model *from = s < DCM_SETS ? sets[s] : extra.set[s - DCM_SETS];
+        if (from)
             fprintf(stderr, "dcmesh: %s %s: %d triangles -> %u strips, %u vertices (%u before), %u groups\n",
-                    name, names[s], sets[s]->count, q->ns, q->nv, before, q->ng);
+                    name, names[s], from->count, q->ns, q->nv, before, q->ng);
         free(grid);
         free(q->g);
         free(q->s);
@@ -1968,6 +1994,59 @@ static int unpack_core(const char *data_dir, const char *out, int tables)
     return ok;
 }
 
+/* race_view.c's course_sheen (func_003411D0) and the smoke's texture */
+static void read_sheen(const uint8_t *data, size_t size)
+{
+    dcm_sheen *h = &extra.h;
+    uint32_t env = rd32(data + 0x80), smoke = rd32(data + 0x68);
+    if (smoke && smoke < size && size - smoke >= 16 && !memcmp(data + smoke, "Tex1", 4)) {
+        extra.smoke_count = tex1_decode(data + smoke, size - smoke, &extra.smoke);
+        if (extra.smoke_count <= 0)
+            extra.smoke = NULL;
+    }
+    if (!env || env > size || size - env < 0xC58 || memcmp(data + env, "Env0", 4))
+        return;
+    float c[4], f[6], scale[2];
+    uint32_t alpha = rd32(data + env + 0xC20) & 0xff, w = rd32(data + env + 0xC24),
+             tall = rd32(data + env + 0xC28);
+    memcpy(c, data + env + 0xC10, 16);
+    memcpy(f, data + env + 0xC40, 24);
+    memcpy(scale, data + env + 0x38, 8);
+    if ((alpha != 0x58 && alpha != 0x54) || !w || !tall || w > 256 || tall > 256 ||
+        !((c[0] + c[1] + c[2]) * c[3] > 0))
+        return;
+    extra.set[0] = course_set(data, size, 0x34);
+    extra.set[DCM_SHEEN - DCM_SETS] = course_set(data, size, 0x24);
+    extra.set[DCM_SHEEN_SKY - DCM_SETS] = course_set(data, size, 0xC8);
+    if (!extra.set[0] || (!extra.set[1] && !extra.set[2])) {
+        for (int i = 0; i < 3; i++) {
+            gt4_model_free(extra.set[i]);
+            extra.set[i] = NULL;
+        }
+        return;
+    }
+    for (int i = 0; i < extra.set[0]->ntextures; i++) { /* only their alpha counts */
+        tex1_image *im = &extra.set[0]->textures[i];
+        for (int k = 0; im->rgba && k < im->width * im->height; k++)
+            memset(im->rgba + k * 4, 0, 3);
+    }
+    h->w = w;
+    h->h = tall;
+    h->blur = rd32(data + env + 0xC2C);
+    h->mix = alpha == 0x54; /* (Cs - Cd) * Ad + Cd */
+    /* the frame is doubled after the sum (as course_sheen has it), the
+       picture's colours are doubled already here */
+    float fix = scale[0] * 128, k = scale[0] * scale[1];
+    fix = fix < 0 ? 0 : fix > 255 ? 255 : (float)(int)fix;
+    k = k > 0 ? k : 1;
+    for (int i = 0; i < 3; i++) {
+        h->rgb[i] = c[i] * c[3] * fix / 256;
+        h->fog_rgb[i] = fminf(1, fmaxf(0, f[i] / k) * 2);
+    }
+    h->fog_distance = f[4];
+    h->fog_max = f[5];
+}
+
 /* The menus' showroom: its room under each of its four lightings, and what a
    car reflects there, as <dir>/studio<n>.dcm (showroom.c's bg.mdl, env.mdl). */
 static int convert_studio(gt4_vol *vol, const char *dir)
@@ -2256,6 +2335,7 @@ int main(int argc, char **argv)
     fprintf(stderr, "dcmesh: time zone %u, glow %.2f, reflection %.2f %+.2f, fog %.0f m floor %.2f rgb %.2f %.2f %.2f\n",
             light.time_zone, light.glow_alpha, light.env_color[0], light.env_color[1], light.fog_distance, light.fog_max,
             light.fog_rgb[0], light.fog_rgb[1], light.fog_rgb[2]);
+    read_sheen(data, size);
     size_t lamp_size = 0;
     static const uint32_t lamp_slots[5] = {0x80, 0xb0, 0xc0, 0xd0, 0xd4},
                           /* the HUD's map and logo, the cones: gt4_vol_read_course */
@@ -2281,6 +2361,9 @@ int main(int argc, char **argv)
     free(env.rgba);
     for (int s = 0; s < DCM_SETS; s++)
         gt4_model_free(sets[s]);
+    for (int s = 0; s < DCM_ALL_SETS - DCM_SETS; s++)
+        gt4_model_free(extra.set[s]);
+    tex1_free(extra.smoke, extra.smoke_count);
     free(data);
     gt4_vol_close(vol);
     return ok ? 0 : 1;

@@ -53,6 +53,10 @@ void dc_render_end(void);
 /* dc_render_end inside a frame of dc_video.c's: the opaque and cut-out lists
    drawn and closed, the translucent one left open for the 2D over it. */
 void dc_render_lists(void);
+void dc_video_begin_scene(void); /* dc_video.c: pvr_scene_begin, once a frame */
+/* The tyres' smoke and spray, over everything else of the scene. */
+struct race_smoke;
+void dc_render_smoke(const dc_course *c, const struct race_smoke *s);
 /* The menus' cars, over and under 2D: dc_render_viewport after begin puts the
    lens on x, y (the car's place on the screen); the showroom's room, drawn
    at this brightness over what is there; a car under its own lights

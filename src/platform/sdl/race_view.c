@@ -109,7 +109,7 @@ typedef struct {
     float fog_distance, fog_max, fog_rgb[3];
     /* the road's sheen (func_003411D0): mask +0x34, reflection +0x24, its sky +0xC8 */
     gt4_model *sheen_mask, *sheen_set, *sheen_sky;
-    int sheen_size, sheen_blur, sheen_fog;
+    int sheen_size, sheen_blur, sheen_fog, sheen_mix;
     float sheen_rgb[3], sheen_fog_distance, sheen_fog_max, sheen_fog_rgb[3];
     /* the cars' shadows (func_0038F240, func_00398758): colour, alpha, the sun's way times its length, the alpha's factor in the sun and out of it */
     int shadow, time_zone;
@@ -483,8 +483,11 @@ static void course_sheen(const uint8_t *data, size_t size, race_asset *a)
     memcpy(f, data + env + 0xC40, 12);
     memcpy(f + 4, data + env + 0xC50, 8);
     memcpy(scale, data + env + 0x38, 8);
-    /* only the sum the courses use, on a square picture (all seen are 64 or 128) */
-    if ((alpha & 0xff) != 0x58 || !w || w != h || w > 1024 || blur > 8)
+    /* the sums the courses use. Some pictures are wide (256 x 128), drawn
+       here as square ones of that width; 0x54, the wet Tsukuba's:
+       (Cs - Cd) * Ad + Cd, in place of the road's colour */
+    a->sheen_mix = (alpha & 0xff) == 0x54;
+    if (((alpha & 0xff) != 0x58 && !a->sheen_mix) || !w || !h || w > 1024 || blur > 8)
         return;
     a->sheen_mask = course_set(data, size, 0x34);
     if (!a->sheen_mask)
@@ -2820,10 +2823,12 @@ static void road_sheen(race_view *v, const r3d_view *world)
     memcpy(t.fog_rgb, a->sheen_fog_rgb, sizeof t.fog_rgb);
     if (v->sheen_set)
         r3d_draw(v->sheen_set, &t);
+    r3d_sheen_mix = a->sheen_mix;
     if (world->daylight)
         r3d_end_target_add_road(a->sheen_rgb, a->sheen_blur, world);
     else
         r3d_end_target_add(a->sheen_rgb, a->sheen_blur);
+    r3d_sheen_mix = 0;
 }
 
 /* 003E4A28: odd GDGT model, shadow projection then object placement.

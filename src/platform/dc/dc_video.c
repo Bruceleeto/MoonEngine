@@ -124,7 +124,6 @@ void plat_video_begin_frame(void)
     if (!ready || in_frame)
         return;
     SWP_VOID(SWP_GPU_FENCE, pvr_wait_ready());
-    pvr_scene_begin();
     last_hdr = NULL;
     clip_on = 0;
     in_frame = 1;
@@ -132,8 +131,16 @@ void plat_video_begin_frame(void)
 }
 
 /* The 2D list, opened by the frame's first quad: a 3D scene comes before. */
+static int scene_open;
+void dc_video_begin_scene(void) /* not before a picture for the scene is made (draw_picture) */
+{
+    if (!scene_open)
+        pvr_scene_begin();
+    scene_open = 1;
+}
 static void open_2d(void)
 {
+    dc_video_begin_scene();
     if (!tr_open)
         pvr_list_begin(PVR_LIST_TR_POLY);
     tr_open = 1;
@@ -266,7 +273,7 @@ void plat_video_end_frame(void)
     if (vertex_bytes > vertex_most)
         vertex_most = vertex_bytes;
     SWP_VOID(SWP_SWAP, pvr_scene_finish());
-    in_frame = 0;
+    in_frame = scene_open = 0;
     frames_presented++;
     dc_prof_frame();
     run_script();

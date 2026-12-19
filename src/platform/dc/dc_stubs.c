@@ -135,7 +135,6 @@ void race_view_set_leaves(race_view *v, const struct race_leaves *l) {}
 void race_view_set_opponent_wheel_spin(race_view *v, int i, float degrees) {}
 void race_view_set_parts(race_view *v, const char *wheel, const char *wing) {}
 void race_view_set_pit_crew(race_view *v, unsigned entry, const struct gt4_pit_crew_tag *crew) {}
-void race_view_set_smoke(race_view *v, const struct race_smoke *s) {}
 void race_view_set_strike(race_view *v, int on, double age, unsigned serial) {}
 void race_view_set_wheel_motion(race_view *v, unsigned entry, const float current[4],
                                 const float previous[4], float interpolation) {}
