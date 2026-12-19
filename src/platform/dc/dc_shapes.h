@@ -18,9 +18,11 @@ int dc_shapes_apart(const dc_shapes *s);
 uint32_t dc_shapes_groups(const dc_shapes *s); /* the world's */
 int dc_shapes_fits(const dc_shapes *s, const dcm_group *world, uint32_t nworld, const dcm_group *far, uint32_t nfar);
 const uint8_t *dc_shapes_pass(const dc_shapes *s); /* per group of the world: 1 << PASS_* */
-/* strip and vert get each group's place, NULL while it is out. */
+/* strip and vert get each group's place, NULL while it is out; in is told of
+   each that has come. */
 int dc_shapes_start(dc_shapes *s, const dcm_group *world, const gt4_course_vision *sight, int nmodels,
-                    long strips_at, long verts_at, dcm_strip **strip, dcm_pvert **vert);
+                    long strips_at, long verts_at, dcm_strip **strip, dcm_pvert **vert,
+                    void (*in)(void *user, uint32_t group), void *user);
 /* The frame's eye and the list chosen for it. */
 void dc_shapes_frame(dc_shapes *s, const float eye[3], const uint8_t *list);
 int dc_shapes_shows(const dc_shapes *s, uint32_t group); /* the far set's after the world's */

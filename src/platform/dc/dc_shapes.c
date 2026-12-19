@@ -55,6 +55,8 @@ struct dc_shapes {
     dcm_strip **strip;
     dcm_pvert **vert;
     long strips_at, verts_at;
+    void (*in)(void *user, uint32_t group);
+    void *user;
     place *p;
     segment *seg;
     int nseg;
@@ -346,6 +348,7 @@ static void take(dc_shapes *s)
         if (r->ok) {
             s->p[r->group].state = IN;
             put(s, r->group);
+            s->in(s->user, (uint32_t)r->group);
         } else { /* asked for again as long as it is wanted */
             drop(s, r->group);
             dc_shapes_stats.lost++;
@@ -368,6 +371,24 @@ static void ask_wanted(dc_shapes *s)
                 return;
     }
 }
+
+#ifdef MOON_DCSIM
+/* but for what small_strips does (dc_render.c): a mark, and u and v moved by whole repeats */
+static int same_shape(const dcm_strip *a, const dcm_pvert *v, const dcm_strip *b, const dcm_pvert *w, const dcm_group *g)
+{
+    for (uint32_t i = 0; i < g->nstrips; i++, a++, b++) {
+        if ((a->len & 0x7fff) != (b->len & 0x7fff) || a->tex != b->tex || memcmp(&a->flags, &b->flags, 4))
+            return 0;
+        int du = v->uv[0] - w->uv[0], dv = v->uv[1] - w->uv[1];
+        if ((du | dv) & 255)
+            return 0;
+        for (int k = a->len; k; k--, v++, w++)
+            if (memcmp(v->p, w->p, 6) || v->colour != w->colour || v->uv[0] - w->uv[0] != du || v->uv[1] - w->uv[1] != dv)
+                return 0;
+    }
+    return 1;
+}
+#endif
 
 /* ---- the frame -------------------------------------------------------------- */
 
@@ -461,7 +482,7 @@ void dc_shapes_wait(dc_shapes *s)
         uint8_t *was = s->p[i].state == IN ? malloc(n) : NULL;
         if (was && (pread(s->fd, was, a, s->strips_at + (long)(s->g[i].first_strip * sizeof(dcm_strip))) != (ssize_t)a ||
                     pread(s->fd, was + a, n - a, s->verts_at + (long)(s->g[i].first_vert * sizeof(dcm_pvert))) != (ssize_t)(n - a) ||
-                    memcmp(was, s->strip[i], a) || memcmp(was + a, s->vert[i], n - a))) {
+                    !same_shape((dcm_strip *)was, (dcm_pvert *)(was + a), s->strip[i], s->vert[i], &s->g[i]))) {
             printf("shapes: group %u is WRONG\n", i);
             abort();
         }
@@ -475,8 +496,11 @@ void dc_shapes_wait(dc_shapes *s)
 }
 
 int dc_shapes_start(dc_shapes *s, const dcm_group *world, const gt4_course_vision *sight, int nmodels,
-                    long strips_at, long verts_at, dcm_strip **strip, dcm_pvert **vert)
+                    long strips_at, long verts_at, dcm_strip **strip, dcm_pvert **vert,
+                    void (*in)(void *user, uint32_t group), void *user)
 {
+    s->in = in;
+    s->user = user;
     s->g = world;
     s->sight = sight;
     s->nmodels = nmodels;

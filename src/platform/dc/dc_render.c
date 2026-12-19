@@ -137,9 +137,9 @@ static void gs_blend(uint8_t alpha, int *src, int *dst)
 static const pvr_poly_hdr_t *last_hdr;
 
 static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst, int cull,
-                                          int no_depth, int fog)
+                                          int no_depth, int fog, int small)
 {
-    uint16_t key = (uint16_t)((pass | src << 2 | dst << 5 | cull << 8 | no_depth << 9 | fog << 10) + 1);
+    uint16_t key = (uint16_t)((pass | src << 2 | dst << 5 | cull << 8 | no_depth << 9 | fog << 10 | small << 11) + 1);
     for (int i = 0; i < t->nvar; i++)
         if (t->var[i].key == key)
             return &t->var[i].hdr;
@@ -154,6 +154,8 @@ static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst,
         cxt.txr.uv_clamp = t->clamp == 3 ? PVR_UVCLAMP_UV
                            : t->clamp == 2 ? PVR_UVCLAMP_V
                            : t->clamp == 1 ? PVR_UVCLAMP_U : PVR_UVCLAMP_NONE;
+        if (small)
+            cxt.fmt.uv = PVR_UVFMT_16BIT;
         if (t->mip) {
             cxt.txr.mipmap = PVR_MIPMAP_ENABLE;
             cxt.txr.mipmap_bias = PVR_MIPBIAS_NORMAL;
@@ -348,6 +350,72 @@ void dc_course_free(dc_course *c)
         free(c->set[s].mat);
     }
     free(c);
+}
+
+/* ---- short texture coordinates ---------------------------------------------- */
+
+/* The PVR can take u and v as the upper halves of two floats. Those have 8 bits,
+   which is little for a large texture or one repeated often, so a strip is sent
+   that way (SMALL, in its length) only where no vertex is off by more than an
+   eighth of a texel. One that repeats is first moved near 0, where the bits are. */
+#define SMALL 0x8000u
+#define SMALL_OFF 0.125f
+static float half_off(float x)
+{
+    union { float f; uint32_t u; } h = {x};
+    h.u = (h.u + 0x8000u) & 0xffff0000u;
+    return fabsf(h.f - x);
+}
+
+static void small_strips(const dc_course *c, dcm_strip *s, unsigned n, dcm_pvert *pv, float step, dcm_vert *v)
+{
+    float whole = pv ? 1.0f / step : 1; /* a repeat, in the units stored */
+    int moves = whole == floorf(whole) && whole <= 16384;
+    for (; n; n--, s++) {
+        int len = s->len, ok = s->tex >= 0 && s->tex < c->ntex && s->len < SMALL && !(s->flags & DCM_STRIP_ENV);
+        float by[2] = {0, 0};
+        for (int k = 0; ok && k < 2; k++) {
+            const dc_tex *t = &c->tex[s->tex];
+            float lo = 1e9f, hi = -1e9f, most = SMALL_OFF / (float)(k ? t->h : t->w);
+            for (int i = 0; i < len; i++) {
+                float x = pv ? pv[i].uv[k] * step : k ? v[i].v : v[i].u;
+                lo = x < lo ? x : lo;
+                hi = x > hi ? x : hi;
+            }
+            float mid = floorf((lo + hi) * 0.5f), try[3] = {0, mid, mid + 1};
+            int good = 0;
+            for (int a = 0; !good && a < (moves && !(t->clamp >> k & 1) ? 3 : 1); a++) {
+                if (pv && a && (fabsf(lo - try[a]) * whole > 32000 || fabsf(hi - try[a]) * whole > 32000))
+                    continue;
+                good = 1;
+                for (int i = 0; good && i < len; i++)
+                    good = half_off((pv ? pv[i].uv[k] * step : k ? v[i].v : v[i].u) - try[a]) <= most;
+                by[k] = try[a];
+            }
+            ok = good;
+        }
+        for (int i = 0; ok && i < len && (by[0] != 0 || by[1] != 0); i++)
+            if (pv) {
+                pv[i].uv[0] = (int16_t)(pv[i].uv[0] - (int)(by[0] * whole));
+                pv[i].uv[1] = (int16_t)(pv[i].uv[1] - (int)(by[1] * whole));
+            } else {
+                v[i].u -= by[0];
+                v[i].v -= by[1];
+            }
+        if (ok)
+            s->len |= SMALL;
+        if (pv)
+            pv += len;
+        else
+            v += len;
+    }
+}
+
+static void shape_in(void *course, uint32_t g) /* a group just read (dc_shapes.c) */
+{
+    dc_course *c = course;
+    dc_set *d = &c->set[DCM_WORLD];
+    small_strips(c, d->gs[g], d->g[g].nstrips, d->pv[g], d->grid[g].uv_step, NULL);
 }
 
 /* a packed set's vertices, whole groups to a block */
@@ -686,6 +754,9 @@ static dc_course *load(const char *path, const paint_file *paint)
             goto fail;
         for (unsigned gi = 0; s == DCM_WORLD && gi < d->n.ngroups; gi++)
             c->parts |= d->g[gi].model < DCM_PARTS ? 1u << d->g[gi].model : 0;
+        for (unsigned gi = 0; !apart && gi < d->n.ngroups; gi++)
+            small_strips(c, d->s + d->g[gi].first_strip, d->g[gi].nstrips, d->pv ? d->pv[gi] : NULL,
+                         d->grid ? d->grid[gi].uv_step : 1, d->v ? d->v + d->g[gi].first_vert : NULL);
         if (apart && d->n.ngroups == dc_shapes_groups(c->shapes))
             memcpy(d->pass, dc_shapes_pass(c->shapes), d->n.ngroups);
         for (unsigned gi = 0; !apart && gi < d->n.ngroups; gi++)
@@ -700,7 +771,7 @@ static dc_course *load(const char *path, const paint_file *paint)
         if (ok && dc_shapes_apart(c->shapes)) {
             w->gs = calloc(w->n.ngroups + 1, sizeof *w->gs);
             w->pv = calloc(w->n.ngroups + 1, sizeof *w->pv);
-            ok = w->gs && w->pv && dc_shapes_start(c->shapes, w->g, &c->sight, c->nmodels, strips_at, verts_at, w->gs, w->pv);
+            ok = w->gs && w->pv && dc_shapes_start(c->shapes, w->g, &c->sight, c->nmodels, strips_at, verts_at, w->gs, w->pv, shape_in, c);
         }
         if (!ok) { /* of another .dcm, or no room: without it */
             int whole = dc_shapes_apart(c->shapes);
@@ -818,6 +889,7 @@ static void header(const pvr_poly_hdr_t *h)
     last_hdr = h;
 }
 
+static int small; /* the strip's u and v go as 16-bit floats: 4 bytes less a vertex in the buffer */
 static void emit(const cv *c, int eol)
 {
     pvr_vertex_t *o = &batch[nbatch++];
@@ -826,8 +898,17 @@ static void emit(const cv *c, int eol)
     o->x = centre_x + focal * c->x * iz;
     o->y = centre_y - focal_y * c->y * iz;
     o->z = flat_z > 0 ? flat_z : iz * depth_scale;
-    o->u = c->u;
-    o->v = c->v;
+    if (small) {
+        uint32_t u, v;
+        memcpy(&u, &c->u, 4);
+        memcpy(&v, &c->v, 4);
+        u = ((u + 0x8000u) & 0xffff0000u) | (v + 0x8000u) >> 16;
+        memcpy(&o->u, &u, 4);
+        o->v = 0;
+    } else {
+        o->u = c->u;
+        o->v = c->v;
+    }
     o->argb = c->argb;
     o->oargb = 0;
     if (fog_mode == FOG_FADE && c->z > fog_near) {
@@ -1043,7 +1124,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
         int map = 0; /* a reflection strip comes round once for each map */
         for (unsigned si = 0; si < g->nstrips; si++) {
             const dcm_strip *s = &strips[si];
-            int n = s->len;
+            int n = s->len & (SMALL - 1);
             if (strip_pass(s) != pass || s->flags & set_lamps) {
                 sv += n;
                 continue;
@@ -1067,8 +1148,25 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                     else
                         light_vertex(&sv[j], d->nrm[g->first_vert + at + j], k, light);
             }
+            small = (s->len & SMALL) != 0;
+            if (env && !t->clamp) { /* u and v are within the map: those past its middle, from the other side */
+                float lo[2] = {1, 1}, hi[2] = {0, 0};
+                for (int j = 0; j < n; j++) {
+                    lo[0] = sv[j].u < lo[0] ? sv[j].u : lo[0], hi[0] = sv[j].u > hi[0] ? sv[j].u : hi[0];
+                    lo[1] = sv[j].v < lo[1] ? sv[j].v : lo[1], hi[1] = sv[j].v > hi[1] ? sv[j].v : hi[1];
+                }
+                /* below a half they are off by 1/1024 at most */
+                small = t->w <= 128 && t->h <= 128 &&
+                        (hi[0] < .5f || lo[0] > .5f) && (hi[1] < .5f || lo[1] > .5f);
+                for (int j = 0; small && j < n; j++) {
+                    sv[j].u -= lo[0] > .5f;
+                    sv[j].v -= lo[1] > .5f;
+                }
+            }
             if (t && !env)
                 tex_need(c, t);
+            if (!t || !t->vram)
+                small = 0;
             if (t && !t->vram) /* not in VRAM: its average colour, modulated */
                 for (int j = 0; j < n; j++) {
                     uint32_t a = sv[j].argb, b = t->tint;
@@ -1100,9 +1198,11 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                 }
             fog_mode = !set_fog || fog_near <= 0 ? FOG_OFF
                        : pass == PASS_TR && dst == PVR_BLEND_ONE ? FOG_FADE : FOG_TABLE;
-            header(strip_header(t && t->vram ? t : &untextured, set_opacity != 1 ? PASS_TR : pass, src,
-                                dst, cull, pass == PASS_TR && s->flags & DCM_STRIP_NO_DEPTH ? 1 : 0,
-                                fog_mode == FOG_TABLE));
+            dc_tex *ht = t && t->vram ? t : &untextured;
+            int hpass = set_opacity != 1 ? PASS_TR : pass,
+                flat = pass == PASS_TR && s->flags & DCM_STRIP_NO_DEPTH ? 1 : 0;
+            const int was_small = small;
+            header(strip_header(ht, hpass, src, dst, cull, flat, fog_mode == FOG_TABLE, small));
             for (int j = 0; j + 2 < n;) {
                 uint32_t and3 = sv[j].oc & sv[j + 1].oc & sv[j + 2].oc,
                          or3 = sv[j].oc | sv[j + 1].oc | sv[j + 2].oc;
@@ -1111,6 +1211,10 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                     continue;
                 }
                 if (or3 & 48) {
+                    if (was_small && small) { /* cut, its corners are anywhere */
+                        small = 0;
+                        header(strip_header(ht, hpass, src, dst, cull, flat, fog_mode == FOG_TABLE, 0));
+                    }
                     triangle(&sv[j], j & 1);
                     j++;
                     continue;
@@ -1120,6 +1224,10 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                        !((sv[k + 1].oc | sv[k + 2].oc | sv[k + 3].oc) & 48))
                     k++;
                 int count = k - j + 3;
+                if (was_small != small) {
+                    small = was_small;
+                    header(strip_header(ht, hpass, src, dst, cull, flat, fog_mode == FOG_TABLE, small));
+                }
                 st->strips++;
                 if (cull && j & 1) /* keep the winding of a run from an odd triangle */
                     emit(&sv[j], 0);
@@ -1135,6 +1243,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
             sv += n;
         }
     }
+    small = 0;
 }
 
 static float cam_m[12], sky_m[12];
@@ -1644,7 +1753,7 @@ static void draw_smoke(void)
     depth_scale = 256;
     fog_mode = FOG_OFF;
     header(strip_header(t, PASS_TR, PVR_BLEND_SRCALPHA, smoke_add ? PVR_BLEND_ONE : PVR_BLEND_INVSRCALPHA,
-                        0, 1, 0));
+                        0, 1, 0, 0));
     for (int i = 0; i < nsmoke; i++) {
         const race_smoke_quad *q = &smoke[i];
         float c[3], a = q->rgba[3] / h->smoke_again * 255;

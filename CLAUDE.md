@@ -271,6 +271,16 @@ speed, and audio last.
   3956 KB, Tsukuba 2583 -> 2576. Missing or of another .dcm: the course loads whole.
   Simulator: `DCSIM_SHAPES=1` compares what is in RAM with the file. Not tested: the
   reading on a real GDEMU, replays.
+- Short texture coordinates (`small_strips`, `dc_render.c`): u and v as two 16-bit
+  floats, 20 bytes a vertex in the PVR's buffer instead of 24, only for strips no
+  vertex of which is off by more than 1/8 texel (after moving it by whole repeats
+  towards 0), and for a car's reflections where the strip lies in one half of the
+  map. Decided as a strip is loaded; cut triangles go the long way. Vertex buffer
+  with cars, at most (simulator): Tsukuba 2576 -> 2336 KB, Suzuka 2207 -> 1994,
+  Hong Kong 2474 -> 2223, Assisi 3956 -> 3657.
+- The menus' fonts in VRAM during a race are the HUD's and the pause menu's too
+  (equal ones are shared): letting the menus' go gave back 17 KB at Tsukuba. Tried,
+  not kept.
 - Menus: every project's Root page opened one by one without a crash, GT mode's
   too; setting and photo_shoot need a garage car (the PC refuses as well) and
   are untested, as is a whole career (buy, tune, race, save).
