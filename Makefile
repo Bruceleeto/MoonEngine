@@ -222,14 +222,14 @@ DC_SRC := $(DC_APP) $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) \
   src/platform/common/renderer_backend.c src/platform/sdl/car_model.c \
   src/platform/sdl/frame_profile.c src/platform/sdl/screen_setting.c \
   src/platform/sdl/license_scene.c src/platform/sdl/race_lights.c \
-  src/platform/dc/dc_render.c src/platform/dc/dc_prof.c src/platform/dc/dc_alive.c \
+  src/platform/dc/dc_render.c src/platform/dc/dc_shapes.c src/platform/dc/dc_prof.c src/platform/dc/dc_alive.c \
   src/platform/dc/dc_video.c src/platform/dc/dc_input.c \
   src/platform/dc/dc_platform.c src/platform/dc/dc_race_view.c src/platform/dc/dc_showroom.c \
   src/platform/dc/dc_stubs.c \
   $(GEN)/moon_logo.c $(GEN)/wall_media_embedded.c
 # make dc-race: the drawn race test (main_dc.c, no menus) -> gt4_race.elf
 DC_RACE_SRC := $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) src/platform/common/file_stdio.c \
-  src/platform/dc/main_dc.c src/platform/dc/dc_render.c src/platform/dc/dc_prof.c src/platform/dc/dc_alive.c src/platform/sdl/race_lights.c
+  src/platform/dc/main_dc.c src/platform/dc/dc_render.c src/platform/dc/dc_shapes.c src/platform/dc/dc_prof.c src/platform/dc/dc_alive.c src/platform/sdl/race_lights.c
 DC_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
 DC_RACE_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_RACE_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
 DC_ELF := $(BUILD)/gt4.elf
@@ -391,6 +391,7 @@ $(EXTRACT): $(OBJ)/tools/assets/gt4_extract.o $(BENCH_LIB)
 # changes, and make assets makes that kind again, here and in everyone's pc/.
 V_FILES := 3
 V_CRS := 2
+V_VIS := 1
 V_CAR := 2
 V_PAINT := 1
 V_FITTED := 1
@@ -402,6 +403,7 @@ MADE := $(PC)/.made
 DONE_FILES := $(MADE)/files-$(V_FILES)
 DONE_CORE := $(MADE)/core-$(V_CORE)-$(V_FILES)
 DONE_CRS := $(MADE)/crs-$(V_CRS)
+DONE_VIS := $(MADE)/vis-$(V_VIS)-$(V_CRS)
 DONE_CAR := $(MADE)/car-$(V_CAR)
 DONE_PAINT := $(MADE)/paint-$(V_PAINT)-$(V_CAR)
 DONE_FITTED := $(MADE)/fitted-$(V_FITTED)
@@ -424,9 +426,14 @@ DCMESH := $(BUILD)/gt4_dcmesh
 $(DCMESH): $(OBJ)/tools/assets/gt4_dcmesh.o $(OBJ)/src/platform/sdl/car_model.o $(BENCH_LIB)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) -o $@ $(filter %.o,$^) $(BENCH_LIB) -lm -pthread
+# what shows from where on each course, drawn on this PC's graphics card
+HIDE := $(BUILD)/gt4_hide
+$(HIDE): $(OBJ)/tools/assets/gt4_hide.o $(BENCH_LIB)
+	$(call say,LINK,$@)
+	$(Q)$(CC) $(OPT) -o $@ $(filter %.o,$^) $(BENCH_LIB) -lEGL -lOpenGL -lm -pthread
 ifeq ($(DC_COURSES),all)
 # then everything against the disc, and the textures' working copies go
-assets: $(DONE_FILES) $(DONE_CORE) $(DONE_CRS) $(DONE_CAR) $(DONE_PAINT) $(DONE_FITTED) $(DONE_UI) $(DONE_MENU)
+assets: $(DONE_FILES) $(DONE_CORE) $(DONE_CRS) $(DONE_VIS) $(DONE_CAR) $(DONE_PAINT) $(DONE_FITTED) $(DONE_UI) $(DONE_MENU)
 	$(NEED_DISC)
 	$(DCMESH) "$(DISC)" --check $(PC)/dc
 	@rm -rf $(PC)/dc/tex
@@ -435,10 +442,11 @@ assets: $(DONE_FILES) $(DONE_CORE) $(DONE_CRS) $(DONE_CAR) $(DONE_PAINT) $(DONE_
 else
 assets: $(DC_COURSES:%=course-%)
 endif
-course-%: $(DCMESH)
+course-%: $(DCMESH) $(HIDE)
 	$(NEED_DISC)
 	@mkdir -p $(PC)/dc/crs
 	$(DCMESH) "$(DISC)" $* $(PC)/dc/crs/$*.dcm $(DC_TEX_MAX)
+	$(HIDE) $(PC)/dc/crs $*
 # tracks and cars, the disc's beside the Dreamcast's, in the browser (tools/viewer)
 VIEW_PORT ?= 8766
 viewer: $(DCMESH)
@@ -486,6 +494,12 @@ $(DONE_CRS): | $(DCMESH)
 	xargs -a $(PC)/dc/crs/.list -P 4 -I{} sh -c '$(DCMESH) "$$0" {} $(PC)/dc/crs/{}.dcm $(DC_TEX_MAX) 2>$(PC)/dc/crs/{}.log && rm $(PC)/dc/crs/{}.log || { echo "course {} NOT converted: $(PC)/dc/crs/{}.log"; exit 1; }' "$(DISC)"
 	@rm $(PC)/dc/crs/.list
 	$(call done,crs)
+
+# then what shows from where on each, and which are read while driving
+$(DONE_VIS): $(DONE_CRS) | $(HIDE)
+	@rm -f $(PC)/dc/crs/*.vis
+	ls $(PC)/dc/crs | sed -n 's/\.dcm$$//p' | xargs -P 4 -n 1 $(HIDE) $(PC)/dc/crs
+	$(call done,vis)
 
 # The PC's game runs from the disc image: pc/ has only what the Dreamcast reads.
 GAME_DATA = $(DISC)

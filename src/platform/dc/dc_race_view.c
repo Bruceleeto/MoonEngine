@@ -10,6 +10,7 @@
  */
 #include "race_view.h"
 #include "dc_render.h"
+#include "dc_shapes.h"
 #include "race_limits.h"
 #include "video_gl.h"
 
@@ -450,6 +451,9 @@ static int draw_scene(race_view *v, int cars)
     if (step < 0)
         step = getenv("DCSIM_TOUR") ? (float)atof(getenv("DCSIM_TOUR")) : 0;
     if (step > 0 && road && !tour(road, &cam, step)) {
+        printf("SHAPES %s: room for %u KB, %u KB read, waited %u times (%u ms), %u lost\n", v->course_name,
+               dc_shapes_stats.room_kb, dc_shapes_stats.kb_read, dc_shapes_stats.waits,
+               dc_shapes_stats.wait_ms, dc_shapes_stats.lost);
         printf("TOUR %s: %u frames, %u textures swapped in, at most %u (%u KB) in a frame; "
                "%u frames short of a texture; gaps closed %u times; at most %u vertices\n",
                v->course_name, frames, swaps, most, most_bytes >> 10, bad, dc_tex_packs, verts);

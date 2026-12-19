@@ -177,4 +177,71 @@ typedef struct {
     dcm_texture t;
 } dcm_paint_tex;
 
+/* What shows from where on a course, <course>.vis beside its .dcm (gt4_hide):
+   dcm_vis, dcm_vis_step[nsteps] down the middle of the road every DCM_VIS_STEP
+   metres, then for each group of the world's and the far scenery's set: a byte
+   (the world's: 1 << PASS_* of its strips), the same again for how many runs it
+   has (dcm_vis_runs, to a multiple of 4), and all the runs. A run is the steps,
+   first and last, around which something of the group shows; from anywhere else
+   within the road it is hidden. An eye off the road (dcm_vis_at: -1) has only
+   the game's own list. */
+#define DCM_VIS_MAGIC 0x31534956u /* "VIS1" */
+#define DCM_VIS_STEP 10.0f
+#define DCM_VIS_LOW 0.5f /* the eyes it was looked from, over the road's middle */
+#define DCM_VIS_HIGH 2.8f
+#define DCM_VIS_BEHIND 3 /* steps of shapes kept in RAM round the car */
+#define DCM_VIS_AHEAD 28
+typedef struct {
+    uint32_t magic, dcm_size, dcm_hash; /* of the course it is for: its groups' */
+    uint32_t nsteps, closed, start;     /* start: the step the grid is at */
+    uint32_t nworld, nfar, nruns;
+    uint32_t most; /* bytes of shapes in RAM at most, with those steps kept */
+    uint32_t apart; /* 1: worth it, they are read while driving */
+} dcm_vis;
+typedef struct {
+    float p[3], half; /* and half the road's width */
+} dcm_vis_step;
+typedef struct {
+    uint16_t first, last;
+} dcm_vis_run;
+/* a group's shapes in RAM: its strips, then its vertices */
+#define DCM_SHAPE_BYTES(g) (((g)->nstrips * 8 + (g)->nverts * 12 + 31) & ~31u)
+
+static inline uint32_t dcm_vis_hash(const dcm_group *g, uint32_t n, uint32_t h)
+{
+    const uint8_t *b = (const uint8_t *)g;
+    for (uint32_t i = 0; i < n * (uint32_t)sizeof *g; i++)
+        h = (h ^ b[i]) * 16777619u;
+    return h;
+}
+
+/* The step nearest an eye: every 4th, then those beside the best. */
+static inline int dcm_vis_near(const dcm_vis *v, const dcm_vis_step *s, const float eye[3])
+{
+    int n = (int)v->nsteps, best = 0;
+    float near = 1e30f;
+    for (int k = 0, i = 0, to = n, by = 4; k < 2; k++, i = best > 3 ? best - 3 : 0, to = best + 4 < n ? best + 4 : n, by = 1)
+      for (; i < to; i += by) {
+        float x = eye[0] - s[i].p[0], y = eye[1] - s[i].p[1], z = eye[2] - s[i].p[2];
+        float d = x * x + y * y + z * z;
+        if (d < near)
+            near = d, best = i;
+      }
+    return best;
+}
+
+/* The step an eye is at, -1 if it was not looked from there. */
+static inline int dcm_vis_at(const dcm_vis *v, const dcm_vis_step *s, const float eye[3])
+{
+    int n = (int)v->nsteps, best = dcm_vis_near(v, s, eye);
+    int a = best ? best - 1 : v->closed ? n - 1 : 0, b = best + 1 < n ? best + 1 : v->closed ? 0 : best;
+    float fx = s[b].p[0] - s[a].p[0], fz = s[b].p[2] - s[a].p[2], l = fx * fx + fz * fz;
+    float x = eye[0] - s[best].p[0], y = eye[1] - s[best].p[1], z = eye[2] - s[best].p[2];
+    float along = x * fx + z * fz, side = x * fz - z * fx;
+    if (l < 1 || y < DCM_VIS_LOW || y > DCM_VIS_HIGH || along * along > 81 * l ||
+        side * side > s[best].half * s[best].half * 1.1f * l)
+        return -1;
+    return best;
+}
+
 #endif

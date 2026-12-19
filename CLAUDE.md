@@ -254,6 +254,23 @@ speed, and audio last.
   textures left out: 0 on 91 courses; the 4 testcourse_<n>m hang the tour.
   KOS's "texture heap probably corrupted" only means that a malloc found no
   room. ss_* are Photo Travel places, not races; ss_shibuya does not fit yet.
+- A course's shapes are in RAM only round the car (`dc_shapes.c`, the user's idea):
+  those the game's own lists name from 30 m behind it to 280 m ahead, read from the
+  .dcm by a thread of their own into 256 KB segments (closed up when only gaps are
+  left). What a frame draws and is not in yet is waited for: a hitch, never a hole.
+  Small courses, where it saves under 15%, load whole as before. Simulator, raced
+  directly, heap at most: Nurburgring 21.1 -> 13.6 MB, Assisi 18.6 -> 15.6, Suzuka
+  14.0 -> 12.3, Tsukuba 11.8 -> 11.0.
+- `<course>.vis` beside each .dcm (`gt4_hide`, `V_VIS`; format in `dcm.h`): what
+  shows from where, found by drawing on the PC's graphics card from 48 places a
+  step (10 m) all over the road; groups that never show are not sent. Only solid
+  strips hide anything, a step has two steps each side too, and an eye off the road
+  (replays) has the game's own list. `--test` looks from random places: at most 59
+  of 4 million pixels lacked on the 5 courses tried. Gains little: 23% of the lists'
+  vertices at Assisi, 2-7% on most. Vertex buffer with cars, at most: Assisi 4388 ->
+  3956 KB, Tsukuba 2583 -> 2576. Missing or of another .dcm: the course loads whole.
+  Simulator: `DCSIM_SHAPES=1` compares what is in RAM with the file. Not tested: the
+  reading on a real GDEMU, replays.
 - Menus: every project's Root page opened one by one without a crash, GT mode's
   too; setting and photo_shoot need a garage car (the PC refuses as well) and
   are untested, as is a whole career (buy, tune, race, save).

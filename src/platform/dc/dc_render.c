@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "dc_shapes.h"
 #include "race_smoke.h"
 
 #define NEAR_CLIP 0.2f
@@ -59,6 +60,7 @@ typedef struct {
     dcm_pvert **pv, **blocks; /* each group's vertices, in blocks: no one block
                                  of 8 MB is left after the menus */
     unsigned nblocks;
+    dcm_strip **gs; /* a course read while driving: each group's strips (s NULL) */
 } dc_set;
 
 struct dc_course {
@@ -72,6 +74,7 @@ struct dc_course {
     gt4_course_vision sight;
     uint8_t *shown; /* this frame's world models */
     int nmodels;
+    dc_shapes *shapes; /* what shows from where, NULL not known */
     dc_tex *tex;
     dc_set set[DCM_ALL_SETS];
     dcm_sheen sheen;
@@ -313,6 +316,7 @@ void dc_course_free(dc_course *c)
         return;
     if (streamed == c)
         streamed = NULL, gaps = 0;
+    dc_shapes_close(c->shapes); /* its thread first */
     dc_course_free(c->wheel);
     dc_course_free(c->wing);
     for (int i = 0; i < c->ntex; i++)
@@ -340,6 +344,7 @@ void dc_course_free(dc_course *c)
             free(c->set[s].blocks[i]);
         free(c->set[s].blocks);
         free(c->set[s].pv);
+        free(c->set[s].gs);
         free(c->set[s].mat);
     }
     free(c);
@@ -512,6 +517,7 @@ int dc_car_colour(const dc_course *car)
 
 static dc_course *load(const char *path, const paint_file *paint)
 {
+    static int no_shapes;
     long paint_at = paint ? ftell(paint->f) : 0; /* past its texture list */
     unsigned next = 0;
     FILE *f = open_file(path);
@@ -639,19 +645,24 @@ static dc_course *load(const char *path, const paint_file *paint)
         c->nmodels = (int)h.nmodels;
         gt4_course_vision_open(&c->sight, vision, h.vision_size, h.nmodels);
     }
+    if (h.magic == DCM_PACKED && c->sight.data && !no_shapes)
+        c->shapes = dc_shapes_open(path);
+    long strips_at = 0, verts_at = 0;
     for (int s = 0; s < (h.magic == DCM_PACKED ? DCM_ALL_SETS : DCM_SETS); s++) {
         dc_set *d = &c->set[s];
+        int apart = s == DCM_WORLD && dc_shapes_apart(c->shapes);
         if (!read_all(f, &d->n, sizeof d->n))
             goto fail;
         d->g = malloc(sizeof *d->g * d->n.ngroups + 1);
-        d->s = malloc(sizeof *d->s * d->n.nstrips + 1);
+        d->s = malloc(apart ? 1 : sizeof *d->s * d->n.nstrips + 1);
         int packed = h.magic == DCM_PACKED;
         if (!packed)
             d->v = malloc(sizeof *d->v * d->n.nverts + 1);
         d->pass = calloc(d->n.ngroups + 1, 1);
         if (!d->g || !d->s || (!packed && !d->v) || !d->pass ||
             !read_all(f, d->g, sizeof *d->g * d->n.ngroups) ||
-            !read_all(f, d->s, sizeof *d->s * d->n.nstrips) ||
+            (apart ? (strips_at = ftell(f)) < 0 || fseek(f, (long)(sizeof *d->s * d->n.nstrips), SEEK_CUR)
+                   : !read_all(f, d->s, sizeof *d->s * d->n.nstrips)) ||
             (!packed && !read_all(f, d->v, sizeof *d->v * d->n.nverts)))
             goto fail;
         if (packed) {
@@ -659,7 +670,9 @@ static dc_course *load(const char *path, const paint_file *paint)
             d->grid = malloc(sizeof *d->grid * d->n.ngroups + 1);
             if (!d->grid || !read_all(f, d->grid, sizeof *d->grid * d->n.ngroups) ||
                 !read_all(f, &n, 4) || n > 65536 || !(d->colour = malloc(4 * n + 4)) ||
-                !read_all(f, d->colour, 4 * n) || !read_blocks(f, d))
+                !read_all(f, d->colour, 4 * n) ||
+                (apart ? (verts_at = ftell(f)) < 0 || fseek(f, (long)(sizeof(dcm_pvert) * d->n.nverts), SEEK_CUR)
+                       : !read_blocks(f, d)))
                 goto fail;
         }
         if (d->n.nmats) {
@@ -673,11 +686,36 @@ static dc_course *load(const char *path, const paint_file *paint)
             goto fail;
         for (unsigned gi = 0; s == DCM_WORLD && gi < d->n.ngroups; gi++)
             c->parts |= d->g[gi].model < DCM_PARTS ? 1u << d->g[gi].model : 0;
-        for (unsigned gi = 0; gi < d->n.ngroups; gi++)
+        if (apart && d->n.ngroups == dc_shapes_groups(c->shapes))
+            memcpy(d->pass, dc_shapes_pass(c->shapes), d->n.ngroups);
+        for (unsigned gi = 0; !apart && gi < d->n.ngroups; gi++)
             for (unsigned si = 0; si < d->g[gi].nstrips; si++)
                 d->pass[gi] |= (uint8_t)(1u << strip_pass(&d->s[d->g[gi].first_strip + si]) & 7u);
     }
     fclose(f);
+    f = NULL;
+    if (c->shapes) {
+        dc_set *w = &c->set[DCM_WORLD], *far = &c->set[DCM_FAR];
+        int ok = dc_shapes_fits(c->shapes, w->g, w->n.ngroups, far->g, far->n.ngroups);
+        if (ok && dc_shapes_apart(c->shapes)) {
+            w->gs = calloc(w->n.ngroups + 1, sizeof *w->gs);
+            w->pv = calloc(w->n.ngroups + 1, sizeof *w->pv);
+            ok = w->gs && w->pv && dc_shapes_start(c->shapes, w->g, &c->sight, c->nmodels, strips_at, verts_at, w->gs, w->pv);
+        }
+        if (!ok) { /* of another .dcm, or no room: without it */
+            int whole = dc_shapes_apart(c->shapes);
+            printf("shapes: %s: its .vis is not used\n", path);
+            if (whole) {
+                dc_course_free(c);
+                no_shapes = 1;
+                c = load(path, paint);
+                no_shapes = 0;
+                return c;
+            }
+            dc_shapes_close(c->shapes);
+            c->shapes = NULL;
+        }
+    }
     return c;
 fail_dt:
     free(dt);
@@ -940,11 +978,17 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
 {
     static cv *buf;
     static unsigned cap;
+    /* which of the .vis file's groups are the set's, -1 none */
+    int shows = !c->shapes ? -1 : d == &c->set[DCM_WORLD] ? 0 : d == &c->set[DCM_FAR] ? (int)c->set[DCM_WORLD].n.ngroups : -1;
     for (unsigned gi = 0; gi < d->n.ngroups; gi++) {
         const dcm_group *g = &d->g[gi];
         if (!(d->pass[gi] & 1u << pass) || (set_part >= 0 && g->model != (uint32_t)set_part) ||
-            (c->sight.data && d == &c->set[DCM_WORLD] && !c->shown[g->model]) || !box_visible(g, m))
+            (c->sight.data && d == &c->set[DCM_WORLD] && !c->shown[g->model]) ||
+            (shows >= 0 && !dc_shapes_shows(c->shapes, (uint32_t)shows + gi)) || !box_visible(g, m))
             continue;
+        const dcm_strip *strips = d->gs ? d->gs[gi] : d->s + g->first_strip;
+        if (d->gs && !strips)
+            continue; /* could not be had */
         st->groups += pass == PASS_OP;
         if (g->nverts > cap) {
             cv *nb = realloc(buf, sizeof *buf * g->nverts);
@@ -998,7 +1042,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
         cv *sv = buf;
         int map = 0; /* a reflection strip comes round once for each map */
         for (unsigned si = 0; si < g->nstrips; si++) {
-            const dcm_strip *s = &d->s[g->first_strip + si];
+            const dcm_strip *s = &strips[si];
             int n = s->len;
             if (strip_pass(s) != pass || s->flags & set_lamps) {
                 sv += n;
@@ -1188,6 +1232,14 @@ void dc_render_course(const dc_course *c)
         memset(c->shown, list == NULL, (size_t)c->nmodels);
         for (int i = 0, n = list ? list[0] | list[1] << 8 : 0; i < n; i++)
             c->shown[list[2 + i * 2] | list[3 + i * 2] << 8] = 1;
+        if (c->shapes) {
+            const dc_set *d = &c->set[DCM_WORLD];
+            dc_shapes_frame(c->shapes, cur_cam.eye, list);
+            for (unsigned i = 0; d->gs && i < d->n.ngroups; i++)
+                if (c->shown[d->g[i].model] && dc_shapes_shows(c->shapes, i) && box_visible(&d->g[i], cam_m))
+                    dc_shapes_need(c->shapes, i);
+            SWP_VOID(SWP_TEXTURES, dc_shapes_wait(c->shapes));
+        }
     }
     fog_near = c->light.fog_distance;
     fog_floor = c->light.fog_max < 0 ? 0 : c->light.fog_max > 1 ? 1 : c->light.fog_max;
