@@ -227,16 +227,16 @@ DC_SRC := $(DC_APP) $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) \
   src/platform/dc/dc_platform.c src/platform/dc/dc_race_view.c src/platform/dc/dc_showroom.c \
   src/platform/dc/dc_stubs.c \
   $(GEN)/moon_logo.c $(GEN)/wall_media_embedded.c
-# make dc-race: the drawn race test (main_dc.c, no menus) -> MoonEngine_race.elf
+# make dc-race: the drawn race test (main_dc.c, no menus) -> gt4_race.elf
 DC_RACE_SRC := $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) src/platform/common/file_stdio.c \
   src/platform/dc/main_dc.c src/platform/dc/dc_render.c src/platform/dc/dc_prof.c src/platform/sdl/race_lights.c
 DC_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
 DC_RACE_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_RACE_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
-DC_ELF := $(BUILD)/MoonEngine.elf
+DC_ELF := $(BUILD)/gt4.elf
 # make dc MEMTRACE=1: prints who holds the heap at each scripted "heap" line
 ifdef MEMTRACE
 DC_OBJ += $(OBJ)/src/platform/dc/dc_memtrace.o
-DC_ELF := $(BUILD)/MoonEngine_mem.elf
+DC_ELF := $(BUILD)/gt4_mem.elf
 DC_WRAP := -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free
 endif
 
@@ -254,7 +254,7 @@ ALL_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(ALL_SRC))
 .PHONY: all run bench clean assets dc dc-race dcsim viewer stack
 STACK_MAX ?= 20
 ifeq ($(PLATFORM),dc)
-all: MoonEngine.elf
+all: gt4.elf
 else
 all: $(EXE)
 endif
@@ -265,20 +265,20 @@ dc:
 	@. /opt/toolchains/dc/kos/environ.sh && $(MAKE) --no-print-directory PLATFORM=dc
 
 dc-race:
-	@. /opt/toolchains/dc/kos/environ.sh && $(MAKE) --no-print-directory PLATFORM=dc MoonEngine_race.elf
+	@. /opt/toolchains/dc/kos/environ.sh && $(MAKE) --no-print-directory PLATFORM=dc gt4_race.elf
 
-MoonEngine_race.elf: $(DC_RACE_OBJ)
+gt4_race.elf: $(DC_RACE_OBJ)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) -o $(BUILD)/$@ $^ $(LDLIBS)
 	$(Q)cp $(BUILD)/$@ $@
 
-MoonEngine.elf: $(DC_ELF)
+gt4.elf: $(DC_ELF)
 	$(Q)cp $< $@
 	@echo "  ELF    $@"
 
 ifdef STACK
 all: stack
-stack: MoonEngine.elf
+stack: gt4.elf
 	@$(PYTHON) -I tools/stack_use.py $(STACK_MAX) $(DC_OBJ:.o=.ci)
 endif
 
@@ -293,7 +293,7 @@ ifeq ($(PLATFORM),linux)
 SIM := build/dcsim
 SIM_SRC := $(filter-out $(DC_SH4ZAM),$(DC_SRC)) $(SH4ZAM) src/platform/dcsim/dcsim.c
 SIM_OBJ := $(patsubst %.c,$(SIM)/obj/%.o,$(SIM_SRC))
-SIM_END = $(shell /opt/toolchains/dc/sh-elf/bin/sh-elf-nm MoonEngine.elf | awk '$$3 == "_end" { print $$1 }')
+SIM_END = $(shell /opt/toolchains/dc/sh-elf/bin/sh-elf-nm gt4.elf | awk '$$3 == "_end" { print $$1 }')
 SIM_FLAGS := -DMOON_DC -DMOON_DCSIM -DMOON_NO_CURL -Isrc/platform/dcsim/kos -Isrc/platform/dc \
   -include src/platform/dc/dc_compat.h
 comma := ,
@@ -371,7 +371,7 @@ DISC ?= $(shell ls disc/*.iso 2>/dev/null | head -n 1)
 PC ?= pc
 
 # the player's folders: dcload cannot make them
-MoonEngine.elf: | $(PC)/user/saves/replays
+gt4.elf: | $(PC)/user/saves/replays
 $(PC)/user/saves/replays:
 	@mkdir -p $(PC)/user/saves/replays $(PC)/user/mods $(PC)/user/Music
 

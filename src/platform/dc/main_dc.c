@@ -6,7 +6,7 @@
  * (pc/dc/crs/<course>.dcm, pc/dc/car/<label>.dcm). Start quits. Every 60 frames: frame
  * rate, physics and render time, what was drawn.
  *
- *   MoonEngine.elf [data dir] [course] [cars] [frames, 0 = until Start]
+ *   gt4.elf [data dir] [course] [cars] [frames, 0 = until Start]
  */
 #include <kos.h>
 

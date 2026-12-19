@@ -2,7 +2,7 @@
  * make dcsim: the Dreamcast build (MOON_DC, src/platform/dc) as a Linux
  * program that draws nothing, to see what holds its memory and to debug it.
  * After iortcw's DCSIM: malloc is KOS's (mallocr.inc) on an arena the size
- * of the RAM the Dreamcast has free, from the end of MoonEngine.elf's image
+ * of the RAM the Dreamcast has free, from the end of gt4.elf's image
  * to the top of its RAM; texture memory is counted the same way.
  *
  *   DCSIM_MEGS=<n>     RAM of the machine, 32 by default

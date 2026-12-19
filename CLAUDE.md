@@ -61,7 +61,7 @@ renderer, and an offline asset converter.
   sees every object's end. Measure with `perf stat -e instructions:u` (wall time
   is noisy), 1 vs 3001 ticks.
 - `fesetround(FE_TOWARDZERO)` toggles remain in ~25 non-physics files.
-- Dreamcast: `make dc` (sources KOS's environ.sh) -> `MoonEngine.elf` in the
+- Dreamcast: `make dc` (sources KOS's environ.sh) -> `gt4.elf` in the
   repo root, beside `pc/`, read as `/pc` through dcload. It races the
   default field (`src/core/race_default_field.h`, shared with the PC's
   `--race-course`) with a chase camera: `src/platform/dc/dc_render.c` draws
@@ -89,7 +89,7 @@ renderer, and an offline asset converter.
   uses ~12 MB of heap, a race ~21 MB. Images of up to 16 colours (the fonts)
   are 4-bit textures, equal ones shared; decoded font pixels are freed once
   uploaded (`gt4_font_uploaded`). `make dc MEMTRACE=1` builds
-  `build/dc-64/MoonEngine_mem.elf` (copy it to the repo root to run it): a
+  `build/dc-64/gt4_mem.elf` (copy it to the repo root to run it): a
   scripted `<ms> heap` line lists who holds the heap.
 - Dreamcast race: `race_game.c` unchanged over `dc_race_view.c`, which loads
   `pc/dc/crs/<course>.dcm` and `pc/dc/car/<label>[_z1|_z2].dcm` (made for every

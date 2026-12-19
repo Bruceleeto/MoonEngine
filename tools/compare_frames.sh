@@ -30,7 +30,7 @@ for f in $frames; do
         > "$logs/cmp_pc_$n.log" 2>&1 &
 done
 # framebuffer emulation: without it Flycast keeps the picture out of VRAM
-env -u XDG_DATA_HOME "${FLYCAST:-./testcast}" -config config:rend.EmulateFramebuffer=yes MoonEngine_race.elf \
+env -u XDG_DATA_HOME "${FLYCAST:-./testcast}" -config config:rend.EmulateFramebuffer=yes gt4_race.elf \
     > "$logs/cmp_dc.log" 2>&1 &
 dc=$!
 last=$shots/dc_$(printf %04d "$(echo "$frames" | tail -1)").ppm

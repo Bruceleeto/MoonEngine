@@ -104,8 +104,8 @@ build-linux/
 # local disc images (never commit)
 disc/
 /pc/
-/MoonEngine.elf
-MoonEngine_race.elf
+/gt4.elf
+gt4_race.elf
 
 # local notes
 /PERF_IDEAS*
