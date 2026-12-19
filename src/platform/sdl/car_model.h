@@ -26,6 +26,8 @@ typedef struct car_model_tag {
        car's first body_count triangles are the body without them. */
     gt4_model *wheel[4];
     float hub[4][3], wheel_limit[2], tire_size[4][3];
+    int tire_count[4]; /* each wheel's first triangles: the tyre, the rest the rim */
+    float wing_at[4];  /* where a fitted wing goes, in the body's frame, and its scale */
     int body_count;
     /* Brake vertices about the hub, texture indices into car's texture set.
        Steer/travel with the wheel; the calipers do not spin with the tire. */

@@ -4,7 +4,7 @@
  * pages (CarFace). Models from make assets: pc/dc/car/<label>.dcm and
  * pc/dc/menu/studio<n>.dcm. How they move and are lit is showroom.c's.
  *
- * Not drawn yet: fitted wheels and wings, the floor's mirror image, the garage crew.
+ * Not drawn yet: the floor's mirror image, the garage crew.
  */
 #include "showroom.h"
 #include "dc_render.h"
@@ -25,6 +25,7 @@ struct showroom {
     int tried_room, has_camera, asked; /* asked: draws since code changed */
     int loaded_color; /* as asked; color becomes the paint's own number */
     int color, showing, restart_light;
+    char wheel[32], wing[32]; /* fitted, "": its own */
     float light_time, spin, angle, fade, car_z;
     dc_cam cam; /* camera.mot's, for a 640x448 view */
 };
@@ -166,8 +167,10 @@ static void ask(showroom *s, const char *code)
 
 static int load_car(showroom *s)
 {
-    if (!strcmp(s->loaded, s->code) && (s->loaded_color == s->color || !s->car))
+    if (!strcmp(s->loaded, s->code) && (s->loaded_color == s->color || !s->car)) {
+        dc_car_fit(s->car, s->disc, s->wheel, s->wing);
         return s->car != NULL;
+    }
     dc_course_free(s->car);
     snprintf(s->loaded, sizeof s->loaded, "%s", s->code);
     if (!(s->car = dc_car_load(s->disc, s->code, 0, s->color)))
@@ -176,6 +179,7 @@ static int load_car(showroom *s)
         printf("showroom: %s in colour %d, %d textures not in VRAM\n", s->code, dc_car_colour(s->car),
                dc_course_missing(s->car));
     s->loaded_color = s->color = dc_car_colour(s->car);
+    dc_car_fit(s->car, s->disc, s->wheel, s->wing);
     return s->car != NULL;
 }
 
@@ -397,11 +401,13 @@ const char *showroom_caption(showroom *s)
 }
 void showroom_set_wheel(showroom *s, const char *wheel)
 {
-    (void)s, (void)wheel;
+    if (s)
+        snprintf(s->wheel, sizeof s->wheel, "%s", wheel ? wheel : "");
 }
 void showroom_set_wing(showroom *s, const char *wing)
 {
-    (void)s, (void)wing;
+    if (s)
+        snprintf(s->wing, sizeof s->wing, "%s", wing ? wing : "");
 }
 void showroom_service_channels(showroom_face *face, const struct gt4_mot1 *m, float time)
 {

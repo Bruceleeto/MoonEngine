@@ -29,6 +29,10 @@ dc_course *dc_course_load(const char *path);
    the number wrapped to how many there are; dc_car_colour: which it has */
 dc_course *dc_car_load(const char *disc, const char *label, int zone, int colour);
 int dc_car_colour(const dc_course *car);
+/* A wheel and a wing on it (pc/dc/wheel, pc/dc/wing/<label>.dcm); NULL, "", w000
+   and p000: the car's own. */
+void dc_car_fit(dc_course *car, const char *disc, const char *wheel, const char *wing);
+extern char dc_fit_test[2][32]; /* a test script's, for cars that have none */
 /* a course file's time of day: 0 day, else its cars are <label>_z<n>.dcm */
 int dc_course_time_zone(const char *path);
 void dc_course_free(dc_course *c);

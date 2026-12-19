@@ -129,7 +129,6 @@ void race_view_set_driver_grasp(race_view *v, unsigned entry, const float grasp[
 int race_view_set_driver_snapshot(race_view *v, unsigned entry, const gt4_driver_skeleton *s) { return 0; }
 int race_view_set_film_body(race_view *, unsigned entry, const char *body) { return 0; }
 int race_view_set_film_gadgets(race_view *, const uint8_t *, size_t) { return 0; }
-int race_view_set_film_parts(race_view *v, unsigned entry, const char *wheel, const char *wing) { return 0; }
 int race_view_set_film_tires(race_view *v, unsigned entry, const float tires[4][3]) { return 0; }
 void race_view_set_grade(race_view *v, const float grade[6]) {}
 void race_view_set_leaves(race_view *v, const struct race_leaves *l) {}

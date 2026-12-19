@@ -368,10 +368,11 @@ $(EXTRACT): $(OBJ)/tools/assets/gt4_extract.o $(BENCH_LIB)
 # unpacked first, and gt4_extract names what has still to be converted.
 # V_* are the versions of what is made: raise one when its converter's output
 # changes, and make assets makes that kind again, here and in everyone's pc/.
-V_FILES := 2
+V_FILES := 3
 V_CRS := 1
-V_CAR := 1
+V_CAR := 2
 V_PAINT := 1
+V_FITTED := 1
 V_UI := 1
 V_MENU := 1
 V_CORE := 1
@@ -382,6 +383,7 @@ DONE_CORE := $(MADE)/core-$(V_CORE)-$(V_FILES)
 DONE_CRS := $(MADE)/crs-$(V_CRS)
 DONE_CAR := $(MADE)/car-$(V_CAR)
 DONE_PAINT := $(MADE)/paint-$(V_PAINT)-$(V_CAR)
+DONE_FITTED := $(MADE)/fitted-$(V_FITTED)
 DONE_UI := $(MADE)/ui-$(V_UI)
 DONE_MENU := $(MADE)/menu-$(V_MENU)
 done = @mkdir -p $(MADE) && rm -f $(MADE)/$(1)-* && touch $@
@@ -403,7 +405,7 @@ $(DCMESH): $(OBJ)/tools/assets/gt4_dcmesh.o $(OBJ)/src/platform/sdl/car_model.o 
 	$(Q)$(CC) $(OPT) -o $@ $(filter %.o,$^) $(BENCH_LIB) -lm -pthread
 ifeq ($(DC_COURSES),all)
 # then everything against the disc, and the textures' working copies go
-assets: $(DONE_FILES) $(DONE_CORE) $(DONE_CRS) $(DONE_CAR) $(DONE_PAINT) $(DONE_UI) $(DONE_MENU)
+assets: $(DONE_FILES) $(DONE_CORE) $(DONE_CRS) $(DONE_CAR) $(DONE_PAINT) $(DONE_FITTED) $(DONE_UI) $(DONE_MENU)
 	$(NEED_DISC)
 	$(DCMESH) "$(DISC)" --check $(PC)/dc
 	@rm -rf $(PC)/dc/tex
@@ -437,6 +439,12 @@ $(DONE_CAR): | $(DCMESH)
 $(DONE_PAINT): $(DONE_CAR) | $(DCMESH)
 	$(DCMESH) "$(DISC)" --paint all $(PC)/dc/car $(DC_TEX_CAR)
 	$(call done,paint)
+# wheels and wings to fit on them: pc/dc/wheel, pc/dc/wing/<label>.dcm
+$(DONE_FITTED): | $(DCMESH)
+	$(NEED_DISC)
+	@rm -rf $(PC)/dc/wheel $(PC)/dc/wing && mkdir -p $(PC)/dc
+	$(DCMESH) "$(DISC)" --fitted $(PC)/dc
+	$(call done,fitted)
 # the menus' car showroom: pc/dc/menu/studio<n>.dcm
 $(DONE_MENU): | $(DCMESH)
 	$(NEED_DISC)

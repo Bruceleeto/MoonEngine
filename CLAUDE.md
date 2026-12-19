@@ -24,7 +24,7 @@ renderer, and an offline asset converter.
   (`gt4_extract.c`). Converters read the disc image itself, so originals never
   land in `pc/` (the user's rule, as in iortcw). What nothing can use yet stays
   on the disc, listed in `left_out[]` (gt4_extract.c) and printed by every run:
-  movies, music, voices, sounds, wheels. When one gets a converter, move it.
+  movies, music, voices, sounds. When one gets a converter, move it.
   `pc/vol/car` has only each car's driver position (`driver_only`), for the
   licence scene. From empty it takes 25 min and makes 2.6 GB. pvrtex's VQ is
   not repeatable: a few textures differ from run to run.
@@ -97,9 +97,17 @@ renderer, and an offline asset converter.
   cars from `pc/dc/car`. They are drawn into the 2D's open translucent list
   (`dc_video_scene`), so each header is retagged for that list (a header naming
   another list blanks the whole frame) and floor shadows sit at one depth
-  (`flat_z`). Not done: fitted wheels
-  and wings, the floor's mirror image. In the simulator `DCSIM_DRAW=<frame>`
+  (`flat_z`). Not done: the
+  floor's mirror image. In the simulator `DCSIM_DRAW=<frame>`
   prints what a frame sends, and far-off vertices are reported.
+- Dreamcast wheels and wings: `pc/dc/wheel`, `pc/dc/wing/<label>.dcm`
+  (`gt4_dcmesh --fitted`, all 1180 in 4 s), shared by every car and scaled on
+  by `dc_car_fit` (`dcm_fit` in `dcm.h`, after a car file's header). A car's
+  own rims (`DCM_RIM`) and what of its body goes when a wing is on
+  (`DCM_STOCK`/`DCM_MOUNT`) are parts of their own. Races ask through
+  `race_view_set_film_parts`, menus through `showroom_set_wheel/wing`. Script
+  lines `<ms> wheel <label>` and `<ms> wing <label>` put them on every car.
+  Placement checked equal to the PC's on 91 cars.
 - Dreamcast paints: `pc/dc/car/<label>.pnt` (`gt4_dcmesh --paint`, `dcm.h`)
   holds what each colour changes: textures, materials, vertex colours; the few
   paints with another shape are whole files, `<label>[_z<n>]_c<colour>.dcm`.
@@ -210,7 +218,7 @@ speed, and audio last.
 - Menus: every project's Root page opened one by one without a crash, GT mode's
   too; setting and photo_shoot need a garage car (the PC refuses as well) and
   are untested, as is a whole career (buy, tune, race, save).
-- Not converted by `make assets`: wheels, wings, drivers and pit crew
+- Not converted by `make assets`: drivers and pit crew
   (pc/vol/character, pit), tyre smoke and effect textures, race car icons,
   photo places, movies, sound.
 - Not drawn in a race: driver, pit crew, smoke, leaves, exhaust flames, hot

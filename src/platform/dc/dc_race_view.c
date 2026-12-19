@@ -21,7 +21,7 @@
 enum { ENTRIES = 12 }; /* the official six, and room for custom fields */
 
 typedef struct {
-    char label[48];
+    char label[48], wheel[32], wing[32];
     dc_course *model;
     int colour;
     int shared; /* the model belongs to an earlier entry */
@@ -37,6 +37,7 @@ struct race_view {
     int cars, next_cars;
     char next_label[ENTRIES][48];
     int next_colour[ENTRIES];
+    char next_wheel[ENTRIES][32], next_wing[ENTRIES][32];
     int step; /* the next thing race_view_poll loads, -1 nothing */
     int zone;
     int cam_on, hide_car;
@@ -98,6 +99,16 @@ int race_view_set_opponents(race_view *v, const char *const *cars, const int *co
     return 1;
 }
 
+int race_view_set_film_parts(race_view *v, unsigned entry, const char *wheel, const char *wing)
+{
+    if (!v || v->step >= 0 || entry >= ENTRIES || !wheel || !wing || strlen(wheel) >= 32 ||
+        strlen(wing) >= 32 || strchr(wheel, '/') || strchr(wing, '/'))
+        return 0;
+    strcpy(v->next_wheel[entry], wheel);
+    strcpy(v->next_wing[entry], wing);
+    return 1;
+}
+
 int race_view_request(race_view *v, const char *course, const char *car, int color)
 {
     if (!v || v->step >= 0 || !course || !*course || strlen(course) >= sizeof v->course_name ||
@@ -127,8 +138,11 @@ static void load_car(race_view *v, int i)
     snprintf(e->label, sizeof e->label, "%s", v->next_label[i]);
     if (!*e->label)
         return;
+    strcpy(e->wheel, v->next_wheel[i]);
+    strcpy(e->wing, v->next_wing[i]);
     for (int k = 0; k < i; k++)
-        if (!strcmp(v->car[k].label, e->label) && v->car[k].colour == e->colour && v->car[k].model) {
+        if (!strcmp(v->car[k].label, e->label) && v->car[k].colour == e->colour && v->car[k].model &&
+            !strcmp(v->car[k].wheel, e->wheel) && !strcmp(v->car[k].wing, e->wing)) {
             e->model = v->car[k].model;
             e->shared = 1;
             return;
@@ -137,6 +151,7 @@ static void load_car(race_view *v, int i)
         printf("race view: no car model of %s: it is not drawn\n", e->label);
     else
         printf("race view: %s in colour %d\n", e->label, dc_car_colour(e->model));
+    dc_car_fit(e->model, v->disc, e->wheel, e->wing);
 }
 
 int race_view_poll(race_view *v, int cancel)

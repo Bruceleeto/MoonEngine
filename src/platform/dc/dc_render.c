@@ -71,6 +71,10 @@ struct dc_course {
     int nmodels;
     dc_tex *tex;
     dc_set set[DCM_SETS];
+    uint32_t parts; /* a car: 1 << DCM_* of the parts its world set has */
+    dcm_fit fit;
+    dc_course *wheel, *wing; /* fitted parts, NULL its own */
+    char wheel_label[32], wing_label[32];
 };
 
 static dc_tex untextured; /* the headers of strips without a texture */
@@ -299,6 +303,8 @@ void dc_course_free(dc_course *c)
         return;
     if (streamed == c)
         streamed = NULL, gaps = 0;
+    dc_course_free(c->wheel);
+    dc_course_free(c->wing);
     for (int i = 0; i < c->ntex; i++)
         if (c->tex[i].own == i) {
             if (c->tex[i].vram)
@@ -454,6 +460,39 @@ dc_course *dc_car_load(const char *disc, const char *label, int zone, int colour
     return c;
 }
 
+static void fit_part(const char *disc, const char *kind, const char *label, const char *none,
+                     char have[32], dc_course **part)
+{
+    char path[400];
+    if (!label || !strcmp(label, none) || strlen(label) >= 32 || strchr(label, '/'))
+        label = "";
+    if (!strcmp(have, label))
+        return;
+    strcpy(have, label);
+    dc_course_free(*part);
+    *part = NULL;
+    if (!*label)
+        return;
+    snprintf(path, sizeof path, "%s/dc/%s/%s.dcm", disc, kind, label);
+    if (!(*part = dc_course_load(path)))
+        printf("car: no %s, its own stays on\n", path);
+    else
+        printf("car: %s %s fitted\n", kind, label);
+}
+
+char dc_fit_test[2][32];
+void dc_car_fit(dc_course *car, const char *disc, const char *wheel, const char *wing)
+{
+    if (!car)
+        return;
+    if (*dc_fit_test[0] && (!wheel || !*wheel || !strcmp(wheel, "w000")))
+        wheel = dc_fit_test[0];
+    if (*dc_fit_test[1] && (!wing || !*wing || !strcmp(wing, "p000")))
+        wing = dc_fit_test[1];
+    fit_part(disc, "wheel", wheel, "w000", car->wheel_label, &car->wheel);
+    fit_part(disc, "wing", wing, "p000", car->wing_label, &car->wing);
+}
+
 int dc_car_colour(const dc_course *car)
 {
     return car ? car->colour : 0;
@@ -466,8 +505,8 @@ static dc_course *load(const char *path, const paint_file *paint)
     FILE *f = open_file(path);
     dc_course *c = f ? calloc(1, sizeof *c) : NULL;
     dcm_header h;
-    if (!c || !read_all(f, &h, sizeof h) || (h.magic != DCM_MAGIC && h.magic != DCM_PACKED) || h.ntex > 65535 ||
-        h.ncam > DCM_CAM_POINTS)
+    if (!c || !read_all(f, &h, sizeof h) || (h.magic != DCM_MAGIC && h.magic != DCM_PACKED && h.magic != DCM_CAR) ||
+        h.ntex > 65535 || h.ncam > DCM_CAM_POINTS || (h.magic == DCM_CAR && !read_all(f, &c->fit, sizeof c->fit)))
         goto fail;
     c->lamps = h.lamp_size ? malloc(h.lamp_size) : NULL;
     if (h.lamp_size && (!c->lamps || !read_all(f, c->lamps, h.lamp_size)))
@@ -611,6 +650,8 @@ static dc_course *load(const char *path, const paint_file *paint)
         }
         if (paint && s == DCM_WORLD && !paint_set(paint, d, paint_at))
             goto fail;
+        for (unsigned gi = 0; s == DCM_WORLD && gi < d->n.ngroups; gi++)
+            c->parts |= d->g[gi].model < DCM_PARTS ? 1u << d->g[gi].model : 0;
         for (unsigned gi = 0; gi < d->n.ngroups; gi++)
             for (unsigned si = 0; si < d->g[gi].nstrips; si++)
                 d->pass[gi] |= (uint8_t)(1u << strip_pass(&d->s[d->g[gi].first_strip + si]) & 7u);
@@ -1021,9 +1062,9 @@ typedef struct {
     int is_shadow, part, lamps;
     float shadow[4], bright, opacity;
 } queued;
-static model_light lights[64];
+static model_light lights[128];
 static int nlights;
-static queued queue[128];
+static queued queue[256];
 static int nqueue;
 
 static void enqueue(const dc_course *c, const dc_set *d, const float m[12], float scale)
@@ -1162,15 +1203,30 @@ static void light_model(const dc_course *crs, const r3d_lights *in, const float 
     add_env(l, crs, 1);
 }
 
-static void enqueue_part(const dc_course *mdl, const dc_course *crs, const r3d_lights *lit, int part,
-                         const float pos[3], const float rot[9], int brake)
+/* the lights on something standing at pos, rot (and scaled): lights[]'s index */
+static int light_at(const dc_course *crs, const r3d_lights *lit, const float pos[3],
+                    const float rot[9], float scale)
 {
+    if (!lit || nlights == (int)(sizeof lights / sizeof lights[0]))
+        return -1;
+    model_light *l = &lights[nlights];
+    light_model(crs, lit, pos, rot, l);
+    for (int k = 0; k < 3; k++)
+        l->eye[k] /= scale;
+    return nlights++;
+}
+
+static void enqueue_part(const dc_course *mdl, int part, const float pos[3], const float rot[9],
+                         float scale, int light, int brake)
+{
+    if (!(mdl->parts & 1u << part))
+        return;
     /* camera = A (rot p + pos - eye): rows A rot, translation A (pos - eye) */
     float m[12], d[3] = {pos[0] - cur_cam.eye[0], pos[1] - cur_cam.eye[1], pos[2] - cur_cam.eye[2]};
     for (int k = 0; k < 3; k++) {
         const float *a = &cam_m[k * 4];
         for (int j = 0; j < 3; j++)
-            m[k * 4 + j] = a[0] * rot[j] + a[1] * rot[3 + j] + a[2] * rot[6 + j];
+            m[k * 4 + j] = (a[0] * rot[j] + a[1] * rot[3 + j] + a[2] * rot[6 + j]) * scale;
         m[k * 4 + 3] = a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
     }
     int before = nqueue;
@@ -1179,9 +1235,17 @@ static void enqueue_part(const dc_course *mdl, const dc_course *crs, const r3d_l
         return;
     queue[before].part = part;
     queue[before].lamps = brake ? DCM_STRIP_LAMP_OFF : DCM_STRIP_LAMP_ON;
-    if (lit && nlights < (int)(sizeof lights / sizeof lights[0])) {
-        light_model(crs, lit, pos, rot, &lights[nlights]);
-        queue[before].light = nlights++;
+    queue[before].light = light;
+}
+
+/* out = a * b, at = a * p + pos: a frame inside another */
+static void frame_in(const float a[9], const float pos[3], const float b[9], const float p[3],
+                     float out[9], float at[3])
+{
+    for (int i = 0; i < 3; i++) {
+        at[i] = pos[i] + a[i * 3] * p[0] + a[i * 3 + 1] * p[1] + a[i * 3 + 2] * p[2];
+        for (int j = 0; j < 3; j++)
+            out[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j];
     }
 }
 
@@ -1204,25 +1268,41 @@ static void dc_render_parts(const dc_course *mdl, const dc_course *crs, const r3
                             const float pos[3], const float rot[9], const float wheels[4][3],
                             int brake)
 {
-    enqueue_part(mdl, crs, lit, DCM_BODY, pos, rot, brake);
+    float p[3], r[9];
+    int light = light_at(crs, lit, pos, rot, 1);
+    enqueue_part(mdl, DCM_BODY, pos, rot, 1, light, brake);
+    enqueue_part(mdl, mdl->wing ? DCM_MOUNT : DCM_STOCK, pos, rot, 1, light, brake);
+    if (mdl->wing) { /* scaled and placed on the body, leaning with it (dcm_fit) */
+        const float *w = mdl->fit.wing, sn = mdl->fit.pose[0], cs = mdl->fit.pose[1];
+        const float lean[9] = {1, 0, 0, 0, cs, sn, 0, -sn, cs};
+        const float at[3] = {w[0], cs * w[1] + sn * w[2] + mdl->fit.pose[2], cs * w[2] - sn * w[1]};
+        float scale = w[3] > 1e-4f ? w[3] : 1;
+        frame_in(rot, pos, lean, at, r, p);
+        enqueue_part(mdl->wing, 0, p, r, scale, light_at(crs, lit, p, r, scale), brake);
+    }
     /* race_view.c's wheel_place: about the hub, lifted; the brake before
-       its wheel, steered but not turning */
+       its wheel, steered but not turning; the tyre before its rim */
     for (int i = 0; i < 4; i++)
         for (int turning = 0; turning < 2; turning++) {
+            if (!(mdl->parts & (turning ? 1u << (DCM_WHEEL + i) | 1u << (DCM_RIM + i) : 1u << (DCM_BRAKE + i))))
+                continue;
             float cy = cosf(wheels[i][0]), sy = sinf(wheels[i][0]);
             float cx = turning ? cosf(wheels[i][1]) : 1, sx = turning ? sinf(wheels[i][1]) : 0;
             const float local[9] = {cy, sy * sx, sy * cx, 0, cx, -sx, -sy, cy * sx, cy * cx};
             const float hub[3] = {mdl->hub[i][0], mdl->hub[i][1] + wheels[i][2], mdl->hub[i][2]};
-            float p[3], r[9];
-            for (int a = 0; a < 3; a++) {
-                p[a] = pos[a];
-                for (int b = 0; b < 3; b++) {
-                    r[a * 3 + b] = rot[a * 3] * local[b] + rot[a * 3 + 1] * local[3 + b] +
-                                   rot[a * 3 + 2] * local[6 + b];
-                    p[a] += rot[a * 3 + b] * hub[b];
-                }
+            frame_in(rot, pos, local, hub, r, p);
+            light = light_at(crs, lit, p, r, 1);
+            enqueue_part(mdl, (turning ? DCM_WHEEL : DCM_BRAKE) + i, p, r, 1, light, brake);
+            const float *tyre = mdl->fit.tyre[i];
+            if (!turning)
+                continue;
+            if (!mdl->wheel || !(tyre[2] > 0)) {
+                enqueue_part(mdl, DCM_RIM + i, p, r, 1, light, brake);
+                continue;
             }
-            enqueue_part(mdl, crs, lit, (turning ? DCM_WHEEL : DCM_BRAKE) + i, p, r, brake);
+            for (int k = 0; k < 3; k++) /* a fitted rim stands at the tyre's outer side */
+                p[k] += r[k * 3] * (i & 1 ? -.5f : .5f) * tyre[0];
+            enqueue_part(mdl->wheel, i & 1, p, r, tyre[2], light_at(crs, lit, p, r, tyre[2]), brake);
         }
 }
 
@@ -1304,7 +1384,12 @@ const gt4_course *dc_course_road(const dc_course *c)
     return c && c->surface ? &c->road : NULL;
 }
 
+static int missing(const dc_course *c);
 int dc_course_missing(const dc_course *c)
+{
+    return c ? missing(c) + missing(c->wheel) + missing(c->wing) : 0;
+}
+static int missing(const dc_course *c)
 {
     int n = 0;
     for (int i = 0; c && i < c->ntex; i++)

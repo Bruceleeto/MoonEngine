@@ -324,6 +324,8 @@ static void add_wheels(gt4_vol *v, unsigned id, car_model *a, const uint8_t *dat
                         a->wheel[slot] = calloc(1, sizeof *a->wheel[slot]);
                     if (a->wheel[slot])
                         gt4_model_attach(a->wheel[slot], copy, local, 1);
+                    if (piece && a->wheel[slot])
+                        a->tire_count[slot] = a->wheel[slot]->count;
                     memcpy(a->hub[slot], hub, sizeof hub);
                     gt4_model_free(copy);
                 }
@@ -540,6 +542,14 @@ static car_model *load_car(gt4_vol *v, const car_model_tables *t, const char *co
             memcpy(a->wheel_limit, data + info + 0x58, 8);
             if (!isfinite(a->wheel_limit[0]) || !isfinite(a->wheel_limit[1]))
                 goto fail_data;
+        }
+    }
+    if (data && size >= 0x14) { /* 004533A8: the wing's place, for gt4_dcmesh */
+        size_t info = u32(data + 0x10);
+        size_t geometry = info && info <= size && size - info >= 0x54 ? u32(data + info + 0x50) : 0;
+        if (geometry && geometry <= size && size - geometry >= 0xe0) {
+            memcpy(a->wing_at, data + geometry + 0xd0, 16);
+            a->wing_at[3] *= .5f;
         }
     }
     a->exhaust_count = gt4_car_exhaust_count(data, size);

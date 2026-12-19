@@ -186,7 +186,8 @@ static void run_script(void)
         key = 0;
         if (fscanf(script, "%d %7s", &at, what) != 2 ||
             (!strcmp(what, "key") && fscanf(script, "%d", &key) != 1) ||
-            ((!strcmp(what, "wait") || !strcmp(what, "until")) &&
+            ((!strcmp(what, "wait") || !strcmp(what, "until") || !strcmp(what, "wheel") ||
+              !strcmp(what, "wing")) &&
              fscanf(script, "%31s", wanted) != 1)) {
             fclose(script);
             state = -1;
@@ -215,6 +216,8 @@ static void run_script(void)
         exit(0);
     else if (!strcmp(what, "prof"))
         dc_prof_toggle();
+    else if (!strcmp(what, "wheel") || !strcmp(what, "wing")) /* on every car loaded from here on */
+        strcpy(dc_fit_test[what[2] == 'n'], wanted);
     else if (!strcmp(what, "heap")) {
         if (dc_memtrace_dump)
             dc_memtrace_dump();

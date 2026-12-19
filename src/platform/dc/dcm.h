@@ -30,8 +30,17 @@ enum { DCM_WORLD, DCM_FAR, DCM_SKY, DCM_GLOW, DCM_SETS }; /* glow: a car's lamps
    flat along the sun for its shadow */
 enum { DCM_CONTACT = DCM_FAR, DCM_CAST = DCM_SKY };
 /* a car's world set in parts, its groups' model: the body, then each
-   wheel's brake and wheel about its hub (front, rear; +x side first) */
-enum { DCM_BODY, DCM_BRAKE, DCM_WHEEL = DCM_BRAKE + 4, DCM_PARTS = DCM_WHEEL + 4 };
+   wheel's brake, tyre and rim about its hub (front, rear; +x side first),
+   then what of the body is there only without a fitted wing, or with one */
+enum {
+    DCM_BODY,
+    DCM_BRAKE,
+    DCM_WHEEL = DCM_BRAKE + 4,
+    DCM_RIM = DCM_WHEEL + 4,
+    DCM_STOCK = DCM_RIM + 4,
+    DCM_MOUNT,
+    DCM_PARTS
+};
 
 /* A course's light (Env0, as race_view.c's course_env_colour and course_fog
    read it). The lights on the cars come from the lamp block: a course file
@@ -58,6 +67,17 @@ typedef struct {
     uint32_t lamp_size;
     uint32_t vision_size, nmodels; /* 0: draw everything */
 } dcm_header;
+
+/* A car file (magic DCM_CAR) has this after its header: what fitted parts
+   need. They are files of their own with a world set alone, dc/wheel and
+   dc/wing/<label>.dcm: a rim in rim radii from the tyre's outer side, as part
+   0 for the +x side and part 1 for the other; a wing, placed by wing (x, y, z,
+   scale) and then leaning with the body by pose (sine, cosine, lift). */
+#define DCM_CAR 0x41434d44u /* "DMCA" */
+typedef struct {
+    float tyre[4][3]; /* width, radius, rim radius */
+    float wing[4], pose[3];
+} dcm_fit;
 
 typedef struct {
     uint16_t w, h;      /* powers of two, 8..256 */

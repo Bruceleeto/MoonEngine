@@ -1354,6 +1354,7 @@ static int write_packed(FILE *f, const set_out *o, const dcm_grid *grid)
     return ok;
 }
 
+static int fitted_part; /* write_dcm's world set is a wheel or a wing, lit as a car */
 static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const char *name,
                      const car_model *car, const dcm_light *light, const tex1_image *env,
                      const uint8_t *lamps, size_t lamp_size, const uint8_t *vision,
@@ -1370,8 +1371,14 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
         return 0;
     }
     int packed = lamp_size > 0; /* a course */
-    dcm_header h = {.magic = packed ? DCM_PACKED : DCM_MAGIC};
+    dcm_header h = {.magic = packed ? DCM_PACKED : car ? DCM_CAR : DCM_MAGIC};
+    dcm_fit fit = {0};
     if (car) {
+        memcpy(fit.tyre, car->tire_size, sizeof fit.tyre);
+        memcpy(fit.wing, car->wing_at, sizeof fit.wing);
+        fit.pose[0] = car->body_sine;
+        fit.pose[1] = car->body_cosine;
+        fit.pose[2] = car->body_lift;
         h.ncam = (uint32_t)(car->cam_points < DCM_CAM_POINTS ? car->cam_points : DCM_CAM_POINTS);
         memcpy(h.cam_point, car->cam_point, h.ncam * sizeof h.cam_point[0]);
         memcpy(h.hub, car->hub, sizeof h.hub);
@@ -1379,7 +1386,7 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
     nuses = 0;
     set_out o[DCM_SETS];
     for (int s = 0; s < DCM_SETS; s++)
-        build_set(sets[s], !car ? SET_COURSE : s == DCM_WORLD ? SET_CAR
+        build_set(sets[s], !car && !fitted_part ? SET_COURSE : s == DCM_WORLD ? SET_CAR
                           : s == DCM_GLOW ? SET_GLOW : SET_SHADOW, &o[s]);
     h.light.env_tex = -1;
     if (light)
@@ -1396,7 +1403,7 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
     h.nmodels = sets[DCM_WORLD] ? sets[DCM_WORLD]->source_models : 0;
     tex_bytes = 0;
     tex_job *jobs = calloc(h.ntex + 1, sizeof *jobs);
-    int ok = jobs && fwrite(&h, sizeof h, 1, f) == 1 &&
+    int ok = jobs && fwrite(&h, sizeof h, 1, f) == 1 && (!car || fwrite(&fit, sizeof fit, 1, f) == 1) &&
              (!lamp_size || fwrite(lamps, lamp_size, 1, f) == 1) &&
              (!vision_size || fwrite(vision, vision_size, 1, f) == 1);
     tex_failed = 0;
@@ -1445,11 +1452,29 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
 /* The race's car in the parts it moves (race_view.c's meshes): triangles
    and textures of body, brakes and wheels in one model, the part as their
    source model. The brakes' blended layers, the hot disc's glow, are left
-   out (car_model.c keeps them apart). Borrows the images. */
-static int join_parts(const car_model *car, gt4_model *m)
+   out (car_model.c keeps them apart). fitted: the car with a wing, its own
+   left out, for the body's two other parts; NULL without. Borrows the images. */
+static int body_triangle(const gt4_triangle *t)
+{
+    return !t->attachment || t->attachment >= 5;
+}
+static int same_triangle(const gt4_model *a, const gt4_triangle *s, const gt4_model *b,
+                         const gt4_triangle *t)
+{
+    return !memcmp(s->v, t->v, sizeof s->v) && s->kind == t->kind && s->lamp == t->lamp &&
+           s->blend_enabled == t->blend_enabled && s->night_lens == t->night_lens &&
+           s->attachment == t->attachment && (s->texture < 0) == (t->texture < 0) &&
+           (s->texture < 0 || same_image(&a->textures[s->texture], &b->textures[t->texture]));
+}
+static int join_parts(const car_model *car, const car_model *fitted, int wing_tris, gt4_model *m)
 {
     memset(m, 0, sizeof *m);
     int tris = car->car->count, texs = car->car->ntextures, whole = car->body_count <= 0;
+    int nb = !whole && fitted ? fitted->body_count - wing_tris : 0;
+    if (nb > 0) {
+        tris += nb;
+        texs += fitted->car->ntextures;
+    }
     for (int i = 0; i < 4 && !whole; i++) {
         tris += (car->brake[i] ? car->brake[i]->count : 0) + (car->wheel[i] ? car->wheel[i]->count : 0);
         texs += car->wheel[i] ? car->wheel[i]->ntextures : 0;
@@ -1460,13 +1485,48 @@ static int join_parts(const car_model *car, gt4_model *m)
         return 0;
     memcpy(m->textures, car->car->textures, (size_t)car->car->ntextures * sizeof *m->textures);
     m->ntextures = car->car->ntextures;
+    uint8_t *both = calloc((size_t)(nb > 0 ? nb : 0) + 1, 1);
+    int next = 0;
+    if (!both)
+        return 0;
     for (int i = 0; i < (whole ? car->car->count : car->body_count); i++) {
-        unsigned tag = car->car->triangles[i].attachment;
-        if (whole || !tag || tag >= 5) {
-            m->triangles[m->count] = car->car->triangles[i];
-            m->triangles[m->count++].source_model = DCM_BODY;
+        const gt4_triangle *t = &car->car->triangles[i];
+        if (!whole && !body_triangle(t))
+            continue;
+        int part = DCM_BODY;
+        if (nb > 0) { /* is it there with a wing too? mostly in the same order */
+            int k = 0, at = next;
+            while (k < nb && (both[at] || !same_triangle(car->car, t, fitted->car,
+                                                         &fitted->car->triangles[at]))) {
+                k++;
+                at = at + 1 < nb ? at + 1 : 0;
+            }
+            if (k < nb) {
+                both[at] = 1;
+                next = at + 1 < nb ? at + 1 : 0;
+            } else
+                part = DCM_STOCK;
+        }
+        m->triangles[m->count] = *t;
+        m->triangles[m->count++].source_model = (uint16_t)part;
+    }
+    if (nb > 0) {
+        int base = m->ntextures;
+        memcpy(m->textures + base, fitted->car->textures,
+               (size_t)fitted->car->ntextures * sizeof *m->textures);
+        m->ntextures += fitted->car->ntextures;
+        for (int i = 0; i < nb; i++) {
+            const gt4_triangle *t = &fitted->car->triangles[i];
+            if (both[i] || !body_triangle(t))
+                continue;
+            gt4_triangle *q = &m->triangles[m->count++];
+            *q = *t;
+            q->source_model = DCM_MOUNT;
+            if (q->texture >= 0)
+                q->texture += base;
         }
     }
+    free(both);
     for (int i = 0; i < 8 && !whole; i++) { /* the brakes, then the wheels */
         const gt4_model *p = i < 4 ? car->brake[i] : car->wheel[i - 4];
         int base = i < 4 ? 0 : m->ntextures;
@@ -1479,13 +1539,30 @@ static int join_parts(const car_model *car, gt4_model *m)
         for (int t = 0; t < p->count; t++) {
             gt4_triangle *q = &m->triangles[m->count++];
             *q = p->triangles[t];
-            q->source_model = (uint16_t)(DCM_BRAKE + i);
+            q->source_model = (uint16_t)(i >= 4 && t >= car->tire_count[i - 4] ? DCM_RIM + i - 4 : DCM_BRAKE + i);
             if (q->texture >= 0)
                 q->texture += base;
         }
     }
     m->source_models = DCM_PARTS;
     return 1;
+}
+
+/* The car as join_parts' fitted one: with the first wing of the disc on. */
+static car_model *with_wing(gt4_vol *vol, const car_model_tables *tables, const char *label,
+                            int colour, int *wing_tris)
+{
+    static int count;
+    if (!count) {
+        size_t n = 0;
+        uint8_t *d = gt4_vol_read(vol, "/wing/lod/p001", &n);
+        gt4_model *m = d ? gt4_model_decode_part(d, n, 0, 0) : NULL;
+        count = m ? m->count : 0;
+        gt4_model_free(m);
+        free(d);
+    }
+    *wing_tris = count;
+    return count ? car_model_load_race_parts(vol, tables, label, colour, 6, 0, NULL, "p001") : NULL;
 }
 
 /* The race model of a car (GENERIC_CAR label, or "demo": the demo
@@ -1532,11 +1609,92 @@ static int convert_car(gt4_vol *vol, const char *label, const char *dir, int zon
     snprintf(out, sizeof out, "%s/%s%s.dcm", dir, code, tag);
     gt4_model parts;
     gt4_model *sets[DCM_SETS] = {&parts, car->shadow, car->cast, car->glow};
-    int ok = join_parts(car, &parts) && write_dcm(out, sets, code, car, NULL, NULL, NULL, 0, NULL, 0);
+    int wing = 0;
+    car_model *fitted = with_wing(vol, tables, code, colour, &wing);
+    int ok = join_parts(car, fitted, wing, &parts) && write_dcm(out, sets, code, car, NULL, NULL, NULL, 0, NULL, 0);
     free(parts.triangles);
     free(parts.textures);
     car_model_free(car);
+    car_model_free(fitted);
     car_model_tables_close(tables);
+    return ok;
+}
+
+/* ---- wheels and wings to fit: <dir>/wheel, wing/<label>.dcm (dcm_fit) ------ */
+
+static int convert_fitted(gt4_vol *vol, int wheel, const char *label, const char *dir)
+{
+    char path[600];
+    size_t n = 0;
+    snprintf(path, sizeof path, "/%s/lod/%s", wheel ? "wheel" : "wing", label);
+    uint8_t *d = gt4_vol_read(vol, path, &n);
+    gt4_model *m = NULL, all = {0};
+    int ok = 1;
+    for (int side = 0; ok && side < (wheel ? 2 : 1); side++) {
+        m = !d ? NULL : wheel ? gt4_model_decode_wheel_part(d, n, 0) : gt4_model_decode_part(d, n, 0, 0);
+        const float as_is[1][6] = {{0, 0, 0, wheel && !side ? -1 : 1, 1, 1}};
+        int from = all.count;
+        ok = m && m->count && gt4_model_attach(&all, m, as_is, 1);
+        for (int i = from; ok && i < all.count; i++)
+            all.triangles[i].source_model = (uint16_t)side;
+        gt4_model_free(m);
+    }
+    all.source_models = 2;
+    gt4_model *sets[DCM_SETS] = {&all};
+    snprintf(path, sizeof path, "%s/%s/%s.dcm", dir, wheel ? "wheel" : "wing", label);
+    fitted_part = 1;
+    ok = ok && write_dcm(path, sets, label, NULL, NULL, NULL, NULL, 0, NULL, 0);
+    fitted_part = 0;
+    if (!ok)
+        fprintf(stderr, "dcmesh: NOT MADE: %s\n", path);
+    for (int i = 0; i < all.ntextures; i++)
+        free(all.textures[i].rgba);
+    free(all.textures);
+    free(all.triangles);
+    free(d);
+    return ok;
+}
+
+typedef struct {
+    char (*label)[32];
+    int n;
+} fitted_list;
+static void list_fitted(void *user, const char *name, int is_dir, uint32_t size)
+{
+    fitted_list *l = user;
+    (void)size;
+    if (is_dir || strlen(name) >= sizeof *l->label)
+        return;
+    l->label = realloc(l->label, sizeof *l->label * (size_t)(l->n + 1));
+    if (!l->label)
+        exit(1);
+    strcpy(l->label[l->n++], name);
+}
+
+/* every wheel and wing, by four processes */
+static int convert_all_fitted(const char *disc, gt4_vol *vol, const char *dir)
+{
+    enum { WORKERS = 4 };
+    fitted_list l = {0};
+    gt4_vol_list(vol, "/wheel/lod", list_fitted, &l);
+    int wheels = l.n, ok = 1, status;
+    gt4_vol_list(vol, "/wing/lod", list_fitted, &l);
+    fflush(NULL);
+    for (int w = 0; w < WORKERS; w++)
+        if (fork() == 0) {
+            const char *err = NULL;
+            gt4_vol *own = gt4_vol_open(disc, &err);
+            int bad = 0;
+            tex_jobs = 2;
+            for (int i = w; own && i < l.n; i += WORKERS)
+                bad += !convert_fitted(own, i < wheels, l.label[i], dir);
+            exit(own && !bad ? 0 : 1);
+        }
+    while (wait(&status) > 0)
+        ok &= WIFEXITED(status) && !WEXITSTATUS(status);
+    printf("dcmesh: %d wheels, %d wings%s\n", wheels, l.n - wheels, ok ? "" : ", SOME FAILED");
+    ok = ok && wheels && l.n > wheels;
+    free(l.label);
     return ok;
 }
 
@@ -1563,12 +1721,12 @@ static void free_look(paint_look *p)
 }
 
 /* the car's world set in one colour, its textures as write_dcm numbers them */
-static int make_look(const car_model *car, paint_look *p)
+static int make_look(const car_model *car, const car_model *fitted, int wing, paint_look *p)
 {
     gt4_model parts;
     memset(p, 0, sizeof *p);
     nuses = 0;
-    int ok = join_parts(car, &parts);
+    int ok = join_parts(car, fitted, wing, &parts);
     if (ok) {
         build_set(&parts, SET_CAR, &p->o);
         p->ntex = nuses;
@@ -1620,8 +1778,11 @@ static int convert_paints(gt4_vol *vol, const char *label, const char *dir)
         paint_look base = {0};
         for (int c = 0; ok && c < colours; c++) {
             car_model *car = tables ? car_model_load_race(vol, tables, label, c, 6, 0) : NULL;
+            int wing = 0;
+            car_model *fitted = car ? with_wing(vol, tables, label, c, &wing) : NULL;
             paint_look look = {0};
-            ok = car && car->car && make_look(car, &look);
+            ok = car && car->car && make_look(car, fitted, wing, &look);
+            car_model_free(fitted);
             if (ok && !c) {
                 colours = car->count;
                 base = look;
@@ -1895,17 +2056,27 @@ static int check(gt4_vol *vol, const char *dir)
             if (zone)
                 snprintf(tag, sizeof tag, "_z%d", zone);
             snprintf(path, sizeof path, "%s/car/%s%s.dcm", dir, label, tag);
-            check_file(path, DCM_MAGIC);
+            check_file(path, DCM_CAR);
         }
     }
     free(idi);
+    fitted_list l = {0};
+    gt4_vol_list(vol, "/wheel/lod", list_fitted, &l);
+    int wheels = l.n;
+    gt4_vol_list(vol, "/wing/lod", list_fitted, &l);
+    for (int i = 0; i < l.n; i++) {
+        char path[700];
+        snprintf(path, sizeof path, "%s/%s/%s.dcm", dir, i < wheels ? "wheel" : "wing", l.label[i]);
+        check_file(path, DCM_MAGIC);
+    }
+    free(l.label);
     for (int i = 0; i < 4; i++) {
         char path[700];
         snprintf(path, sizeof path, "%s/menu/studio%d.dcm", dir, i);
         check_file(path, DCM_MAGIC);
     }
-    printf("dcmesh: checked %u courses and %lu cars against the disc: %u missing or bad\n",
-           check_courses, (unsigned long)cars, check_bad);
+    printf("dcmesh: checked %u courses, %lu cars, %d wheels and %d wings against the disc: %u missing or bad\n",
+           check_courses, (unsigned long)cars, wheels, l.n - wheels, check_bad);
     return check_courses && cars && !check_bad;
 }
 
@@ -1939,6 +2110,20 @@ int main(int argc, char **argv)
         mkdir(argv[3], 0755);
         mkdir(tex_dir, 0755);
         int ok = vol && convert_ui(vol, argv[3]);
+        gt4_vol_close(vol);
+        return ok ? 0 : 1;
+    }
+    if (!strcmp(argv[2], "--fitted")) { /* dc/wheel and dc/wing */
+        const char *err = NULL;
+        gt4_vol *vol = gt4_vol_open(argv[1], &err);
+        char dir[600];
+        snprintf(tex_dir, sizeof tex_dir, "%s/tex", argv[3]);
+        mkdir(tex_dir, 0755);
+        snprintf(dir, sizeof dir, "%s/wheel", argv[3]);
+        mkdir(dir, 0755);
+        snprintf(dir, sizeof dir, "%s/wing", argv[3]);
+        mkdir(dir, 0755);
+        int ok = vol && convert_all_fitted(argv[1], vol, argv[3]);
         gt4_vol_close(vol);
         return ok ? 0 : 1;
     }

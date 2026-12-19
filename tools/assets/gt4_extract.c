@@ -57,12 +57,13 @@ static struct {
     /* converted: see gt4_dcmesh.c */
     {"/car/", "", NULL, 0}, /* but see driver_only() */
     {"/piece/", ".img", NULL, 0},
+    {"/wheel/", "", NULL, 0},
+    {"/wing/", "", NULL, 0},
     /* TO DO: the Dreamcast has no use for these until they are converted too.
        When one is, its converter reads it from the disc image as well. */
     {"/bgm/", "", "music, to ADPCM", 0},
     {"/narration/", "", "voices, to ADPCM", 0},
     {"/sound/", "", "engine and effect sounds, to ADPCM", 0},
-    {"/wheel/", "", "fitted wheels", 0},
 };
 static unsigned long long movie_bytes;
 
