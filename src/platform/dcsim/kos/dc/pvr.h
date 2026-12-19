@@ -68,7 +68,7 @@ void dcsim_header_at(uintptr_t at);
 static inline void pvr_poly_compile(pvr_poly_hdr_t *h, const pvr_poly_cxt_t *c)
 {
     dcsim_header_at((uintptr_t)h);
-    *h = (pvr_poly_hdr_t){.cmd = 0x80000000u, .d = {(uint32_t)c->blend.src, (uint32_t)c->blend.dst, (uint32_t)c->list_type}};
+    *h = (pvr_poly_hdr_t){.cmd = 0x80000000u, .d = {(uint32_t)c->blend.src, (uint32_t)c->blend.dst, (uint32_t)c->list_type, c->txr.base ? 6 : 4}}; /* words a vertex */
 }
 static inline void pvr_poly_cxt_col(pvr_poly_cxt_t *c, int l) { *c = (pvr_poly_cxt_t){.list_type = l}; }
 static inline void pvr_poly_cxt_txr(pvr_poly_cxt_t *c, int l, int f, int w, int h, pvr_ptr_t b, int filter)

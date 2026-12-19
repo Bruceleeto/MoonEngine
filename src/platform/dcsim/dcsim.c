@@ -6,7 +6,8 @@
  * to the top of its RAM; texture memory is counted the same way.
  *
  *   DCSIM_MEGS=<n>     RAM of the machine, 32 by default
- *   DCSIM_VRAM_KB=<n>  texture memory, 4179 by default (what the PVR leaves)
+ *   DCSIM_PVR=1        a line a scene: vertex buffer used, VRAM free
+ *   DCSIM_VRAM_KB=<n>  texture memory, 4096 by default (what the PVR leaves)
  *   DCSIM_DIR=<dir>    the run's folder: user/ (saves), shots/ (menu.txt,
  *                      args.txt), heap<n>.txt for each scripted "heap" line
  *
@@ -280,11 +281,28 @@ static uint32_t vram_base, vram_used;
 
 static uint32_t vram_size(void)
 {
-    return (uint32_t)env("DCSIM_VRAM_KB", 4179) * 1024;
+    return (uint32_t)env("DCSIM_VRAM_KB", 4096) * 1024;
 }
+/* The vertex buffer as the PVR fills it, in the registers dc_alive.c reads: a
+   strip is kept in pieces of 6 triangles, each 3 words and its corners.
+   What lies off the screen, which the real one leaves out, is counted. */
+enum { VERTBUF_START = 0xa05f8128, VERTBUF_END = 0xa05f8130, VERTBUF_POS = 0xa05f8138 };
+static unsigned buffer_size, kept, strip_length, vertex_words = 4;
+static void keep_vertex(int last)
+{
+    strip_length++;
+    if (!last)
+        return;
+    unsigned pieces = strip_length > 2 ? (strip_length - 2 + 5) / 6 : 0;
+    if (pieces)
+        kept += (pieces * 3 + (strip_length + 2 * (pieces - 1)) * vertex_words) * 4;
+    strip_length = 0;
+    *(uint32_t *)VERTBUF_POS = kept;
+}
+
 int pvr_init(const pvr_init_params_t *p)
 {
-    (void)p;
+    buffer_size = (unsigned)p->vertex_buf_size;
     vram_base = 0xa4800000u - vram_size();
     setvbuf(stdout, NULL, _IOLBF, 0);
     /* what the game uses by address: VRAM, the screen and where that is */
@@ -298,6 +316,7 @@ int pvr_init(const pvr_init_params_t *p)
             printf("DCSIM: no memory at %lx\n", (unsigned long)seen[i].at);
             return -1;
         }
+    *(uint32_t *)VERTBUF_END = buffer_size;
     return 0;
 }
 int pvr_shutdown(void)
@@ -366,14 +385,24 @@ int pvr_wait_render_done(void)
 {
     return 0;
 }
-void pvr_scene_begin(void) {}
+void pvr_scene_begin(void)
+{
+    kept = strip_length = 0;
+}
 int pvr_scene_begin_rtt(pvr_ptr_t txr, uint32_t w, uint32_t h, uint32_t stride)
 {
     (void)w, (void)h, (void)stride;
+    kept = strip_length = 0;
     return txr ? 0 : -1;
 }
 int pvr_scene_finish(void)
 {
+    static int tell = -1;
+    if (tell < 0)
+        tell = env("DCSIM_PVR", 0);
+    if (tell)
+        printf("PVR %d: %u KB of vertices, %u KB VRAM free\n", frame, kept >> 10,
+               (unsigned)pvr_mem_available() >> 10);
     pass(16666667);
     frame++;
     return 0;
@@ -388,6 +417,7 @@ int pvr_prim(const void *d, size_t n)
     for (const uint32_t *w = d; n >= 32; n -= 32, w += 8) {
         const pvr_vertex_t *v = (const void *)w;
         int vertex = w[0] >> 29 == 7;
+        vertex ? keep_vertex(w[0] >> 28 & 1) : (void)(vertex_words = w[7]);
         if (shown && frame == shown)
             vertex ? printf("DRAW v%s %.2f %.2f %.5f %.3f %.3f %08x\n", w[0] & 1u << 28 ? "e" : " ",
                             v->x, v->y, v->z, v->u, v->v, (unsigned)v->argb)

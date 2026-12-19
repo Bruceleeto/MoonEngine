@@ -313,7 +313,7 @@ speed, and audio last.
 - Viewer, to look into: in the difference view at Tsukuba's grid the trees and
   fence on the right differ; conversion or the viewer's cut-outs, not known.
 - Dreamcast vertices: ~2.8 MB a frame at Tsukuba's grid (90k), but the PVR
-  buffer is 1 MB. Flycast draws it all; a real Dreamcast would drop polygons.
+  buffer was 1 MB. Flycast draws it all; a real Dreamcast would drop polygons.
   Needs distance culling and simpler far models; it is also why the grid runs
   at ~5 fps.
 - Dreamcast: the PVR locks up after a while in a race (real console, 2026-12-19,
@@ -332,6 +332,18 @@ speed, and audio last.
   28 of 167 spots (was 56). Next: 16-bit UVs where a strip's are small (20 bytes),
   then buffers of ~1.3 MB. The log's and profiler's "vertices KB" count the 32
   bytes sent, not what the buffer keeps.
+- **To fix: one vertex buffer, for now** (2026-12-19, the user's choice, to get
+  round the VRAM trouble). `dc_video.c` asks KOS for a single 2 MB buffer
+  (`vbuf_doublebuf_disabled`, `DC_VERTEX_KB`) instead of two of 1 MB; textures
+  keep 4 MB. It needs the user's KOS branch `pvr-single-vbuf-layout`
+  (KallistiOS #1630). The price: the CPU cannot send a frame while the PVR draws
+  the last, so the two times add up; that rules out 60 fps. Go back to two once
+  frames need less. It is not enough everywhere, with cars, by the simulator:
+  Tsukuba 2583 KB at most (over 2048 in 5% of frames, the grid), Nurburgring
+  1973, Assisi 4388 (over in 90%). What still overflows may still lock the PVR up.
+  `DCSIM_PVR=1` prints each scene's need and free VRAM, `DCSIM_NO_CARS=1` leaves
+  the cars out (Tsukuba 1256). VRAM free a few seconds into a race says little:
+  a lap loads the rest of the track's textures.
 - Dreamcast VRAM in a race from the menus: ~4.1 of 4.18 MB, so one 128x605
   menu texture may not fit in the race, nor a few arcade menu images while the
   race closes ("no VRAM" in the log; depends on the rivals' cars).

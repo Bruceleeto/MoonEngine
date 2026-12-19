@@ -456,6 +456,8 @@ static int draw_scene(race_view *v, int cars)
         exit(0);
     }
     dc_tex_swaps = dc_tex_bytes = dc_tex_fails = 0;
+    if (getenv("DCSIM_NO_CARS"))
+        cars = 0;
 #endif
     dc_render_begin(&cam, &stats);
     dc_render_course(v->course);
@@ -482,6 +484,9 @@ static int draw_scene(race_view *v, int cars)
         bad += dc_tex_fails > 0;
         verts = stats.verts > verts ? stats.verts : verts;
     }
+    if (getenv("DCSIM_PVR"))
+        printf("RACE: %u textures swapped in, %u KB, %u left out\n", dc_tex_swaps, dc_tex_bytes >> 10,
+               dc_tex_fails);
 #endif
     return 1;
 }

@@ -5,7 +5,7 @@
 'use strict';
 const OFF_LIST = 1, OFF_VIEW = 2, SENT = 3, BIG = 4; // 0: never drawn (hidden())
 const LENS = { x: 320 / (1.73205 * 448 * 4 / 3 / 2), y: 240 / (1.73205 * 1.30122 * 240) }; // dc_game_cam: half the view at 1 m
-const FAR = 4000, NEAR = .2, BUFFER_KB = 1024;
+const FAR = 4000, NEAR = .2, BUFFER_KB = 2048;
 const top3 = { x: 0, z: 0, s: 1, at: 0, play: true, follow: false, speed: 40, road: null, most: 0, mostAt: 0, now: null };
 const ov = $('#ov'), oc = ov.getContext('2d');
 

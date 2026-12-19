@@ -261,9 +261,9 @@ static void lay_out(void)
     for (int i = 0; i < DCP_COUNTERS; i++)
         row(counter_names[i], i == DCP_TEX_LEFT_OUT && per_frame[i] > 0 ? RED : WHITE,
             (unsigned)(per_frame[i] / (i == DCP_TEX_KB ? 1024 : 1) + 0.999f));
-    /* 32 bytes each; pvr_init gave them 1 MB (dc_video.c) */
+    /* 32 bytes each as sent; the buffer keeps about 3/4 of that */
     unsigned sent = (unsigned)((per_frame[DCP_VERTS_3D] + per_frame[DCP_VERTS_2D]) / 32);
-    row("vertex K, of 1024", sent > 1024 ? RED : sent > 900 ? YELLOW : WHITE, sent);
+    row("vertex K, of 2048", sent > DC_VERTEX_KB ? RED : sent > DC_VERTEX_KB * 7 / 8 ? YELLOW : WHITE, sent);
 
     /* the memory */
     unsigned total, program, spare;

@@ -97,12 +97,20 @@ int plat_video_init(const plat_video_desc *desc)
         return 0;
     pvr_init_params_t params = {
         .opb_sizes = {PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_16},
-        .vertex_buf_size = 1024 * 1024, /* a race's grid */
+        /* For now: one vertex buffer, not KOS's two, so that a frame may be twice
+           as big. The CPU cannot send while the PVR draws. It needs KOS with
+           "Reclaim unused VRAM when vertex buffer double-buffering is disabled"
+           (KallistiOS #1630): without it 2 MB leave half as much for textures.
+           To be undone when frames are small enough (CLAUDE.md, To do). */
+        .vertex_buf_size = DC_VERTEX_KB * 1024,
+        .vbuf_doublebuf_disabled = 1,
         .autosort_disabled = 1,
         .opb_overflow_count = 3,
     };
     if (pvr_init(&params))
         return -1;
+    printf("PVR: one vertex buffer of %u KB, %u KB for textures\n", DC_VERTEX_KB,
+           (unsigned)(pvr_mem_available() / 1024));
     pvr_set_bg_color(0, 0, 0);
     pvr_set_pal_format(PVR_PAL_ARGB8888);
     compile(&solid_hdr, NULL, 0);

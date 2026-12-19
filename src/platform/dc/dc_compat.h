@@ -31,6 +31,7 @@ static inline int moon_dc_fesetround(int mode)
 
 /* The game thread's stack (dc_platform.c; dcsim.c counts it too). Menus and a
    race used 135 KB; the deepest calls known need about 200 (make dc STACK=1). */
+#define DC_VERTEX_KB 2048u /* the PVR's vertex buffer (dc_video.c) */
 #define DC_STACK_BYTES (384 * 1024)
 
 /* calloc on a 32-byte line, for whatever holds a pvr_poly_hdr_t: KOS writes
