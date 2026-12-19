@@ -38,11 +38,14 @@ static const char *const names[SECTIONS] = {
     [SWP_COURSE] = "draw track",         [SWP_CARS] = "draw cars",
     [SWP_SHADOWS] = "draw shadows",      [SWP_TEXTURES] = "texture loads",
     [SWP_PROFILER] = "profiler",         [ENGINE] = "engine",
+    [SWP_DRAW_XFORM] = " transform",     [SWP_DRAW_LIGHT] = " light, reflect",
+    [SWP_DRAW_SEND] = " send",
 };
 static const char *const counter_names[DCP_COUNTERS] = {
     [DCP_VERTS_3D] = "vertices 3D",     [DCP_VERTS_2D] = "vertices 2D",
     [DCP_TEX_LOADS] = "textures loaded", [DCP_TEX_KB] = "  K of them",
     [DCP_TEX_LEFT_OUT] = "textures left out",
+    [DCP_VERTS_XFORM] = "vertices transformed",
 };
 
 /* ---- the sections --------------------------------------------------------- */

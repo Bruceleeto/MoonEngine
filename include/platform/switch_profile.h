@@ -41,6 +41,9 @@ enum swp_stage {
     SWP_SHADOWS,
     SWP_TEXTURES,
     SWP_PROFILER,
+    SWP_DRAW_XFORM, /* dc_render.c draw_set: vertices into camera space and onto the screen */
+    SWP_DRAW_LIGHT, /* the same: a car's light and reflections */
+    SWP_DRAW_SEND,  /* the same: headers and vertices to the TA */
     SWP_STAGE_COUNT
 };
 

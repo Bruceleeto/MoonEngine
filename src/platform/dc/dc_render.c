@@ -21,6 +21,13 @@
 #include <string.h>
 
 #include "dc_shapes.h"
+/* the profiler's sections inside draw_set (transform, light, send): a timer
+   read each per strip; 0 leaves them out */
+#ifndef DRAW_SECTIONS
+#define DRAW_SECTIONS 0
+#endif
+#define draw_push(stage) (DRAW_SECTIONS ? swp_push(stage) : (void)0)
+#define draw_pop() (DRAW_SECTIONS ? swp_pop() : (void)0)
 #include "race_smoke.h"
 
 #define NEAR_CLIP 0.2f
@@ -828,11 +835,15 @@ fail:
 
 /* ---- drawing -------------------------------------------------------------- */
 
+/* A vertex as it goes out. In front of the near plane (w >= NEAR_CLIP) x, y
+   are on the screen and z the PVR's depth (1/w times depth_scale); behind it
+   x, y are the camera's times focal and focal_y, for the clip (triangle). */
 typedef struct {
     float x, y, z, u, v;
     uint32_t argb;
     uint32_t oc; /* outcodes: 1 left, 2 right, 4 top, 8 bottom, 16 near, 32 guard band */
     uint32_t off; /* the PVR's offset colour, where the header has one */
+    float w; /* the camera's depth */
 } cv;
 
 static float depth_scale, focal, focal_y;
@@ -883,18 +894,17 @@ typedef struct {
     int nenv;
 } model_light;
 
-#define BATCH 64
-static pvr_vertex_t batch[BATCH];
-static int nbatch;
-
 unsigned dc_render_sent;
-static void flush(void)
+
+/* 32 bytes straight into the store queue and off to the TA (direct render):
+   nothing is built in RAM first. Word by word: the queue takes no smaller. */
+static inline void send32(const void *p)
 {
-    dc_render_sent += (unsigned)nbatch;
-    dc_prof_count[DCP_VERTS_3D] += (unsigned)nbatch;
-    if (nbatch)
-        pvr_prim(batch, (size_t)nbatch * sizeof *batch);
-    nbatch = 0;
+    const uint32_t *f = p;
+    uint32_t *d = pvr_dr_target();
+    for (int i = 0; i < 8; i++)
+        d[i] = f[i];
+    pvr_dr_commit(d);
 }
 
 static int one_list; /* dc_render_translucent */
@@ -907,57 +917,81 @@ static void header(const pvr_poly_hdr_t *h)
 {
     if (h == last_hdr)
         return;
-    flush();
     if (one_list) { /* every header must name the list it goes to */
         pvr_poly_hdr_t to = *h;
         to.cmd = (to.cmd & ~(7u << 24)) | (uint32_t)PVR_LIST_TR_POLY << 24;
         if (flat_z > 0)
             to.mode1 = (to.mode1 & ~(7u << 29)) | (uint32_t)PVR_DEPTHCMP_GREATER << 29;
-        pvr_prim(&to, sizeof to);
+        send32(&to);
     } else
-        pvr_prim(h, sizeof *h);
+        send32(h);
     last_hdr = h;
 }
 
 static int small; /* the strip's u and v go as 16-bit floats: 4 bytes less a vertex in the buffer */
-static void emit(const cv *c, int eol)
+/* x, y and z of a vertex in front (cv), from the camera's times focal and
+   focal_y and its depth: one fsrra, no divide */
+static inline void project(cv *o, float hx, float hy, float w)
 {
-    pvr_vertex_t *o = &batch[nbatch++];
-    float iz = 1.0f / c->z;
-    o->flags = eol ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
-    o->x = centre_x + focal * c->x * iz;
-    o->y = centre_y - focal_y * c->y * iz;
-    o->z = flat_z > 0 ? flat_z : iz * depth_scale;
-    if (small) {
-        uint32_t u, v;
-        memcpy(&u, &c->u, 4);
-        memcpy(&v, &c->v, 4);
-        u = ((u + 0x8000u) & 0xffff0000u) | (v + 0x8000u) >> 16;
-        memcpy(&o->u, &u, 4);
-        o->v = 0;
-    } else {
-        o->u = c->u;
-        o->v = c->v;
-    }
-    o->argb = c->argb;
-    o->oargb = c->off;
-    if (fog_mode == FOG_FADE && c->z > fog_near) {
-        float a = (1.0f - fog_floor) * (1.0f - fog_near * iz);
-        uint32_t p = c->argb & 0xff000000u;
-        for (int k = 0; k < 3; k++)
-            p |= (uint32_t)((float)(c->argb >> (16 - 8 * k) & 255) * (1.0f - a)) << (16 - 8 * k);
-        o->argb = p;
-    }
-    st->verts++;
-    if (nbatch == BATCH)
-        flush();
+    float iz = shz_invf_fsrra(w);
+    o->x = centre_x + hx * iz;
+    o->y = centre_y - hy * iz;
+    o->z = iz * depth_scale;
+    o->w = w;
 }
 
+typedef union {
+    float f;
+    uint32_t u;
+} word;
+
+/* One vertex, already on the screen, straight to the TA: only stores */
+static void emit(const cv *c, int eol)
+{
+    uint32_t *d = pvr_dr_target();
+    word x = {c->x}, y = {c->y}, z = {flat_z > 0 ? flat_z : c->z}, u = {c->u}, v = {c->v};
+    uint32_t argb = c->argb;
+    if (small) {
+        u.u = ((u.u + 0x8000u) & 0xffff0000u) | (v.u + 0x8000u) >> 16;
+        v.u = 0;
+    }
+    if (fog_mode == FOG_FADE && c->w > fog_near) {
+        float a = (1.0f - fog_floor) * (1.0f - fog_near * c->z / depth_scale);
+        uint32_t p = argb & 0xff000000u;
+        for (int k = 0; k < 3; k++)
+            p |= (uint32_t)((float)(argb >> (16 - 8 * k) & 255) * (1.0f - a)) << (16 - 8 * k);
+        argb = p;
+    }
+    d[0] = eol ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+    d[1] = x.u;
+    d[2] = y.u;
+    d[3] = z.u;
+    d[4] = u.u;
+    d[5] = v.u;
+    d[6] = argb;
+    d[7] = c->off;
+    pvr_dr_commit(d);
+    st->verts++;
+    dc_render_sent++;
+    dc_prof_count[DCP_VERTS_3D]++;
+}
+
+/* The camera's x times focal and y times focal_y of a vertex (cv) */
+static inline float hom_x(const cv *a)
+{
+    return a->w >= NEAR_CLIP ? (a->x - centre_x) * a->w : a->x;
+}
+static inline float hom_y(const cv *a)
+{
+    return a->w >= NEAR_CLIP ? (centre_y - a->y) * a->w : a->y;
+}
+/* where a to b crosses the near plane, on the screen (rare: a divide) */
 static cv lerp(const cv *a, const cv *b)
 {
-    float t = (NEAR_CLIP - a->z) / (b->z - a->z);
-    cv o = {a->x + (b->x - a->x) * t, a->y + (b->y - a->y) * t, NEAR_CLIP,
-            a->u + (b->u - a->u) * t, a->v + (b->v - a->v) * t, t < 0.5f ? a->argb : b->argb, 0, t < 0.5f ? a->off : b->off};
+    float t = (NEAR_CLIP - a->w) / (b->w - a->w), ax = hom_x(a), ay = hom_y(a);
+    cv o = {0, 0, 0, a->u + (b->u - a->u) * t, a->v + (b->v - a->v) * t, t < 0.5f ? a->argb : b->argb, 0,
+            t < 0.5f ? a->off : b->off, 0};
+    project(&o, ax + (hom_x(b) - ax) * t, ay + (hom_y(b) - ay) * t, NEAR_CLIP);
     return o;
 }
 
@@ -970,9 +1004,9 @@ static void triangle(const cv *tri, int odd)
     int n = 0;
     for (int i = 0; i < 3; i++) {
         const cv *a = &in[i], *b = &in[(i + 1) % 3];
-        if (a->z >= NEAR_CLIP)
+        if (a->w >= NEAR_CLIP)
             poly[n++] = *a;
-        if ((a->z >= NEAR_CLIP) != (b->z >= NEAR_CLIP))
+        if ((a->w >= NEAR_CLIP) != (b->w >= NEAR_CLIP))
             poly[n++] = lerp(a, b);
     }
     if (n < 3)
@@ -1088,6 +1122,57 @@ static void reflect_vertex(cv *o, const dcm_vert *v, const int8_t nb[4], const f
     o->argb = pack(c, o->argb);
 }
 
+/* What a group's vertices need to go through the matrix (draw_set) */
+typedef struct {
+    const dcm_vert *v;
+    const dcm_pvert *pv;
+    const uint32_t *colour;
+    float uv;
+    const float *shadow;
+} group_src;
+
+/* Vertices from .. from + n of a group onto the screen, by the matrix unit
+   (loaded by draw_set): the camera's x times focal, y times focal_y and the
+   depth, all the outcodes need, then the screen after one fsrra */
+static void transform(const group_src *g, cv *buf, unsigned from, unsigned n)
+{
+    draw_push(SWP_DRAW_XFORM);
+    dc_prof_count[DCP_VERTS_XFORM] += n;
+    const dcm_vert *v = g->v;
+    const dcm_pvert *pv = g->pv;
+    const float *shadow = g->shadow;
+    for (unsigned i = from; i < from + n; i++) {
+        cv *o = &buf[i];
+        shz_vec3_t p;
+        if (pv) {
+            p = shz_xmtrx_transform_point3(shz_vec3_init(pv[i].p[0], pv[i].p[1], pv[i].p[2]));
+            o->u = pv[i].uv[0] * g->uv;
+            o->v = pv[i].uv[1] * g->uv;
+            o->argb = g->colour[pv[i].colour];
+        } else {
+            p = shz_xmtrx_transform_point3(shz_vec3_init(v[i].x, v[i].y, v[i].z));
+            o->u = v[i].u;
+            o->v = v[i].v;
+            o->argb = v[i].argb;
+        }
+        if (shadow) { /* its colour added, its alpha scaled (r3d's shadow mode) */
+            float col[3], a = (float)(o->argb >> 24) * shadow[3];
+            for (int k = 0; k < 3; k++)
+                col[k] = (float)(o->argb >> (16 - 8 * k) & 255) / 255.0f + shadow[k];
+            o->argb = pack(col, (uint32_t)(a > 255.0f ? 255.0f : a) << 24);
+        }
+        float sx = p.x, sy = p.y, z = p.z;
+        o->oc = (uint32_t)((sx < -half_w * z) | (sx > half_w * z) << 1 | (sy > half_h * z) << 2 |
+                           (sy < -half_h * z) << 3 | (z < NEAR_CLIP) << 4 |
+                           (fabsf(sx) > 4096 * z || fabsf(sy) > 4096 * z) << 5);
+        if (z >= NEAR_CLIP)
+            project(o, sx, sy, z);
+        else
+            o->x = sx, o->y = sy, o->w = z;
+    }
+    draw_pop();
+}
+
 static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int pass,
                      const model_light *light, const float *shadow)
 {
@@ -1112,50 +1197,29 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
             buf = nb;
             cap = g->nverts;
         }
-        /* the group's vertices into camera space, once each */
+        /* the matrix for the group's vertices: each strip's go through it
+           only when the strip is drawn in this pass (transform) */
         const dcm_vert *v = d->v ? d->v + g->first_vert : NULL;
-        const dcm_pvert *pv = d->pv ? d->pv[gi] : NULL;
-        float pm[12], uv = 0;
-        if (pv) { /* the matrix from the group's grid */
+        group_src gsrc = {v, d->pv ? d->pv[gi] : NULL, d->colour, 0, shadow};
+        float pm[12];
+        const float *mm = m;
+        if (gsrc.pv) { /* the matrix from the group's grid */
             const dcm_grid *q = &d->grid[gi];
-            uv = q->uv_step;
+            gsrc.uv = q->uv_step;
             for (int r = 0; r < 12; r += 4) {
                 pm[r + 3] = m[r] * q->origin[0] + m[r + 1] * q->origin[1] + m[r + 2] * q->origin[2] + m[r + 3];
                 for (int k = 0; k < 3; k++)
                     pm[r + k] = m[r + k] * q->step;
             }
+            mm = pm;
         }
-        for (unsigned i = 0; i < g->nverts; i++) {
-            cv *o = &buf[i];
-            if (pv) {
-                float x = pv[i].p[0], y = pv[i].p[1], z = pv[i].p[2];
-                o->x = pm[0] * x + pm[1] * y + pm[2] * z + pm[3];
-                o->y = pm[4] * x + pm[5] * y + pm[6] * z + pm[7];
-                o->z = pm[8] * x + pm[9] * y + pm[10] * z + pm[11];
-                o->u = pv[i].uv[0] * uv;
-                o->v = pv[i].uv[1] * uv;
-                o->argb = d->colour[pv[i].colour];
-            } else {
-                o->x = m[0] * v[i].x + m[1] * v[i].y + m[2] * v[i].z + m[3];
-                o->y = m[4] * v[i].x + m[5] * v[i].y + m[6] * v[i].z + m[7];
-                o->z = m[8] * v[i].x + m[9] * v[i].y + m[10] * v[i].z + m[11];
-                o->u = v[i].u;
-                o->v = v[i].v;
-                o->argb = v[i].argb;
-            }
-            if (shadow) { /* its colour added, its alpha scaled (r3d's shadow mode) */
-                float col[3], a = (float)(o->argb >> 24) * shadow[3];
-                for (int k = 0; k < 3; k++)
-                    col[k] = (float)(o->argb >> (16 - 8 * k) & 255) / 255.0f + shadow[k];
-                o->argb = pack(col, (uint32_t)(a > 255.0f ? 255.0f : a) << 24);
-            }
-            float sx = focal * o->x, sy = focal_y * o->y, z = o->z;
-            o->oc = (uint32_t)((sx < -half_w * z) | (sx > half_w * z) << 1 | (sy > half_h * z) << 2 |
-                               (sy < -half_h * z) << 3 | (z < NEAR_CLIP) << 4 |
-                               (fabsf(sx) > 4096 * z || fabsf(sy) > 4096 * z) << 5);
-        }
+        const shz_vec4_t r0 = {.x = mm[0] * focal, .y = mm[1] * focal, .z = mm[2] * focal, .w = mm[3] * focal},
+                         r1 = {.x = mm[4] * focal_y, .y = mm[5] * focal_y, .z = mm[6] * focal_y, .w = mm[7] * focal_y},
+                         r2 = {.x = mm[8], .y = mm[9], .z = mm[10], .w = mm[11]};
+        shz_xmtrx_load_rows_3x4(&r0, &r1, &r2);
         cv *sv = buf;
         int map = 0; /* a reflection strip comes round once for each map */
+        unsigned done = ~0u; /* the strip whose vertices are on the screen already */
         for (unsigned si = 0; si < g->nstrips; si++) {
             const dcm_strip *s = &strips[si];
             int n = s->len & (SMALL - 1);
@@ -1179,10 +1243,15 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                     continue;
                 }
             }
+            if (done != si) { /* once, though it comes round for more maps */
+                transform(&gsrc, buf, (unsigned)(sv - buf), (unsigned)n);
+                done = si;
+            }
             const int painted = light && s->flags & DCM_STRIP_PAINTED;
             if (surface && light && light->nenv && light->env[0]->vram)
                 t = light->env[0];
             if (light && (s->mat || both) && d->nrm) {
+                draw_push(SWP_DRAW_LIGHT);
                 const dcm_mat *k = s->mat ? &d->mat[s->mat - 1] : NULL;
                 unsigned at = (unsigned)(sv - buf);
                 for (int j = 0; j < n; j++) {
@@ -1205,6 +1274,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                         reflect_vertex(&sv[j], &v[at + j], nb, much, light, light->env_weight[map]);
                     }
                 }
+                draw_pop();
             }
             small = (s->len & SMALL) != 0;
             if ((env || surface) && t && !t->clamp) { /* u and v are within the map: those past its middle, from the other side */
@@ -1265,6 +1335,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
             if (offset)
                 ht = painted_map(t, pass);
             const int was_small = small;
+            draw_push(SWP_DRAW_SEND);
             header(strip_header(ht, hpass, src, dst, cull, flat, fog_mode == FOG_TABLE, small, offset));
             for (int j = 0; j + 2 < n;) {
                 uint32_t and3 = sv[j].oc & sv[j + 1].oc & sv[j + 2].oc,
@@ -1298,6 +1369,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                     emit(&sv[j + i], i == count - 1);
                 j = k + 1;
             }
+            draw_pop();
             if (light && (env || surface) && pass == PASS_TR && ++map < light->nenv) {
                 si--;
                 continue;
@@ -1676,7 +1748,6 @@ static int missing(const dc_course *c)
 
 static void header_again(void)
 {
-    flush();
     last_hdr = NULL;
 }
 
@@ -1719,7 +1790,6 @@ static void draw_picture(const dc_course *c)
         depth_scale = 256;
         set_fog = 1;
         draw_set(c, &c->set[DCM_SHEEN], cam_m, pass, NULL, NULL);
-        flush();
         pvr_list_finish();
     }
     pvr_scene_finish();
@@ -1782,7 +1852,6 @@ static void draw_sheen(const dc_course *c)
     set_bright = set_opacity = 1;
     depth_scale = 256 * 1.001f;
     draw_set(c, &c->set[DCM_MASK], cam_m, PASS_TR, NULL, NULL);
-    flush();
     set_mask = 0;
     cover(c, PVR_BLEND_DESTALPHA, h->mix ? PVR_BLEND_INVDESTALPHA : PVR_BLEND_ONE,
           pack(h->rgb, 0xff000000u), h->blur && h->blur < 4 ? (float)h->blur - .5f : 0);
@@ -1826,12 +1895,11 @@ static void draw_smoke(void)
         for (int k = 0; k < 3; k++)
             c[k] = q->rgba[k] / h->smoke_gain;
         for (int k = 0; k < 4; k++) {
-            cv o = {q->xyz[k][0], q->xyz[k][1], -q->xyz[k][2], q->uv[k][0], q->uv[k][1],
-                    pack(c, (uint32_t)(a > 255 ? 255 : a) << 24), 0};
+            cv o = {0, 0, 0, q->uv[k][0], q->uv[k][1], pack(c, (uint32_t)(a > 255 ? 255 : a) << 24), 0, 0, 0};
+            project(&o, focal * q->xyz[k][0], focal_y * q->xyz[k][1], -q->xyz[k][2]);
             emit(&o, k == 3);
         }
     }
-    flush();
     last_hdr = NULL;
 }
 
@@ -1861,7 +1929,6 @@ static void draw_pass(int pass)
     }
     if (pass == PASS_TR)
         draw_smoke();
-    flush();
     flat_z = 0;
     set_bright = set_opacity = 1;
 }

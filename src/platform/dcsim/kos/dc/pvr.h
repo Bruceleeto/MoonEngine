@@ -62,6 +62,15 @@ int pvr_get_stats(pvr_stats_t *s);
 static inline int pvr_list_begin(int l) { (void)l; return 0; }
 static inline int pvr_list_finish(void) { return 0; }
 int pvr_prim(const void *d, size_t n);
+/* direct render: a vertex written to a store queue half, sent on commit */
+static inline void *dcsim_dr_target(void)
+{
+    static uint32_t half[2][8] __attribute__((aligned(32)));
+    static int at;
+    return half[at ^= 1];
+}
+#define pvr_dr_target(...) dcsim_dr_target()
+#define pvr_dr_commit(addr) pvr_prim((addr), 32)
 static inline void pvr_txr_load(const void *s, pvr_ptr_t d, uint32_t n) { (void)s, (void)d, (void)n; }
 /* KOS writes a header with movca.l: off a 32-byte line, a real SH4 (not
    Flycast) loses what else is in that line. */

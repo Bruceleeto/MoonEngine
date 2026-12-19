@@ -149,6 +149,15 @@ renderer, and an offline asset converter.
   on it, before Flycast. The Arcade menu is closed while a race runs
   (`menu_arcade_park`): race from the menus 21 MB of heap, 28 at worst on the
   way back.
+- Dreamcast drawing (`draw_set`, `dc_render.c`): a strip's vertices go through
+  the matrix unit (ftrv, focal in the matrix) only when it is drawn in that pass,
+  1/z by fsrra, and straight into the store queue (direct render, `emit`,
+  `send32`; the simulator's `pvr_dr_target` sends each to `pvr_prim`). libm
+  goes through sh4zam in every Dreamcast file (`dc_compat.h`). Tsukuba's start
+  in Flycast: 215 -> 169 ms a frame. `DRAW_SECTIONS 1` times transform, light
+  and send apart, a timer read each per strip: it slows the frame and shifts
+  the simulator's clock (2 us a read). Le Mans (`dc-render-research-main`) does
+  ~30-44 instructions a vertex in one pass; cars here are ~10x that.
 - Dreamcast profiler (`dc_prof.c`, from iortcw): d-pad down twice, quickly, or
   a scripted `<ms> prof`. Frame graph, time by section, vertices and texture
   loads, RAM (and how far over 16 MB) and VRAM. Sections are the `SWP_` marks
