@@ -229,11 +229,23 @@ speed, and audio last.
 - Menus: every project's Root page opened one by one without a crash, GT mode's
   too; setting and photo_shoot need a garage car (the PC refuses as well) and
   are untested, as is a whole career (buy, tune, race, save).
-- Not converted by `make assets`: drivers and pit crew
-  (pc/vol/character, pit), effect textures other than smoke, race car icons,
-  photo places, movies, sound.
-- Not drawn in a race: driver, pit crew, leaves, exhaust flames, hot
-  brakes, assist line, ghost cars, mirror, split screen, car icons.
+
+### Not done yet (2026-12-19)
+
+- Not drawn in a race: driver (do this first, it is always in view), pit crew,
+  leaves, exhaust flames, hot brakes, ghost cars, assist (racing) line, mirror,
+  split screen, race car icons, blurred wheels.
+- Not drawn in the menus: the showroom floor's mirror image.
+- Not converted by `make assets`: drivers and pit crew (pc/vol/character, pit),
+  effect textures other than smoke, race car icons, photo places, movies,
+  music, voices, sounds.
+- Not working: Photo Travel (ss_shibuya does not fit in 32 MB either), movies,
+  sound (stubs; the user wants it last).
+- Not tested: a whole career (buy, tune, race, save), the setting and
+  photo_shoot pages (need a garage car), bought wheels and wings in a race,
+  dry tyre smoke on screen, the road's sheen by eye beyond tsukuba_wet and
+  route5, anything on a real Dreamcast.
+- After all that: RAM towards 16 MB, speed, then audio (see To do).
 
 ## To do
 
