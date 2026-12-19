@@ -64,6 +64,7 @@ th:first-child, td:first-child { text-align:left; }
     <button data-m="dc">Dreamcast (3)</button>
     <button data-m="diff">Difference (4)</button>
     <button data-m="top" id="topb">From above (5)</button>
+    <button data-m="plain" id="plainb" style="display:none">Plain colours (6)</button>
   </div>
   <label><input type="checkbox" id="tex" checked> Textures</label>
   <label><input type="checkbox" id="wire"> Wireframe</label>
@@ -92,6 +93,10 @@ th:first-child, td:first-child { text-align:left; }
     <label title="Dark: not in RAM"><input type="checkbox" id="load"> Load only what is near</label>
     <button id="bake"></button>
     <label title="Orange: sent today, but nothing of it shows"><input type="checkbox" id="hide"> Leave out what is hidden</label>
+  </div>
+  <div id="plainbar" style="position:absolute;top:38px;left:8px;right:8px;background:#000b;padding:5px 8px;border-radius:3px;display:none;gap:10px;align-items:center">
+    <span>Keep more textures</span><input type="range" id="limit" min="0" max="70" step="1" value="24" style="flex:1" aria-label="How far a texture may be from plain colours"><span>Fewer</span>
+    <label style="white-space:nowrap"><input type="checkbox" id="solid"> One solid colour each</label>
   </div>
   <div id="help"></div>
 </div>

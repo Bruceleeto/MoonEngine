@@ -151,6 +151,7 @@ function parseDCM(ab) {
             }
             const half = x => Math.max(0, Math.min(65535, x * 32767.5));
             for (let x = 0; x < 3; x++) {
+              if (M && fl & ENV) { d.amb[C + x] = half(f32(M + x * 4)); d.nrm[C + x] = dv.getInt8(nrm + q * 4 + x); } // for envmap
               if (M && !(fl & ENV)) {
                 const scale = f32(M + 40);
                 d.col[C + x] = half(f32(M + x * 4) * scale); d.amb[C + x] = half(f32(M + 12 + x * 4) * scale);
@@ -189,12 +190,15 @@ function shownModels(d, p) {
 
 const VS = `#version 300 es
 layout(location=0) in vec3 p; layout(location=1) in vec2 uv; layout(location=2) in vec4 col; layout(location=3) in vec4 amb; layout(location=4) in vec4 nrm;
-uniform mat4 m; uniform vec3 at, sun; out vec2 t; out vec4 c; out vec3 b;
+uniform mat4 m; uniform vec3 at, sun, eye; uniform vec2 shine; uniform int env; out vec2 t; out vec4 c; out vec3 b;
 void main(){ gl_Position=m*vec4(p+at,1.);
- vec3 l=col.rgb*2.; if(dot(nrm.xyz,nrm.xyz)>.1) l=amb.rgb*1.2+col.rgb*2.*max(dot(normalize(nrm.xyz),sun),0.);
- t=uv; c=vec4(l,col.a); int k=gl_VertexID%3; b=vec3(k==0,k==1,k==2); }`;
+ vec3 l=col.rgb*2.; if(env==0&&dot(nrm.xyz,nrm.xyz)>.1) l=amb.rgb*1.2+col.rgb*2.*max(dot(normalize(nrm.xyz),sun),0.);
+ t=uv; c=vec4(l,col.a);
+ if(env==2){ vec3 n=nrm.xyz, i=normalize(p+at-eye); float d=dot(i,n); vec3 w=i-2.*d*n; vec2 q=w.xz/max(1.+w.y,.05)*.7; float f=length(q); if(f>.98) q*=.98/f;
+  t=.5+.5*q; c=vec4(min(amb.rgb*2.*(shine.x+shine.y*min(d,0.)),1.),col.a); } // reflect_vertex, dc_render.c
+ int k=gl_VertexID%3; b=vec3(k==0,k==1,k==2); }`;
 const FS = `#version 300 es
-precision highp float; in vec2 t; in vec4 c; in vec3 b; out vec4 o;
+precision highp float; precision highp int; in vec2 t; in vec4 c; in vec3 b; out vec4 o;
 uniform sampler2D s; uniform int textured, func, wire, env, pick; uniform float ref;
 void main(){ vec4 x=textured==1?texture(s,t):vec4(1.);
  if(env==1) x=vec4(.35,.4,.5,1.);
@@ -219,7 +223,7 @@ function program(v, f) {
   return p;
 }
 const prog = program(VS, FS), qprog = program(QVS, QFS), U = {};
-for (const n of ['m', 'at', 'sun', 's', 'textured', 'func', 'wire', 'env', 'pick', 'ref']) U[n] = gl.getUniformLocation(prog, n);
+for (const n of ['m', 'at', 'sun', 's', 'textured', 'func', 'wire', 'env', 'pick', 'ref', 'eye', 'shine']) U[n] = gl.getUniformLocation(prog, n);
 
 function upload(side) {
   side.gltex = side.tex.map(t => {
@@ -305,7 +309,7 @@ function drawSide(side, aspect, key) {
     gl.uniformMatrix4fv(U.m, false, m);
     gl.bindVertexArray(d.vao);
     for (let pass = 0; pass < 2; pass++) for (const r of d.runs) {
-      if ((r.flags & (BLEND | ENV) ? 1 : 0) !== pass || hidden(r) || (list && s === 0 && !list.has(r.model)) || (r.flags & ENV && !$('#s_env')?.checked)) continue;
+      if ((r.flags & (BLEND | ENV) ? 1 : 0) !== pass || hidden(r) || (list && s === 0 && !list.has(r.model)) || (r.flags & ENV && !(mode === 'plain' ? plain.env : $('#s_env')?.checked))) continue;
       const at = place(side, r.model);
       if (boxOut(m, r, at)) continue;
       const a = r.blend & 3, b = r.blend >> 2 & 3, dd = r.blend >> 6 & 3, env = r.flags & ENV;
@@ -322,7 +326,8 @@ function drawSide(side, aspect, key) {
       const textured = r.tex >= 0 && $('#tex').checked;
       if (r.tex >= 0) gl.bindTexture(gl.TEXTURE_2D, side.gltex[r.tex]);
       gl.uniform1i(U.textured, textured || (r.tex >= 0 && r.func !== 255) ? 1 : 0); gl.uniform1i(U.func, r.func); gl.uniform1f(U.ref, r.ref);
-      gl.uniform1i(U.env, env ? 1 : 0); gl.uniform1i(U.pick, r.tex >= 0 && r.tex === picked[key] ? 1 : 0); gl.uniform3fv(U.at, at);
+      if (env && mode === 'plain') { gl.bindTexture(gl.TEXTURE_2D, plain.env.id); gl.uniform1i(U.textured, 1); gl.uniform3fv(U.eye, eye()); gl.uniform2fv(U.shine, plain.env.shine); }
+      gl.uniform1i(U.env, env ? mode === 'plain' ? 2 : 1 : 0); gl.uniform1i(U.pick, r.tex >= 0 && r.tex === picked[key] ? 1 : 0); gl.uniform3fv(U.at, at);
       gl.drawArrays(gl.TRIANGLES, r.first * 3, r.n * 3);
       st.tris += r.n; st.draws++;
       if (d.stripAt) st.stripRuns = (st.stripRuns || 0) + d.stripAt[r.first + r.n - 1] - d.stripAt[r.first] + 1;
@@ -356,6 +361,13 @@ function draw() {
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   stats = {};
   if (mode === 'top') { drawTop(w, h); topStats(); return; }
+  if (mode === 'plain') {
+    const half = w >> 1, b = plainSide();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    clear(0, half - 1, h); drawSide(dc, (half - 1) / h, 'orig');
+    clear(half + 1, w - half - 1, h); drawSide(b, (w - half - 1) / h, 'dc');
+    plainStats(); return;
+  }
   if (mode === 'side') {
     const half = w >> 1;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -440,7 +452,7 @@ function cast(side, dir) {
   return hits.filter(h => h.t < near + Math.max(.04, near * .004) && !seen.has(h.tex + ',' + h.s) && seen.add(h.tex + ',' + h.s)).slice(0, 6);
 }
 function pick(x, y) {
-  const r = cv.getBoundingClientRect(), half = mode === 'side' ? r.width / 2 : r.width;
+  const r = cv.getBoundingClientRect(), half = mode === 'side' || mode === 'plain' ? r.width / 2 : r.width;
   const X = ((x - r.left) % half) / half * 2 - 1, Y = 1 - (y - r.top) / r.height * 2, k = Math.tan(cam.fov * Math.PI / 360), A = axes();
   const dir = [0, 1, 2].map(i => A.f[i] + A.r[i] * X * k * half / r.height + A.u[i] * Y * k), box = $('#hit');
   box.textContent = ''; box.className = ''; picked = { orig: -1, dc: -1 };
@@ -472,6 +484,7 @@ function pick(x, y) {
 
 const get = async u => { const r = await fetch(u); if (!r.ok) throw new Error(JSON.parse(await r.text())); return r.arrayBuffer(); };
 function spot() {
+  if (mode === 'plain') return `#plain/${name}@${[cam.dist, 0, 0, cam.yaw, cam.pitch].map(v => +v.toFixed(3)).join(',')},${plain.limit}${plain.solid ? ',1' : ''}`;
   if (mode === 'top') return `#top/${name}@${Math.round(top3.at)}`;
   const p = cam.orbit ? [cam.dist, 0, 0] : cam.p;
   return `#${kind}/${name}@${[...p, cam.yaw, cam.pitch].map(v => +v.toFixed(3)).join(',')}`;
@@ -484,7 +497,7 @@ async function open(k, n, at) {
     get(`/data/dc/${k}/${n}`).then(x => { b = parseDCM(x); }).catch(e => bad.push('Dreamcast: ' + e.message)),
     k === 'crs' && get(`/data/road/crs/${n}`).then(x => { road = parseRoad(x); }).catch(() => {})]);
   if (me !== loading) return;
-  release(orig); release(dc);
+  release(orig); release(dc); plainReset();
   kind = k; name = n; orig = a; dc = b; picked = { orig: -1, dc: -1 };
   if (orig) upload(orig);
   if (dc) upload(dc);
@@ -503,7 +516,8 @@ async function open(k, n, at) {
   }
   $('#visl').style.display = k === 'crs' ? '' : 'none';
   $('#topb').style.display = k === 'crs' ? '' : 'none';
-  topOpen(road); if (mode === 'top' && k !== 'crs') setMode('dc'); else helpText();
+  $('#plainb').style.display = k === 'car' ? '' : 'none';
+  topOpen(road); if ((mode === 'top' && k !== 'crs') || (mode === 'plain' && (k !== 'car' || !dc))) setMode('dc'); else helpText();
   showSets(); showTextures(); markList(); dirty = true;
   history.replaceState(null, '', `#${k}/${n}`);
   document.title = n + ' – MoonEngine viewer';
@@ -530,11 +544,12 @@ function helpText() {
     : kind === 'crs' ? 'Drag to look. W A S D move, Q E down and up, Shift faster, wheel changes the speed. Click a surface.' : 'Drag to turn, wheel to zoom. Click a surface.';
 }
 function setMode(m) {
-  if (m === 'top' && kind !== 'crs') return;
+  if ((m === 'top' && kind !== 'crs') || (m === 'plain' && (kind !== 'car' || !dc))) return;
   mode = m; document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m));
-  $('#tagl').textContent = { side: 'Original', orig: 'Original', dc: 'Dreamcast', diff: 'Difference, 3× (black: the same)', top: '' }[m];
+  $('#tagl').textContent = { side: 'Original', orig: 'Original', dc: 'Dreamcast', diff: 'Difference, 3× (black: the same)', top: '', plain: 'Dreamcast now' }[m];
   $('#tagl').style.display = m === 'top' ? 'none' : ''; $('#drive').hidden = $('#ov').hidden = m !== 'top'; helpText();
-  $('#tagr').style.display = m === 'side' ? '' : 'none'; dirty = true;
+  $('#tagr').style.display = m === 'side' || m === 'plain' ? '' : 'none'; $('#tagr').textContent = m === 'plain' ? 'Plain colours' : 'Dreamcast';
+  $('#plainbar').style.display = m === 'plain' ? 'flex' : 'none'; if (m === 'plain') plainEnv(); dirty = true;
 }
 document.querySelectorAll('#modes button').forEach(b => { b.onclick = () => setMode(b.dataset.m); });
 ['#tex', '#wire', '#vis'].forEach(s => { $(s).onchange = () => { dirty = true; }; });
@@ -549,7 +564,7 @@ const held = new Set(); let speed = 25, drag = null;
 const typing = e => e.target.matches && e.target.matches('input:not([type=checkbox]),select');
 addEventListener('keydown', e => {
   if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
-  const m = { Digit1: 'side', Digit2: 'orig', Digit3: 'dc', Digit4: 'diff', Digit5: 'top' }[e.code];
+  const m = { Digit1: 'side', Digit2: 'orig', Digit3: 'dc', Digit4: 'diff', Digit5: 'top', Digit6: 'plain' }[e.code];
   if (mode === 'top' && e.code === 'Space' && e.target.tagName !== 'BUTTON') { e.preventDefault(); topPlay(!top3.play); return; }
   if (m) setMode(m); else held.add(e.code);
 });
@@ -588,6 +603,11 @@ function frame(now) {
 function go() {
   const t = location.hash.match(/^#top\/([\w+-]+)(?:@(\d+))?$/);
   if (t) { tab = 'crs'; fillList(); open('crs', t[1]).then(() => { if (t[2]) { top3.at = +t[2]; topPlay(false); } setMode('top'); }); return; }
+  const q = location.hash.match(/^#plain\/([\w+-]+)(?:@([-\d.,]+))?$/);
+  if (q) {
+    const a = q[2] ? q[2].split(',').map(Number) : []; if (a.length > 5) { $('#limit').value = plain.limit = a[5]; $('#solid').checked = plain.solid = !!a[6]; }
+    tab = 'car'; fillList(); open('car', q[1], a.length > 5 ? a : null).then(() => setMode('plain')); return;
+  }
   const m = location.hash.match(/^#(crs|car)\/([\w+-]+)(?:@([-\d.,]+))?$/);
   const at = m && m[3] ? m[3].split(',').map(Number) : null;
   if (m) { tab = m[1]; fillList(); open(m[1], m[2], at && at.length === 5 ? at : null); } else if (lists.crs.length) open('crs', lists.crs.some(l => l[0] === 'tsukuba') ? 'tsukuba' : lists.crs[0][0]);

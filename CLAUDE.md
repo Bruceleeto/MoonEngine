@@ -166,6 +166,14 @@ renderer, and an offline asset converter.
   Tsukuba's, on average.
   The runway's `path` points are the track's two edges and the pit lane, not a
   driving line: the car goes between them.
+- Viewer, "Plain colours (6)" for cars (`ideas.js`, the user's idea, not in the game):
+  a car's textures that hardly differ from plain colours go into the vertices, with
+  Tsukuba's reflections on both sides. A plain part could then take its reflection in
+  the same polygon (the map as texture, the colour as the PVR's offset colour), not a
+  second one. Estimated, the six Tsukuba cars, limit 24, nothing cut or facing away
+  left out: textures 1275 -> 913 KB, vertices 1082 -> 825. Lost: door lines, seams,
+  small print on plates. Above ~30 windows smear. To do for the game: the same in
+  `gt4_dcmesh`, every paint too (`.pnt`).
 - `node tools/viewer/to_glb.js <track> <dir>`: a track as .glb (track, far, sky)
   and its driving line, for other engines. Game data: never into a repo.
   DMS-Engine's `examples/tsukuba` flies it.
