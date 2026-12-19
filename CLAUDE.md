@@ -141,6 +141,15 @@ renderer, and an offline asset converter.
   its own time. The clock is KOS's timer: Flycast has no performance counters.
   First look, Tsukuba in Flycast: drawing cars 65% of the frame, track 14-18%,
   physics about 15%.
+- `make viewer` (http://localhost:8766, `tools/viewer/`, plain WebGL2, no
+  libraries): any track or car, the disc's original beside the converted file,
+  one camera; difference view, wireframe, the game's own visibility lists, what
+  is in view in triangles and vertex KB, a click shows a surface's texture on
+  both sides. `#crs/tsukuba@x,y,z,yaw,pitch` opens a spot. Originals come from
+  `gt4_dcmesh --view` (`write_view`), kept in `build/linux/viewer`. Its picture
+  is not the PVR's: no fog, road shine or reflections, plain light on cars.
+  Next (the user's plan): pick a texture's format and size there, saved to a
+  list in git that `make assets` reads, keyed by the image's hash (shown as id).
 - Menu tests without a hand on the pad: `pc/shots/menu.txt` with lines
   `<ms> shot`, `<ms> key <keycode>`, `<ms> quit`, `0 wait <page>` (a page as the log
   names it, or `race`; later times count from there), `<ms> until <page>`

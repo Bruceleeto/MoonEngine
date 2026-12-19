@@ -242,7 +242,7 @@ ALL_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(ALL_SRC))
 
 # ---- rules -------------------------------------------------------------------
 
-.PHONY: all run bench clean assets dc dc-race dcsim
+.PHONY: all run bench clean assets dc dc-race dcsim viewer
 ifeq ($(PLATFORM),dc)
 all: MoonEngine.elf
 else
@@ -417,6 +417,11 @@ course-%: $(DCMESH)
 	$(NEED_DISC)
 	@mkdir -p $(PC)/dc/crs
 	$(DCMESH) "$(DISC)" $* $(PC)/dc/crs/$*.dcm $(DC_TEX_MAX)
+# tracks and cars, the disc's beside the Dreamcast's, in the browser (tools/viewer)
+VIEW_PORT ?= 8766
+viewer: $(DCMESH)
+	$(NEED_DISC)
+	python3 tools/viewer/serve.py "$(DISC)" $(DCMESH) $(PC)/dc $(BUILD)/viewer $(VIEW_PORT)
 # the menus' images as PVR textures, in copies of their packages
 $(DONE_UI): | $(DCMESH)
 	$(NEED_DISC)

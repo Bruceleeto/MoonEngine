@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MoonEngine viewer</title>
+<style>
+:root { --bg:#16181c; --panel:#1f2228; --line:#343943; --text:#d8dce3; --dim:#939ba7; --acc:#f0b429; --bad:#ff7b7b; }
+* { box-sizing:border-box; }
+html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font:13px/1.4 system-ui,sans-serif; }
+#app { display:grid; grid-template-columns:210px minmax(0,1fr) 330px; grid-template-rows:auto minmax(0,1fr); height:100vh; }
+header { grid-column:1/4; display:flex; gap:14px; align-items:center; flex-wrap:wrap; padding:6px 10px; background:var(--panel); border-bottom:1px solid var(--line); }
+header label { white-space:nowrap; }
+#status { margin-left:auto; color:var(--dim); }
+#status.err { color:var(--bad); }
+aside { overflow:auto; min-height:0; }
+#left { border-right:1px solid var(--line); display:flex; flex-direction:column; overflow:hidden; }
+#left .top { padding:8px; display:grid; grid-template-columns:minmax(0,1fr); gap:6px; border-bottom:1px solid var(--line); }
+#list { overflow:hidden auto; flex:1; scrollbar-color:#4a505c transparent; }
+#list span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#list span:last-child { white-space:nowrap; }
+#list button { display:flex; justify-content:space-between; gap:8px; width:100%; border:0; border-radius:0; background:none; padding:3px 10px; text-align:left; }
+#list button:hover { background:#262a31; }
+#list button.sel { background:#3a3320; color:var(--acc); }
+#list span:last-child, .num { color:var(--dim); font-variant-numeric:tabular-nums; }
+#mid { position:relative; min-width:0; min-height:0; }
+canvas#cv { position:absolute; inset:0; width:100%; height:100%; display:block; cursor:crosshair; outline:none; touch-action:none; }
+.tag { position:absolute; top:8px; padding:2px 8px; background:#000a; border-radius:3px; pointer-events:none; }
+#help { position:absolute; left:8px; bottom:8px; color:#fff; background:#0009; padding:3px 8px; border-radius:3px; pointer-events:none; }
+#right { border-left:1px solid var(--line); padding:10px; }
+input { width:100%; }
+input[type=checkbox] { width:auto; }
+input,select,button { background:#2a2e36; color:var(--text); border:1px solid var(--line); border-radius:3px; font:inherit; padding:3px 7px; }
+input[type=checkbox] { vertical-align:-2px; }
+button { cursor:pointer; }
+button[aria-pressed=true] { border-color:var(--acc); color:var(--acc); }
+:focus-visible { outline:2px solid var(--acc); outline-offset:-1px; }
+.seg { display:flex; gap:4px; }
+h2 { font-size:13px; margin:14px 0 6px; color:var(--acc); }
+h2:first-child { margin-top:0; }
+table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+th { text-align:right; color:var(--dim); font-weight:500; padding:2px 4px; }
+td { text-align:right; padding:2px 4px; border-top:1px solid #2a2e36; }
+th:first-child, td:first-child { text-align:left; }
+.layer { border:1px solid var(--line); background:var(--panel); padding:8px; margin-bottom:8px; }
+.layer canvas { display:block; max-width:100%; width:160px; image-rendering:pixelated; margin:6px 0; cursor:pointer; background:repeating-conic-gradient(#555 0 25%,#777 0 50%) 0 0/16px 16px; }
+.layer.on { border-color:var(--acc); }
+.dim { color:var(--dim); }
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+  <b>MoonEngine viewer</b>
+  <div class="seg" id="modes">
+    <button data-m="side" aria-pressed="true">Side by side (1)</button>
+    <button data-m="orig">Original (2)</button>
+    <button data-m="dc">Dreamcast (3)</button>
+    <button data-m="diff">Difference (4)</button>
+  </div>
+  <label><input type="checkbox" id="tex" checked> Textures</label>
+  <label><input type="checkbox" id="wire"> Wireframe</label>
+  <label id="visl"><input type="checkbox" id="vis"> Only what the game shows from here</label>
+  <button id="link">Copy link to this spot</button>
+  <span id="status" role="status">Loading…</span>
+</header>
+<aside id="left">
+  <div class="top">
+    <div class="seg"><button id="kcrs" aria-pressed="true">Tracks</button><button id="kcar" aria-pressed="false">Cars</button></div>
+    <input id="filter" placeholder="Find by name" aria-label="Find by name">
+  </div>
+  <div id="list"></div>
+</aside>
+<div id="mid">
+  <canvas id="cv" tabindex="0"></canvas>
+  <div class="tag" id="tagl" style="left:8px">Original</div>
+  <div class="tag" id="tagr" style="right:8px">Dreamcast</div>
+  <div id="help"></div>
+</div>
+<aside id="right">
+  <h2>In view now</h2>
+  <table id="stats"></table>
+  <h2>Parts</h2>
+  <div id="sets"></div>
+  <h2>Clicked surface</h2>
+  <div id="hit" class="dim">Click a surface to see its texture on both sides.</div>
+  <h2>Dreamcast textures</h2>
+  <div id="texsum"></div>
+</aside>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>
