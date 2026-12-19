@@ -137,9 +137,9 @@ static void gs_blend(uint8_t alpha, int *src, int *dst)
 static const pvr_poly_hdr_t *last_hdr;
 
 static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst, int cull,
-                                          int no_depth, int fog, int small)
+                                          int no_depth, int fog, int small, int offset)
 {
-    uint16_t key = (uint16_t)((pass | src << 2 | dst << 5 | cull << 8 | no_depth << 9 | fog << 10 | small << 11) + 1);
+    uint16_t key = (uint16_t)((pass | src << 2 | dst << 5 | cull << 8 | no_depth << 9 | fog << 10 | small << 11 | offset << 12) + 1);
     for (int i = 0; i < t->nvar; i++)
         if (t->var[i].key == key)
             return &t->var[i].hdr;
@@ -154,6 +154,7 @@ static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst,
         cxt.txr.uv_clamp = t->clamp == 3 ? PVR_UVCLAMP_UV
                            : t->clamp == 2 ? PVR_UVCLAMP_V
                            : t->clamp == 1 ? PVR_UVCLAMP_U : PVR_UVCLAMP_NONE;
+        cxt.gen.specular = offset ? PVR_SPECULAR_ENABLE : PVR_SPECULAR_DISABLE;
         if (small)
             cxt.fmt.uv = PVR_UVFMT_16BIT;
         if (t->mip) {
@@ -187,6 +188,28 @@ static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst,
     }
     t->var[slot].key = key;
     return h;
+}
+
+/* The reflection map for surfaces with their paint in them: headers of their
+   own, one set a list, or it would need more than HDR_VARIANTS. */
+static dc_tex *painted_map(dc_tex *t, int pass)
+{
+    static __attribute__((aligned(32))) struct {
+        dc_tex copy, *of;
+    } kept[4];
+    static int next;
+    int at = -1;
+    for (int i = pass == PASS_TR; i < 4 && at < 0; i += 2)
+        if (kept[i].of == t && kept[i].copy.vram == t->vram && kept[i].copy.mode3 == t->mode3)
+            at = i;
+    if (at < 0) {
+        at = (next++ & 1) * 2 + (pass == PASS_TR);
+        kept[at].copy = *t;
+        kept[at].copy.nvar = 0;
+        kept[at].of = t;
+        last_hdr = NULL;
+    }
+    return &kept[at].copy;
 }
 
 /* ---- textures in and out of VRAM ------------------------------------------- */
@@ -761,7 +784,12 @@ static dc_course *load(const char *path, const paint_file *paint)
             memcpy(d->pass, dc_shapes_pass(c->shapes), d->n.ngroups);
         for (unsigned gi = 0; !apart && gi < d->n.ngroups; gi++)
             for (unsigned si = 0; si < d->g[gi].nstrips; si++)
-                d->pass[gi] |= (uint8_t)(1u << strip_pass(&d->s[d->g[gi].first_strip + si]) & 7u);
+            {
+                const dcm_strip *q = &d->s[d->g[gi].first_strip + si];
+                const unsigned both = DCM_STRIP_ENV | DCM_STRIP_PAINTED;
+                d->pass[gi] |= (uint8_t)(1u << strip_pass(q) & 7u);
+                d->pass[gi] |= (uint8_t)((q->flags & both) == both ? 1u << PASS_TR : 0); /* its further maps */
+            }
     }
     fclose(f);
     f = NULL;
@@ -803,6 +831,7 @@ typedef struct {
     float x, y, z, u, v;
     uint32_t argb;
     uint32_t oc; /* outcodes: 1 left, 2 right, 4 top, 8 bottom, 16 near, 32 guard band */
+    uint32_t off; /* the PVR's offset colour, where the header has one */
 } cv;
 
 static float depth_scale, focal, focal_y;
@@ -910,7 +939,7 @@ static void emit(const cv *c, int eol)
         o->v = c->v;
     }
     o->argb = c->argb;
-    o->oargb = 0;
+    o->oargb = c->off;
     if (fog_mode == FOG_FADE && c->z > fog_near) {
         float a = (1.0f - fog_floor) * (1.0f - fog_near * iz);
         uint32_t p = c->argb & 0xff000000u;
@@ -927,7 +956,7 @@ static cv lerp(const cv *a, const cv *b)
 {
     float t = (NEAR_CLIP - a->z) / (b->z - a->z);
     cv o = {a->x + (b->x - a->x) * t, a->y + (b->y - a->y) * t, NEAR_CLIP,
-            a->u + (b->u - a->u) * t, a->v + (b->v - a->v) * t, t < 0.5f ? a->argb : b->argb, 0};
+            a->u + (b->u - a->u) * t, a->v + (b->v - a->v) * t, t < 0.5f ? a->argb : b->argb, 0, t < 0.5f ? a->off : b->off};
     return o;
 }
 
@@ -996,7 +1025,7 @@ static uint32_t pack(const float c[3], uint32_t argb)
 /* The PS2's vertex lighting (VU1 0x23 / 0x52 / 0x83, as render3d.c's
    u_lvertex): ambient, diffuse and N.H to the 4th, 8th or 16th power by
    the shine, summed and stopped at the limit. */
-static void light_vertex(cv *o, const int8_t nb[4], const dcm_mat *k, const model_light *l)
+static void light_vertex(cv *o, const int8_t nb[4], const dcm_mat *k, const model_light *l, int painted)
 {
     float n[3] = {nb[0] / 127.0f, nb[1] / 127.0f, nb[2] / 127.0f}, c[3];
     for (int j = 0; j < 3; j++)
@@ -1015,13 +1044,17 @@ static void light_vertex(cv *o, const int8_t nb[4], const dcm_mat *k, const mode
             c[j] += k->diffuse[j] * l->diffuse[i][j] * d + k->specular[j] * l->specular[i][j] * e;
     }
     for (int j = 0; j < 3; j++)
+    {
         c[j] = (c[j] > l->limit ? l->limit : c[j]) * k->scale;
+        if (painted) /* what a texel would be multiplied by stops at one */
+            c[j] = (c[j] > 1 ? 1 : c[j]) * (float)(o->argb >> (16 - 8 * j) & 255) / 255.0f;
+    }
     o->argb = pack(c, o->argb);
 }
 
 /* The reflection layer (VU1 0x215): the view ray mirrored on the normal
    looks the surroundings up; brighter toward the outline. */
-static void reflect_vertex(cv *o, const dcm_vert *v, const int8_t nb[4], const dcm_mat *k,
+static void reflect_vertex(cv *o, const dcm_vert *v, const int8_t nb[4], const float much[3],
                            const model_light *l, float weight)
 {
     float n[3] = {nb[0] / 127.0f, nb[1] / 127.0f, nb[2] / 127.0f};
@@ -1050,7 +1083,7 @@ static void reflect_vertex(cv *o, const dcm_vert *v, const int8_t nb[4], const d
     o->v = 0.5f + 0.5f * p[1];
     float b = l->env_color[0] + l->env_color[1] * (s < 0 ? s : 0);
     for (int j = 0; j < 3; j++)
-        c[j] = k->diffuse[j] * b * weight;
+        c[j] = much[j] * b * weight;
     o->argb = pack(c, o->argb);
 }
 
@@ -1125,31 +1158,55 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
         for (unsigned si = 0; si < g->nstrips; si++) {
             const dcm_strip *s = &strips[si];
             int n = s->len & (SMALL - 1);
-            if (strip_pass(s) != pass || s->flags & set_lamps) {
+            /* a car's surface with its paint and its reflection in one: further
+               maps (another place's, while they change) go on it as layers */
+            int both = (s->flags & (DCM_STRIP_ENV | DCM_STRIP_PAINTED)) == (DCM_STRIP_ENV | DCM_STRIP_PAINTED);
+            int own = strip_pass(s) == pass;
+            if (both && !own && pass == PASS_TR && !map)
+                map = 1;
+            if ((!own && !map) || s->flags & set_lamps) {
                 sv += n;
                 continue;
             }
             dc_tex *t = s->tex >= 0 && s->tex < c->ntex ? &c->tex[s->tex] : NULL;
-            int env = s->flags & DCM_STRIP_ENV, cull = (s->flags & DCM_STRIP_CULL) != 0;
+            int surface = both && !map, env = s->flags & DCM_STRIP_ENV && !surface, cull = (s->flags & DCM_STRIP_CULL) != 0;
             if (env) {
                 t = light && map < light->nenv ? light->env[map] : NULL;
-                if (!t || !s->mat) {
+                if (!t || (!s->mat && !both)) {
+                    map = 0;
                     sv += n;
                     continue;
                 }
             }
-            if (light && s->mat && d->nrm) {
-                const dcm_mat *k = &d->mat[s->mat - 1];
+            const int painted = light && s->flags & DCM_STRIP_PAINTED;
+            if (surface && light && light->nenv && light->env[0]->vram)
+                t = light->env[0];
+            if (light && (s->mat || both) && d->nrm) {
+                const dcm_mat *k = s->mat ? &d->mat[s->mat - 1] : NULL;
                 unsigned at = (unsigned)(sv - buf);
-                for (int j = 0; j < n; j++)
-                    if (env)
-                        reflect_vertex(&sv[j], &v[at + j], d->nrm[g->first_vert + at + j], k, light,
-                                       light->env_weight[map]);
-                    else
-                        light_vertex(&sv[j], d->nrm[g->first_vert + at + j], k, light);
+                for (int j = 0; j < n; j++) {
+                    const int8_t *nb = d->nrm[g->first_vert + at + j];
+                    const float u = v[at + j].u, much[3] = {u, u, u};
+                    if (env && !both) {
+                        reflect_vertex(&sv[j], &v[at + j], nb, k->diffuse, light, light->env_weight[map]);
+                        continue;
+                    }
+                    if (!env && k)
+                        light_vertex(&sv[j], nb, k, light, painted);
+                    if (surface && !t)
+                        continue;
+                    if (both) {
+                        uint32_t c = sv[j].argb, a = c >> 24;
+                        if (pass == PASS_TR && surface) /* the paint by its alpha, the reflection whole */
+                            c = (c >> 16 & 255) * a / 255 << 16 | (c >> 8 & 255) * a / 255 << 8 | (c & 255) * a / 255;
+                        sv[j].off = c;
+                        sv[j].argb |= surface ? 0 : 0xff000000u;
+                        reflect_vertex(&sv[j], &v[at + j], nb, much, light, light->env_weight[map]);
+                    }
+                }
             }
             small = (s->len & SMALL) != 0;
-            if (env && !t->clamp) { /* u and v are within the map: those past its middle, from the other side */
+            if ((env || surface) && t && !t->clamp) { /* u and v are within the map: those past its middle, from the other side */
                 float lo[2] = {1, 1}, hi[2] = {0, 0};
                 for (int j = 0; j < n; j++) {
                     lo[0] = sv[j].u < lo[0] ? sv[j].u : lo[0], hi[0] = sv[j].u > hi[0] ? sv[j].u : hi[0];
@@ -1163,7 +1220,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                     sv[j].v -= lo[1] > .5f;
                 }
             }
-            if (t && !env)
+            if (t && !env && !surface)
                 tex_need(c, t);
             if (!t || !t->vram)
                 small = 0;
@@ -1183,6 +1240,8 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                 if (env) {
                     src = PVR_BLEND_SRCALPHA;
                     dst = PVR_BLEND_ONE;
+                } else if (surface) {
+                    src = t ? PVR_BLEND_ONE : src;
                 } else if ((s->blend >> 4 & 3) == 2) { /* C = FIX: the strip's alpha */
                     uint32_t a = s->fixed_alpha >= 128 ? 255u : (uint32_t)s->fixed_alpha * 2u;
                     for (int j = 0; j < n; j++)
@@ -1200,9 +1259,12 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                        : pass == PASS_TR && dst == PVR_BLEND_ONE ? FOG_FADE : FOG_TABLE;
             dc_tex *ht = t && t->vram ? t : &untextured;
             int hpass = set_opacity != 1 ? PASS_TR : pass,
-                flat = pass == PASS_TR && s->flags & DCM_STRIP_NO_DEPTH ? 1 : 0;
+                flat = pass == PASS_TR && s->flags & DCM_STRIP_NO_DEPTH && !light ? 1 : 0;
+            const int offset = surface && t;
+            if (offset)
+                ht = painted_map(t, pass);
             const int was_small = small;
-            header(strip_header(ht, hpass, src, dst, cull, flat, fog_mode == FOG_TABLE, small));
+            header(strip_header(ht, hpass, src, dst, cull, flat, fog_mode == FOG_TABLE, small, offset));
             for (int j = 0; j + 2 < n;) {
                 uint32_t and3 = sv[j].oc & sv[j + 1].oc & sv[j + 2].oc,
                          or3 = sv[j].oc | sv[j + 1].oc | sv[j + 2].oc;
@@ -1213,7 +1275,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                 if (or3 & 48) {
                     if (was_small && small) { /* cut, its corners are anywhere */
                         small = 0;
-                        header(strip_header(ht, hpass, src, dst, cull, flat, fog_mode == FOG_TABLE, 0));
+                        header(strip_header(ht, hpass, src, dst, cull, flat, fog_mode == FOG_TABLE, 0, offset));
                     }
                     triangle(&sv[j], j & 1);
                     j++;
@@ -1226,7 +1288,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                 int count = k - j + 3;
                 if (was_small != small) {
                     small = was_small;
-                    header(strip_header(ht, hpass, src, dst, cull, flat, fog_mode == FOG_TABLE, small));
+                    header(strip_header(ht, hpass, src, dst, cull, flat, fog_mode == FOG_TABLE, small, offset));
                 }
                 st->strips++;
                 if (cull && j & 1) /* keep the winding of a run from an odd triangle */
@@ -1235,7 +1297,7 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                     emit(&sv[j + i], i == count - 1);
                 j = k + 1;
             }
-            if (env && ++map < light->nenv) {
+            if (light && (env || surface) && pass == PASS_TR && ++map < light->nenv) {
                 si--;
                 continue;
             }
@@ -1753,7 +1815,7 @@ static void draw_smoke(void)
     depth_scale = 256;
     fog_mode = FOG_OFF;
     header(strip_header(t, PASS_TR, PVR_BLEND_SRCALPHA, smoke_add ? PVR_BLEND_ONE : PVR_BLEND_INVSRCALPHA,
-                        0, 1, 0, 0));
+                        0, 1, 0, 0, 0));
     for (int i = 0; i < nsmoke; i++) {
         const race_smoke_quad *q = &smoke[i];
         float c[3], a = q->rgba[3] / h->smoke_again * 255;

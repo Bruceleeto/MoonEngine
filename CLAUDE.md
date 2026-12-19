@@ -166,14 +166,19 @@ renderer, and an offline asset converter.
   Tsukuba's, on average.
   The runway's `path` points are the track's two edges and the pit lane, not a
   driving line: the car goes between them.
-- Viewer, "Plain colours (6)" for cars (`ideas.js`, the user's idea, not in the game):
-  a car's textures that hardly differ from plain colours go into the vertices, with
-  Tsukuba's reflections on both sides. A plain part could then take its reflection in
-  the same polygon (the map as texture, the colour as the PVR's offset colour), not a
-  second one. Estimated, the six Tsukuba cars, limit 24, nothing cut or facing away
-  left out: textures 1275 -> 913 KB, vertices 1082 -> 825. Lost: door lines, seams,
-  small print on plates. Above ~30 windows smear. To do for the game: the same in
-  `gt4_dcmesh`, every paint too (`.pnt`).
+- Cars in plain colours (the user's idea; `plain_sets` in `gt4_dcmesh.c`,
+  `DCM_STRIP_PAINTED`): only for the six of `race_default_field.h` (`plain_car`), as
+  some cars have pictures on their panels. A texture within 24 (RMS of 0..255,
+  `PLAIN_LIMIT`) of plain colours in every one of the car's paints goes into the
+  vertices; one whose holes or soft alpha make a shape stays. A reflection on such a
+  surface is in the same strip (the map as texture, the paint as the PVR's offset
+  colour, `painted_map`). Lost: door lines, seams, vents, small print. Simulator,
+  Tsukuba: cars' textures 1280 -> 969 KB, so all fit (285 swaps a minute -> 0);
+  vertex buffer at most 2336 -> 2113 KB, over 2048 in 1.1% of frames (was 2.5).
+  `V_CAR` was not raised: only these six were made again, by hand. The viewer's
+  "Plain colours (6)" shows any other car so, with a slider for the limit; its
+  numbers are too good (one paint, soft alpha not looked at). Next idea, parked:
+  pack the textures left into a few of 256x256.
 - `node tools/viewer/to_glb.js <track> <dir>`: a track as .glb (track, far, sky)
   and its driving line, for other engines. Game data: never into a repo.
   DMS-Engine's `examples/tsukuba` flies it.

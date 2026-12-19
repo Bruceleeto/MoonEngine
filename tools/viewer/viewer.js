@@ -118,7 +118,9 @@ function parseDCM(ab) {
     else { v0 = o; o += nv * 24; }
     if (nm) { nrm = o; mat = o + nv * 4; o = mat + nm * 44; }
     let n = 0;
-    for (let i = 0; i < ns; i++) n += dv.getUint16(s0 + i * 8, true) - 2;
+    // a car's painted strip (DCM_STRIP_PAINTED) with its reflection in it: shown as the surface and the layer
+    const twice = fl => car && (fl & 136) === 136 ? 2 : 1;
+    for (let i = 0; i < ns; i++) n += (dv.getUint16(s0 + i * 8, true) - 2) * twice(dv.getUint8(s0 + i * 8 + 4));
     const d = newSet(n);
     d.strips = ns; d.verts = nv; d.stripAt = new Uint32Array(n);
     d.groups = []; d.state = new Uint8Array(Math.ceil(n / 2048) * 2048); // for top.js
@@ -129,10 +131,11 @@ function parseDCM(ab) {
       const G0 = { first: t, n: 0, model, ns: count, nv: u32(at + 12), lo: [20, 24, 28].map(k => f32(at + k)), hi: [32, 36, 40].map(k => f32(at + k)) };
       d.groups.push(G0);
       for (let k = first; k < first + count; k++) {
-        const sp = s0 + k * 8, len = dv.getUint16(sp, true), fl = dv.getUint8(sp + 4), bl = dv.getUint8(sp + 5);
+        const sp = s0 + k * 8, len = dv.getUint16(sp, true), raw = dv.getUint8(sp + 4), painted = car && raw & 128;
         const fixed = dv.getUint8(sp + 6), m = dv.getUint8(sp + 7);
         const M = m && nm ? mat + (m - 1) * 44 : 0;
-        for (let j = 0; j + 2 < len; j++, t++) {
+        for (let layer = 0; layer < twice(raw); layer++) for (let j = 0; j + 2 < len; j++, t++) {
+          const fl = !painted ? raw : layer ? raw & ~128 | BLEND : raw & ~(128 | ENV), bl = layer ? 0x58 : dv.getUint8(sp + 5);
           d.tex[t] = dv.getInt16(sp + 2, true); d.model[t] = model; d.flags[t] = fl; d.blend[t] = bl; d.stripAt[t] = k;
           if (fl & CUT) { d.func[t] = 5; d.ref[t] = 64; } // the PVR's punch-through list
           for (let c = 0; c < 3; c++) {
@@ -149,16 +152,16 @@ function parseDCM(ab) {
               d.uv[t * 6 + c * 2] = f32(a + 12); d.uv[t * 6 + c * 2 + 1] = f32(a + 16);
               argb = u32(a + 20);
             }
-            const half = x => Math.max(0, Math.min(65535, x * 32767.5));
+            const shine = layer ? f32(v0 + q * 24 + 12) : 0, half = x => Math.max(0, Math.min(65535, x * 32767.5));
             for (let x = 0; x < 3; x++) {
-              if (M && fl & ENV) { d.amb[C + x] = half(f32(M + x * 4)); d.nrm[C + x] = dv.getInt8(nrm + q * 4 + x); } // for envmap
+              if (fl & ENV && (M || layer)) { d.amb[C + x] = half(layer ? shine : f32(M + x * 4)); d.nrm[C + x] = dv.getInt8(nrm + q * 4 + x); } // for envmap
               if (M && !(fl & ENV)) {
-                const scale = f32(M + 40);
+                const scale = f32(M + 40) * (painted ? (argb >>> (16 - 8 * x) & 255) / 255 : 1);
                 d.col[C + x] = half(f32(M + x * 4) * scale); d.amb[C + x] = half(f32(M + 12 + x * 4) * scale);
                 d.nrm[C + x] = dv.getInt8(nrm + q * 4 + x);
               } else d.col[C + x] = half((argb >>> (16 - 8 * x) & 255) / 255);
             }
-            d.col[C + 3] = (bl >> 4 & 3) === 2 && fl & BLEND ? Math.min(1, fixed / 128) * 65535 : (argb >>> 24) * 257;
+            d.col[C + 3] = layer ? 65535 : (bl >> 4 & 3) === 2 && fl & BLEND ? Math.min(1, fixed / 128) * 65535 : (argb >>> 24) * 257;
           }
         }
         v += len;

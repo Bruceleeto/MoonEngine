@@ -1359,6 +1359,341 @@ static int write_packed(FILE *f, const set_out *o, const dcm_grid *grid)
     return ok;
 }
 
+/* ---- cars in plain colours ---------------------------------------------------
+
+   Most of a car's pictures are paint, plastic or glass of nearly one colour:
+   those of plain_cars that differ little from plain colours go, their colours
+   into the vertices (DCM_STRIP_PAINTED). Where a reflection lies on such a
+   surface, the two become one strip: the PVR adds an offset colour to the map. */
+#define PLAIN_LIMIT 24.0f /* how far from plain, RMS of 0..255, in any of the car's paints */
+#define PLAIN_UNEVEN .2f /* a corner reflects no more differently than this from side to side */
+static int plain_on;      /* the car being made is one of them */
+static float *plain_err;  /* each texture's, the worst of all paints (plain_measure) */
+static int plain_n;
+
+static int plain_car(const char *label)
+{
+    for (int i = 0; i < MOON_DEFAULT_FIELD_CARS; i++)
+        if (!strcmp(moon_default_field[i], label))
+            return 1;
+    return 0;
+}
+
+/* a texel as it is stored; 0: a hole */
+static int plain_texel(const tex_use *q, float u, float v, float out[4])
+{
+    const tex1_image *im = q->im;
+    int i = texel_at(v, im->height, im->wrap_v) * im->width + texel_at(u, im->width, im->wrap_u);
+    if (q->mode == TEX_CUT && !alpha_passes(im, i, q->func, q->ref))
+        return 0;
+    for (int k = 0; k < 4; k++) {
+        out[k] = im->rgba[i * 4 + k] * (k < 3 ? q->gain : q->again);
+        out[k] = k == 3 && q->mode != TEX_BLEND ? 255 : out[k] > 255 ? 255 : out[k];
+    }
+    return 1;
+}
+
+/* The textures' colours at each vertex (0..255, four each), and how far each of
+   the first n textures is from them, INFINITY where holes give it a shape. */
+static float *plain_bake(const set_out *o, int n, float *err)
+{
+    enum { GRID = 10 };
+    float *sum = calloc((size_t)o->nv * 5 + 1, sizeof *sum);
+    double *e = calloc((size_t)n * 6 + 1, sizeof *e); /* rgb, alpha, samples; area, holes */
+    if (!sum || !e) {
+        free(sum);
+        free(e);
+        return NULL;
+    }
+    for (int round = 0; round < 2; round++) {
+        unsigned at = 0;
+        for (unsigned s = 0; s < o->ns; at += o->s[s++].len) {
+            const dcm_strip *q = &o->s[s];
+            if (q->tex < 0 || q->tex >= n || !uses[q->tex].im->rgba)
+                continue;
+            double *E = &e[q->tex * 6];
+            for (unsigned k = 0; k + 2 < q->len; k++) {
+                const dcm_vert *v = &o->v[at + k];
+                float a[3] = {v[1].x - v[0].x, v[1].y - v[0].y, v[1].z - v[0].z},
+                      b[3] = {v[2].x - v[0].x, v[2].y - v[0].y, v[2].z - v[0].z};
+                float cx = a[1] * b[2] - a[2] * b[1], cy = a[2] * b[0] - a[0] * b[2], cz = a[0] * b[1] - a[1] * b[0];
+                double area = sqrtf(cx * cx + cy * cy + cz * cz) + 1e-9;
+                for (int i = 0; i < GRID; i++)
+                    for (int j = 0; i + j < GRID; j++) {
+                        float w[3] = {0, (i + 1 / 3.f) / GRID, (j + 1 / 3.f) / GRID}, c[4];
+                        w[0] = 1 - w[1] - w[2];
+                        int there = plain_texel(&uses[q->tex], v[0].u * w[0] + v[1].u * w[1] + v[2].u * w[2],
+                                                v[0].v * w[0] + v[1].v * w[1] + v[2].v * w[2], c);
+                        if (!round) {
+                            E[3] += area;
+                            E[4] += there ? 0 : area;
+                        }
+                        if (!there)
+                            continue;
+                        for (int m = 0; m < 3 && !round; m++) {
+                            float *to = &sum[(at + k + (unsigned)m) * 5];
+                            for (int x = 0; x < 4; x++)
+                                to[x] += c[x] * w[m] * w[m];
+                            to[4] += w[m] * w[m];
+                        }
+                        for (int x = 0; x < 4 && round; x++) {
+                            const float *p = &sum[(at + k) * 5];
+                            float d = c[x] - p[x] * w[0] - p[5 + x] * w[1] - p[10 + x] * w[2];
+                            E[x == 3] += d * d;
+                        }
+                        E[2] += round;
+                    }
+            }
+        }
+        for (unsigned i = 0; i < o->nv && !round; i++)
+            for (int x = 0; x < 4; x++)
+                sum[i * 5 + x] /= sum[i * 5 + 4] > 0 ? sum[i * 5 + 4] : 1;
+    }
+    for (int i = 0; i < n; i++) {
+        const double *E = &e[i * 6];
+        double rgb = E[2] > 0 ? sqrt(E[0] / 3 / E[2]) : 0, a = E[2] > 0 ? sqrt(E[1] / E[2]) : 0;
+        err[i] = E[3] <= 0 || E[4] > E[3] * .01 ? INFINITY : (float)(rgb > a ? rgb : a);
+    }
+    free(e);
+    return sum;
+}
+
+/* a vertex of the same place and normal in triangle t of a strip, -1 none */
+static int plain_corner(const set_out *o, unsigned t, unsigned v)
+{
+    for (unsigned k = 0; k < 3; k++)
+        if (!memcmp(&o->v[t + k].x, &o->v[v].x, 12) && !memcmp(o->n[t + k], o->n[v], 3))
+            return (int)k;
+    return -1;
+}
+
+/* The reflections on painted strips go into them; what is left of the others
+   is made anew. o->v[].u is then how much the surface reflects. */
+static int plain_merge(set_out *o, const uint8_t *painted)
+{
+    unsigned *strip_of = malloc((o->nv + 1) * sizeof *strip_of);
+    int *part_of = malloc((o->ns + 1) * sizeof *part_of), joined = 0;
+    unsigned *under = malloc((o->nv + 1) * sizeof *under); /* a reflection's triangle: the one it lies on + 1 */
+    unsigned *over = calloc(o->nv + 1, sizeof *over);      /* and the other way round */
+    uint8_t *gone = calloc(o->nv + 1, 1), *cut = calloc(o->nv + 1, 1);
+    set_out n = *o;
+    n.s = calloc((size_t)o->nv + 1, sizeof *n.s);
+    n.v = calloc((size_t)o->nv * 4 + 1, sizeof *n.v);
+    n.n = calloc((size_t)o->nv * 4 + 1, sizeof *n.n);
+    if (!strip_of || !part_of || !under || !over || !gone || !cut || !n.s || !n.v || !n.n)
+        return -1;
+    for (unsigned g = 0; g < o->ng; g++)
+        for (unsigned s = 0; s < o->g[g].nstrips; s++)
+            part_of[o->g[g].first_strip + s] = (int)o->g[g].model;
+    unsigned at = 0;
+    for (unsigned s = 0; s < o->ns; at += o->s[s++].len)
+        for (unsigned k = 0; k < o->s[s].len; k++)
+            strip_of[at + k] = k + 2 < o->s[s].len ? s : ~0u;
+    /* under each reflection: what is drawn last there */
+    for (unsigned r = 0; r < o->nv; r++) {
+        under[r] = 0;
+        if (strip_of[r] == ~0u || !(o->s[strip_of[r]].flags & DCM_STRIP_ENV))
+            continue;
+        int best = -1;
+        for (unsigned b = 0; b < o->nv; b++) {
+            if (strip_of[b] == ~0u)
+                continue;
+            const dcm_strip *q = &o->s[strip_of[b]];
+            int order = q->flags & DCM_STRIP_BLEND ? 2 : q->flags & DCM_STRIP_ALPHA_TEST ? 1 : 0;
+            if (q->flags & (DCM_STRIP_ENV | DCM_STRIP_DEST_ALPHA) || order < best ||
+                part_of[strip_of[b]] != part_of[strip_of[r]])
+                continue;
+            int hit = 1;
+            for (unsigned k = 0; k < 3 && hit; k++) {
+                hit = 0;
+                for (unsigned j = 0; j < 3; j++)
+                    hit |= !memcmp(&o->v[r + k].x, &o->v[b + j].x, 12);
+            }
+            if (hit) {
+                best = order;
+                under[r] = b + 1;
+            }
+        }
+        if (under[r]) /* two reflections on one: ~0, left as they are */
+            over[under[r] - 1] = over[under[r] - 1] ? ~0u : r + 1;
+    }
+    /* how much each corner of a painted triangle reflects, -1 in the first: not to be joined */
+    float (*much)[3] = malloc((o->nv + 1) * sizeof *much);
+    if (!much)
+        return -1;
+    for (unsigned t = 0; t < o->nv; t++) {
+        unsigned r = over[t], s = strip_of[t];
+        much[t][0] = -1;
+        if (!r || r == ~0u || s == ~0u || !painted[s] || o->s[s].flags & (DCM_STRIP_LAMP_ON | DCM_STRIP_LAMP_OFF) ||
+            (o->s[s].flags & DCM_STRIP_BLEND && o->s[s].blend != 0x44))
+            continue;
+        const dcm_strip *e = &o->s[strip_of[r - 1]];
+        const float *d = e->mat ? o->m[e->mat - 1].diffuse : NULL;
+        int c[3] = {plain_corner(o, r - 1, t), plain_corner(o, r - 1, t + 1), plain_corner(o, r - 1, t + 2)};
+        if (c[0] < 0 || c[1] < 0 || c[2] < 0 || !d || fabsf(d[0] - d[1]) > .02f || fabsf(d[0] - d[2]) > .02f ||
+            (e->flags ^ o->s[s].flags) & DCM_STRIP_CULL)
+            continue;
+        for (int k = 0; k < 3; k++)
+            much[t][k] = d[1] * (float)(o->v[r - 1 + (unsigned)c[k]].argb >> 24) / 255;
+    }
+    n.ns = n.nv = 0;
+    at = 0;
+    for (unsigned g = 0; g < o->ng; g++) {
+        for (unsigned s = o->g[g].first_strip; s < o->g[g].first_strip + o->g[g].nstrips; at += o->s[s++].len) {
+            const dcm_strip *q = &o->s[s];
+            int layer = (q->flags & DCM_STRIP_ENV) != 0;
+            unsigned tris = q->len - 2u;
+            for (unsigned k = 0; k < tris && !layer;) { /* runs that join, long enough to be worth a cut */
+                unsigned end = k;
+                float lo[3] = {0}, hi[3] = {0}; /* of the run's last three vertices */
+                for (; end < tris && much[at + end][0] >= 0; end++) {
+                    const float *m = much[at + end];
+                    float l[3], h[3];
+                    int ok = 1;
+                    for (int c = 0; c < 3; c++) {
+                        int had = end > k && c < 2;
+                        l[c] = had && lo[c + 1] < m[c] ? lo[c + 1] : m[c];
+                        h[c] = had && hi[c + 1] > m[c] ? hi[c + 1] : m[c];
+                        ok &= h[c] - l[c] < PLAIN_UNEVEN;
+                    }
+                    if (!ok)
+                        break;
+                    memcpy(lo, l, sizeof lo);
+                    memcpy(hi, h, sizeof hi);
+                }
+                if (end - k >= 3 || (end > k && end - k == tris))
+                    for (unsigned t = k; t < end; t++)
+                        gone[over[at + t] - 1] = 1, joined++;
+                else
+                    for (unsigned t = k; t < end; t++)
+                        much[at + t][0] = -1;
+                if (end - k >= 3 || end - k == tris)
+                    cut[at + k] = 1; /* a new run starts here, even next to another */
+                k = end > k ? end : k + 1;
+            }
+        }
+    }
+    at = 0;
+    for (unsigned g = 0, s = 0; g < o->ng; g++) {
+        dcm_group *G = &o->g[g];
+        G->first_strip = n.ns;
+        G->first_vert = n.nv;
+        for (unsigned left = G->nstrips; left; left--, at += o->s[s++].len) {
+            const dcm_strip *q = &o->s[s];
+            int layer = (q->flags & DCM_STRIP_ENV) != 0;
+            unsigned tris = q->len - 2u;
+            for (unsigned k = 0; k < tris;) {
+                int join = !layer && much[at + k][0] >= 0;
+                unsigned end = k + 1;
+                if (layer && gone[at + k]) {
+                    k++;
+                    continue;
+                }
+                while (end < tris && (layer ? !gone[at + end] : !cut[at + end] && (much[at + end][0] >= 0) == join))
+                    end++;
+                dcm_strip *to = &n.s[n.ns++];
+                *to = *q;
+                to->len = 0;
+                if (join)
+                    to->flags |= DCM_STRIP_ENV;
+                /* from an odd triangle: its first vertex twice */
+                for (int v = k & 1 && q->flags & DCM_STRIP_CULL ? -1 : 0; v < (int)(end - k) + 2; v++) {
+                    unsigned i = k + (unsigned)(v < 0 ? 0 : v);
+                    float sum = 0;
+                    int count = 0;
+                    for (unsigned t = i < 2 ? 0 : i - 2; join && t <= i; t++)
+                        if (t >= k && t < end)
+                            sum += much[at + t][i - t], count++;
+                    n.v[n.nv] = o->v[at + i];
+                    if (join)
+                        n.v[n.nv].u = sum / (float)count, n.v[n.nv].v = 0;
+                    memcpy(n.n[n.nv++], o->n[at + i], 4);
+                    to->len++;
+                }
+                k = end;
+            }
+        }
+        G->nstrips = n.ns - G->first_strip;
+        G->nverts = n.nv - G->first_vert;
+    }
+    free(much);
+    free(cut);
+    free(o->s);
+    free(o->v);
+    free(o->n);
+    free(strip_of);
+    free(part_of);
+    free(under);
+    free(over);
+    free(gone);
+    *o = n;
+    return joined;
+}
+
+/* o[0] is the car's world set, with the first n textures; those that nothing
+   uses any more are taken off the list */
+static int plain_sets(set_out *o, int nsets, int n)
+{
+    if (!plain_on || !o->nv || !o->n)
+        return 1;
+    float *err = calloc((size_t)n + 1, sizeof *err), *c = err ? plain_bake(o, n, err) : NULL;
+    uint8_t *painted = calloc(o->ns + 1, 1);
+    int *to = calloc((size_t)nuses + 1, sizeof *to);
+    if (!c || !painted || !to)
+        return 0;
+    if (plain_err && plain_n == n)
+        memcpy(err, plain_err, (size_t)n * sizeof *err);
+    unsigned at = 0, before = o->nv;
+    for (unsigned s = 0; s < o->ns; at += o->s[s++].len) {
+        dcm_strip *q = &o->s[s];
+        if (q->flags & (DCM_STRIP_ENV | DCM_STRIP_DEST_ALPHA))
+            continue;
+        int plain = q->tex >= 0 && q->tex < n && err[q->tex] <= PLAIN_LIMIT;
+        if (!plain && q->tex >= 0)
+            continue;
+        painted[s] = 1;
+        for (unsigned i = at; i < at + q->len; i++) {
+            uint32_t a = o->v[i].argb;
+            float f[4];
+            for (int k = 0; k < 4; k++)
+                f[k] = plain ? c[i * 5 + (unsigned)k] / 255 : 1;
+            for (int k = 0; k < 3 && !q->mat; k++) /* lit: the light comes to it later */
+                f[k] *= (float)(a >> (16 - 8 * k) & 255) / 255;
+            o->v[i].argb = argb(f[0], f[1], f[2], f[3] * (float)(a >> 24) / 255);
+            if (plain)
+                o->v[i].u = o->v[i].v = 0;
+        }
+        q->flags = (uint8_t)((q->flags & ~(plain ? DCM_STRIP_ALPHA_TEST : 0u)) | DCM_STRIP_PAINTED);
+        q->tex = -1;
+    }
+    int joined = plain_merge(o, painted), kept = 0;
+    for (int s = 0; s < nsets; s++)
+        for (unsigned i = 0; i < o[s].ns; i++)
+            if (o[s].s[i].tex >= 0)
+                to[o[s].s[i].tex] = 1;
+    for (int i = 0; i < nuses; i++)
+        if (to[i]) {
+            uses[kept] = uses[i];
+            to[i] = kept++;
+        }
+    for (int s = 0; s < nsets; s++)
+        for (unsigned i = 0; i < o[s].ns; i++)
+            if (o[s].s[i].tex >= 0)
+                o[s].s[i].tex = (int16_t)to[o[s].s[i].tex];
+    unsigned sent[3] = {0}; /* plain, textured or a reflection, both in one */
+    for (unsigned i = 0; i < o->ns; i++)
+        sent[o->s[i].flags & DCM_STRIP_ENV && o->s[i].flags & DCM_STRIP_PAINTED ? 2 : o->s[i].flags & DCM_STRIP_ENV || o->s[i].tex >= 0] += o->s[i].len;
+    fprintf(stderr, "dcmesh: plain: vertices %u plain, %u textured or a reflection, %u both\n", sent[0], sent[1], sent[2]);
+    fprintf(stderr, "dcmesh: plain: %d textures of %d stay, %d triangles have their reflection with them, %u vertices of %u\n",
+            kept, nuses, joined, o->nv, before);
+    nuses = kept;
+    free(err);
+    free(c);
+    free(painted);
+    free(to);
+    return joined >= 0;
+}
+
 static struct { /* a course's, for write_dcm */
     gt4_model *set[DCM_ALL_SETS - DCM_SETS];
     dcm_sheen h;
@@ -1396,10 +1731,12 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
     }
     nuses = 0;
     set_out o[DCM_ALL_SETS];
+    int world = 0; /* textures of the first set */
     int nsets = packed ? DCM_ALL_SETS : DCM_SETS;
     for (int s = 0; s < DCM_SETS; s++)
         build_set(sets[s], !car && !fitted_part ? SET_COURSE : s == DCM_WORLD ? SET_CAR
-                          : s == DCM_GLOW ? SET_GLOW : SET_SHADOW, &o[s]);
+                          : s == DCM_GLOW ? SET_GLOW : SET_SHADOW, &o[s]), world = s ? world : nuses;
+    int plain = !car || plain_sets(o, DCM_SETS, world);
     for (int s = DCM_SETS; s < nsets; s++) {
         mirrored = s != DCM_MASK;
         build_set(extra.set[s - DCM_SETS], s == DCM_MASK ? SET_MASK : SET_COURSE, &o[s]);
@@ -1427,7 +1764,7 @@ static int write_dcm(const char *out, gt4_model *const sets[DCM_SETS], const cha
     h.nmodels = sets[DCM_WORLD] ? sets[DCM_WORLD]->source_models : 0;
     tex_bytes = 0;
     tex_job *jobs = calloc(h.ntex + 1, sizeof *jobs);
-    int ok = jobs && fwrite(&h, sizeof h, 1, f) == 1 && (!car || fwrite(&fit, sizeof fit, 1, f) == 1) &&
+    int ok = plain && jobs && fwrite(&h, sizeof h, 1, f) == 1 && (!car || fwrite(&fit, sizeof fit, 1, f) == 1) &&
              (!packed || fwrite(&extra.h, sizeof extra.h, 1, f) == 1) &&
              (!lamp_size || fwrite(lamps, lamp_size, 1, f) == 1) &&
              (!vision_size || fwrite(vision, vision_size, 1, f) == 1);
@@ -1708,6 +2045,53 @@ static car_model *with_wing(gt4_vol *vol, const car_model_tables *tables, const 
 
 /* The race model of a car (GENERIC_CAR label, or "demo": the demo
    replay's car) to <dir>/<label>.dcm. */
+/* how far each of a car's textures is from plain colours, the worst of its paints:
+   all of them go without the same textures */
+static int plain_measure(gt4_vol *vol, const char *label, int zone)
+{
+    free(plain_err);
+    plain_err = NULL;
+    plain_n = 0;
+    plain_on = !view_out && plain_car(label);
+    if (!plain_on)
+        return 1;
+    car_model_tables *tables = car_model_tables_open(vol);
+    if (zone)
+        car_model_tables_time_zone(tables, zone);
+    int ok = 1;
+    for (int c = 0, colours = 1; ok && c < colours; c++) {
+        car_model *car = tables ? car_model_load_race(vol, tables, label, c, 6, 0) : NULL;
+        int wing = 0;
+        car_model *fitted = car ? with_wing(vol, tables, label, c, &wing) : NULL;
+        gt4_model parts = {0};
+        set_out o = {0};
+        ok = car && car->car && join_parts(car, fitted, wing, &parts);
+        if (ok) {
+            nuses = 0;
+            build_set(&parts, SET_CAR, &o);
+            float *err = calloc((size_t)nuses + 1, sizeof *err), *at = err ? plain_bake(&o, nuses, err) : NULL;
+            ok = at != NULL;
+            if (!c) {
+                colours = car->count;
+                plain_err = err;
+                plain_n = nuses;
+                err = NULL;
+            } else if (ok && nuses == plain_n)
+                for (int i = 0; i < nuses; i++)
+                    plain_err[i] = fmaxf(plain_err[i], err[i]);
+            free(err);
+            free(at);
+        }
+        free(o.g), free(o.s), free(o.v), free(o.n), free(o.m);
+        free(parts.triangles);
+        free(parts.textures);
+        car_model_free(car);
+        car_model_free(fitted);
+    }
+    car_model_tables_close(tables);
+    return ok;
+}
+
 static int convert_car(gt4_vol *vol, const char *label, const char *dir, int zone, int colour)
 {
     char code[64];
@@ -1733,6 +2117,8 @@ static int convert_car(gt4_vol *vol, const char *label, const char *dir, int zon
     } else {
         snprintf(code, sizeof code, "%s", label);
     }
+    if (!plain_measure(vol, code, zone))
+        return 0;
     car_model_tables *tables = car_model_tables_open(vol);
     if (zone)
         car_model_tables_time_zone(tables, zone);
@@ -1873,8 +2259,9 @@ static int make_look(const car_model *car, const car_model *fitted, int wing, pa
     int ok = join_parts(car, fitted, wing, &parts);
     if (ok) {
         build_set(&parts, SET_CAR, &p->o);
+        ok = plain_sets(&p->o, 1, nuses);
         p->ntex = nuses;
-        ok = (p->jobs = calloc((size_t)nuses + 1, sizeof *p->jobs)) != NULL;
+        ok = ok && (p->jobs = calloc((size_t)nuses + 1, sizeof *p->jobs)) != NULL;
         for (int i = 0; ok && i < nuses; i++)
             ok = tex_start(uses[i].im, uses[i].mode, uses[i].func, uses[i].ref, uses[i].gain,
                            uses[i].again, &p->jobs[i]);
@@ -1920,6 +2307,7 @@ static int convert_paints(gt4_vol *vol, const char *label, const char *dir)
         if (zone)
             car_model_tables_time_zone(tables, zone);
         paint_look base = {0};
+        ok = plain_measure(vol, label, zone);
         for (int c = 0; ok && c < colours; c++) {
             car_model *car = tables ? car_model_load_race(vol, tables, label, c, 6, 0) : NULL;
             int wing = 0;

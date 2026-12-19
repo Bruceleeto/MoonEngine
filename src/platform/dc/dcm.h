@@ -112,6 +112,9 @@ typedef struct {
 #define DCM_STRIP_LAMP_ON 64u   /* and pressed */
 #define DCM_STRIP_NO_DEPTH 128u /* a course's layer that keeps no depth: some float a few
                                    centimetres over the road and would hide its sheen */
+#define DCM_STRIP_PAINTED 128u  /* a car's: no texture, the vertex colour is the surface's and is
+                                   lit by the material. With DCM_STRIP_ENV it has its reflection
+                                   too, u how much of it, and is no added layer */
 typedef struct {
     uint16_t len;   /* vertices, >= 3 */
     int16_t tex;    /* texture index, -1 none */
