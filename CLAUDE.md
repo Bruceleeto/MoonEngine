@@ -245,6 +245,13 @@ speed, and audio last.
   photo_shoot pages (need a garage car), bought wheels and wings in a race,
   dry tyre smoke on screen, the road's sheen by eye beyond tsukuba_wet and
   route5, anything on a real Dreamcast.
+- RAM, Tsukuba from the menus (simulator, 2026-12-19): 16.1 MB of heap with the
+  1 MB stack, 3.3 of program: 3 MB over 16. Track 5.5 (vertices 2.7, copies of
+  textures 1.7), the pre-race page and other menus ~2.5, PS2 pages 2.0, cars
+  1.5, spec tables 1.1, replay 0.45 (doubles after 4 min). The title menu is
+  freed for a race (`switch_to`). Next: free the pre-race page (`quick-*`) while
+  driving; the main loop uses it (`mn`) throughout. The target is a GDEMU,
+  about 3 MB/s (the user): no stutter while driving, loads in the background.
 - After all that: RAM towards 16 MB, speed, then audio (see To do).
 
 ## To do
