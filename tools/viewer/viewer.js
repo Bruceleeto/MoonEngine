@@ -126,7 +126,7 @@ function parseDCM(ab) {
     for (let g = 0; g < ng; g++) {
       const at = g0 + g * 44, first = u32(at), count = u32(at + 4), model = u32(at + 16);
       let v = u32(at + 8);
-      const G0 = { first: t, n: 0, model, lo: [20, 24, 28].map(k => f32(at + k)), hi: [32, 36, 40].map(k => f32(at + k)) };
+      const G0 = { first: t, n: 0, model, ns: count, nv: u32(at + 12), lo: [20, 24, 28].map(k => f32(at + k)), hi: [32, 36, 40].map(k => f32(at + k)) };
       d.groups.push(G0);
       for (let k = first; k < first + count; k++) {
         const sp = s0 + k * 8, len = dv.getUint16(sp, true), fl = dv.getUint8(sp + 4), bl = dv.getUint8(sp + 5);

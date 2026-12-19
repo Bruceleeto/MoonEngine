@@ -11,17 +11,17 @@ const ov = $('#ov'), oc = ov.getContext('2d');
 
 const TVS = `#version 300 es
 layout(location=0) in vec3 p; layout(location=1) in vec2 uv; layout(location=2) in vec4 col;
-uniform vec4 v; uniform highp usampler2D st; out vec2 t; out vec4 c; flat out uint k, big;
-void main(){ int i=gl_VertexID/3; k=texelFetch(st,ivec2(i&2047,i>>11),0).r; big=k>>2; k&=3u; t=uv; c=vec4(col.rgb*2.,col.a);
+uniform vec4 v; uniform highp usampler2D st; out vec2 t; out vec4 c; flat out uint k, big, e;
+void main(){ int i=gl_VertexID/3; k=texelFetch(st,ivec2(i&2047,i>>11),0).r; big=k>>2&1u; e=k>>3; k&=3u; t=uv; c=vec4(col.rgb*2.,col.a);
  // what is drawn lies over what is not, then the higher over the lower;
  // the ground's huge triangles under all of it
  float h=clamp((p.y+2000.)/8000.,0.,1.);
  gl_Position=k==0u?vec4(2.,2.,2.,1.):vec4((p.x-v.x)*v.z,(v.y-p.z)*v.w,big>0u?.98-h*.01-float(k)*.004:.9-(float(k)-1.+h)*.5,1.); }`;
 const TFS = `#version 300 es
-precision highp float; in vec2 t; in vec4 c; flat in uint k, big; out vec4 o; uniform sampler2D s; uniform int textured;
+precision highp float; in vec2 t; in vec4 c; flat in uint k, big, e; out vec4 o; uniform sampler2D s; uniform int textured;
 void main(){ vec4 x=textured==1?texture(s,t):vec4(1.); if(x.a*c.a<.2) discard;
  float l=.35+.65*clamp(dot(x.rgb*c.rgb,vec3(.3,.6,.1))*1.5,0.,1.);
- o=vec4((k==3u?vec3(.25,1.,.35):k==2u?vec3(.2,.38,.75):vec3(.40,.32,.32))*l*(big>0u?.45:1.),1.); }`;
+ o=vec4((e==1u?vec3(1.,.55,.1):e==2u?vec3(.16,.13,.15):k==3u?vec3(.25,1.,.35):k==2u?vec3(.2,.38,.75):vec3(.40,.32,.32))*l*(big>0u?.45:1.),1.); }`;
 const tprog = program(TVS, TFS), T = {};
 for (const n of ['v', 'st', 's', 'textured']) T[n] = gl.getUniformLocation(tprog, n);
 
@@ -95,7 +95,8 @@ function inspect(c) {
   const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
   const F = [sy * cp, sp, -cy * cp], R = [cy, 0, sy], U1 = [-sy * sp, cp, cy * sp];
   const list = dc.vision ? shownModels(dc.vision, c.eye) : null, tx = LENS.x, ty = LENS.y;
-  const now = { sent: 0, view: 0, list: 0, verts: 0, bytes: 0, groups: 0, all: 0 };
+  const near = idea.load ? loaded() : null, seen = idea.hide ? seenHere() : null;
+  const now = { hid: 0, hidBytes: 0, ram: 0, ramAll: 0, sent: 0, view: 0, list: 0, verts: 0, bytes: 0, groups: 0, all: 0 };
   // which sides of the view a point is past: left, right, up, down, near, far
   const past = (x, y, z) => {
     const X = x * R[0] + y * R[1] + z * R[2], Y = x * U1[0] + y * U1[1] + z * U1[2], Z = x * F[0] + y * F[1] + z * F[2];
@@ -112,9 +113,11 @@ function inspect(c) {
       }
     }
     const e = s === 2 ? [0, 0, 0] : c.eye, st = d.state;
-    for (const g of d.groups) {
-      const end = g.first + g.n;
+    for (let gi = 0; gi < d.groups.length; gi++) {
+      const g = d.groups[gi], end = g.first + g.n, gone = near && s === 0 && !near.has(g.model);
+      const unseen = seen && s < 2 && !seen.some(f => f[s][gi]);
       let why = SENT;
+      if (s === 0) { now.ramAll += groupBytes(g); if (!gone) now.ram += groupBytes(g); }
       if (s === 0 && list && !list.has(g.model)) why = OFF_LIST;
       else {
         let all = 63;
@@ -124,7 +127,7 @@ function inspect(c) {
       let run = 0, strip = -1;
       const close = () => { // a run of triangles as the PVR keeps it: pieces of 6, 3 words and 6 a vertex
         if (!run) return;
-        const pieces = Math.ceil(run / 6); now.verts += run + 2; now.bytes += pieces * 12 + (run + 2 * pieces) * 24; run = 0;
+        const pieces = Math.ceil(run / 6), b = pieces * 12 + (run + 2 * pieces) * 24; if (unseen) now.hidBytes += b; else { now.verts += run + 2; now.bytes += b; } run = 0;
       };
       for (let i = g.first; i < end; i++) {
         if (d.flags[i] & DEST) { st[i] = 0; continue; }
@@ -137,8 +140,8 @@ function inspect(c) {
           strip = d.stripAt[i];
           if (k === SENT) { run++; if (clip) close(); }
         }
-        st[i] = k | d.big[i];
-        if (s === 0) { now.all++; if (k === SENT) now.sent++; else if (k === OFF_VIEW) now.view++; else now.list++; }
+        st[i] = k | d.big[i] | (gone ? OUT : unseen && k === SENT ? HIDDEN : 0);
+        if (s === 0) { now.all++; if (k === SENT) unseen ? now.hid++ : now.sent++; else if (k === OFF_VIEW) now.view++; else now.list++; }
       }
       close();
     }
@@ -169,7 +172,7 @@ function topFit() {
   top3.follow = $('#follow').checked = false; dirty = true;
 }
 function topOpen(road) {
-  top3.road = road; top3.at = 0; top3.most = 0; top3.now = null;
+  top3.road = road; top3.at = 0; top3.most = 0; top3.now = null; ideasReset();
   if (road) { $('#lap').max = Math.floor(road.length); topFit(); }
 }
 
@@ -218,7 +221,7 @@ function drawTop(w, h) {
 function topStats() {
   const n = top3.now; if (!n) return;
   const row = (c, t, v) => `<tr><td><span class="key" style="background:${c}"></span>${t}</td><td>${N(v)}</td><td>${(100 * v / n.all).toFixed(0)}%</td></tr>`;
-  $('#stats').innerHTML = `<tr><th>Track triangles</th><th>Now</th><th></th></tr>` + row('#40ff59', 'Drawn', n.sent) + row('#3361bf', 'Skipped: outside the camera', n.view) + row('#665252', "Skipped: not on the game's list", n.list) +
+  $('#stats').innerHTML = `<tr><th>Track triangles</th><th>Now</th><th></th></tr>` + row('#40ff59', 'Drawn', n.sent) + row('#3361bf', 'Skipped: outside the camera', n.view) + row('#665252', "Skipped: not on the game's list", n.list) + ideaRows(n) +
     `<tr><td>Vertex buffer, estimated</td><td colspan="2" ${n.kb > BUFFER_KB ? 'style="color:var(--bad)"' : ''}>${N(Math.round(n.kb))} of ${BUFFER_KB} KB</td></tr>` +
     `<tr><td>Most so far</td><td colspan="2">${N(Math.round(top3.most))} KB at ${Math.round(top3.mostAt)} m</td></tr>` +
     `<tr><td colspan="3" class="dim">With far scenery, sky and road shine mask; without cars, the mirrored scenery and the HUD.</td></tr>`;

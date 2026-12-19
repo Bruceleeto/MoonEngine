@@ -28,9 +28,9 @@ canvas#cv { position:absolute; inset:0; width:100%; height:100%; display:block; 
 .tag { position:absolute; top:8px; padding:2px 8px; background:#000a; border-radius:3px; pointer-events:none; }
 #help { position:absolute; left:8px; bottom:8px; color:#fff; background:#0009; padding:3px 8px; border-radius:3px; pointer-events:none; }
 canvas#ov { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
-#drive { position:absolute; top:8px; left:8px; right:8px; display:flex; gap:10px; align-items:center; background:#000b; padding:5px 8px; border-radius:3px; }
+#drive { position:absolute; top:8px; left:8px; right:8px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:#000b; padding:5px 8px; border-radius:3px; }
 #drive[hidden] { display:none; }
-#drive #lap { flex:1; min-width:80px; } #drive #speed { width:90px; vertical-align:middle; } #drive .num, #drive label { white-space:nowrap; }
+#drive #lap { flex:1; min-width:200px; } #drive #speed { width:90px; vertical-align:middle; } #drive .num, #drive label { white-space:nowrap; }
 #play { width:60px; }
 .key { display:inline-block; width:10px; height:10px; margin-right:6px; }
 #right { border-left:1px solid var(--line); padding:10px; }
@@ -89,6 +89,9 @@ th:first-child, td:first-child { text-align:left; }
     <label>Speed <input type="range" id="speed" min="10" max="400" step="10" value="150"></label><span id="speedv" class="num"></span>
     <label><input type="checkbox" id="follow"> Follow the car</label>
     <button id="fit">Whole track</button>
+    <label title="Dark: not in RAM"><input type="checkbox" id="load"> Load only what is near</label>
+    <button id="bake"></button>
+    <label title="Orange: sent today, but nothing of it shows"><input type="checkbox" id="hide"> Leave out what is hidden</label>
   </div>
   <div id="help"></div>
 </div>
@@ -104,6 +107,7 @@ th:first-child, td:first-child { text-align:left; }
 </aside>
 </div>
 <script src="viewer.js"></script>
+<script src="ideas.js"></script>
 <script src="top.js"></script>
 </body>
 </html>

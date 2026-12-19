@@ -158,6 +158,12 @@ renderer, and an offline asset converter.
   `#top/tsukuba@900`): a car goes round and every triangle is green (sent), blue
   (on the game's list, outside the camera) or grey (not on its list), by the same
   tests as `dc_render.c` (keep the two alike), with the vertex buffer estimated.
+  Two ideas to try there (`ideas.js`), not in the game: "Load only what is near"
+  (the track's shapes in RAM only around the car; dark is not loaded) and "Find
+  what is hidden" (the graphics card looks from all along the road; orange is sent
+  today but never shows). Nurburgring: 9.5 MB of shapes down to 1.3 loaded;
+  hidden pieces are 45% of Assisi's vertex buffer, 23% of Nurburgring's, 2% of
+  Tsukuba's, on average.
   The runway's `path` points are the track's two edges and the pit lane, not a
   driving line: the car goes between them.
 - `node tools/viewer/to_glb.js <track> <dir>`: a track as .glb (track, far, sky)

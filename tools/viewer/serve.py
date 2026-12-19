@@ -71,7 +71,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if parts == ['']:
                 return self.file(os.path.join(HERE, 'index.html'), 'text/html; charset=utf-8')
-            if parts in (['viewer.js'], ['top.js']):
+            if parts in (['viewer.js'], ['ideas.js'], ['top.js']):
                 return self.file(os.path.join(HERE, parts[0]), 'text/javascript; charset=utf-8')
             if parts == ['list']:
                 return self.send(200, json.dumps(listing()).encode())
