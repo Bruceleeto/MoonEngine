@@ -106,3 +106,6 @@ disc/
 /pc/
 /MoonEngine.elf
 MoonEngine_race.elf
+
+# local notes
+/PERF_IDEAS*
