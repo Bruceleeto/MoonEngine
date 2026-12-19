@@ -326,6 +326,12 @@ speed, and audio last.
   race steps, PVR waits given up, vertex buffer, PVR errors) and "STUCK:" with
   addresses when no frame ends for 5 s (that one not seen working yet). On the
   console: about 10 fps.
+  Done: the haze comes from the PVR's fog table (`haze_table`, `dc_render.c`), not
+  an offset colour: 24 bytes a vertex in the buffer, not 28. Estimated by the
+  viewer, a lap of Tsukuba without cars: 1472 KB at most (was 1694), over 1024 at
+  28 of 167 spots (was 56). Next: 16-bit UVs where a strip's are small (20 bytes),
+  then buffers of ~1.3 MB. The log's and profiler's "vertices KB" count the 32
+  bytes sent, not what the buffer keeps.
 - Dreamcast VRAM in a race from the menus: ~4.1 of 4.18 MB, so one 128x605
   menu texture may not fit in the race, nor a few arcade menu images while the
   race closes ("no VRAM" in the log; depends on the rivals' cars).

@@ -36,7 +36,7 @@ enum { PVR_FILTER_NONE, PVR_FILTER_BILINEAR = 2 };
 enum { PVR_DEPTHCMP_GREATER = 4, PVR_DEPTHCMP_GEQUAL = 6, PVR_DEPTHCMP_ALWAYS = 7 };
 enum { PVR_TXRALPHA_ENABLE, PVR_TXRALPHA_DISABLE, PVR_ALPHA_DISABLE = 0, PVR_ALPHA_ENABLE };
 enum { PVR_DEPTHWRITE_ENABLE, PVR_DEPTHWRITE_DISABLE, PVR_SPECULAR_DISABLE = 0, PVR_SPECULAR_ENABLE };
-enum { PVR_MIPMAP_DISABLE, PVR_MIPMAP_ENABLE, PVR_MIPBIAS_NORMAL = 4, PVR_FOG_TABLE = 0, PVR_FOG_VERTEX };
+enum { PVR_MIPMAP_DISABLE, PVR_MIPMAP_ENABLE, PVR_MIPBIAS_NORMAL = 4, PVR_FOG_TABLE = 0, PVR_FOG_VERTEX, PVR_FOG_DISABLE };
 enum { PVR_PAL_ARGB1555, PVR_PAL_RGB565, PVR_PAL_ARGB4444, PVR_PAL_ARGB8888 };
 #define PVR_TXRFMT_VQ_ENABLE (1 << 30)
 #define PVR_TXRFMT_ARGB1555 (0 << 27)
@@ -78,5 +78,7 @@ static inline void pvr_poly_cxt_txr(pvr_poly_cxt_t *c, int l, int f, int w, int 
 static inline void pvr_set_bg_color(float r, float g, float b) { (void)r, (void)g, (void)b; }
 static inline void pvr_set_pal_format(int f) { (void)f; }
 static inline void pvr_set_pal_entry(uint32_t i, uint32_t v) { (void)i, (void)v; }
-static inline void pvr_fog_vertex_color(float r, float g, float b) { (void)r, (void)g, (void)b; }
+static inline void pvr_fog_table_color(float a, float r, float g, float b) { (void)a, (void)r, (void)g, (void)b; }
+static inline void pvr_fog_far_depth(float d) { (void)d; }
+static inline void pvr_fog_table_custom(float *t) { (void)t; }
 #endif

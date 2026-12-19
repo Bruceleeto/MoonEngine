@@ -131,14 +131,18 @@ static void gs_blend(uint8_t alpha, int *src, int *dst)
     *dst = blend_factor(d == 1, (a == 1) - (b == 1));
 }
 
+static const pvr_poly_hdr_t *last_hdr;
+
 static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst, int cull,
-                                          int no_depth)
+                                          int no_depth, int fog)
 {
-    uint16_t key = (uint16_t)((pass | src << 2 | dst << 5 | cull << 8 | no_depth << 9) + 1);
+    uint16_t key = (uint16_t)((pass | src << 2 | dst << 5 | cull << 8 | no_depth << 9 | fog << 10) + 1);
     for (int i = 0; i < t->nvar; i++)
         if (t->var[i].key == key)
             return &t->var[i].hdr;
     int slot = t->nvar < HDR_VARIANTS ? t->nvar++ : 0;
+    if (last_hdr == &t->var[slot].hdr) /* made over: it has to be sent again */
+        last_hdr = NULL;
     static const int lists[PASSES] = {PVR_LIST_OP_POLY, PVR_LIST_PT_POLY, PVR_LIST_TR_POLY};
     pvr_poly_cxt_t cxt;
     if (t->vram) {
@@ -155,14 +159,11 @@ static const pvr_poly_hdr_t *strip_header(dc_tex *t, int pass, int src, int dst,
             cxt.txr.alpha = PVR_TXRALPHA_ENABLE;
             cxt.txr.env = PVR_TXRENV_MODULATEALPHA;
         }
-        /* the haze is the offset colour's alpha; what is added to the
-           picture fades out instead (emit) */
-        if (!(pass == PASS_TR && dst == PVR_BLEND_ONE)) {
-            cxt.gen.fog_type = PVR_FOG_VERTEX;
-            cxt.gen.specular = PVR_SPECULAR_ENABLE;
-        }
     } else
         pvr_poly_cxt_col(&cxt, lists[pass]);
+    /* from the PVR's table (haze_table): an offset colour for it would be 4 of
+       28 bytes a vertex in the vertex buffer */
+    cxt.gen.fog_type = fog ? PVR_FOG_TABLE : PVR_FOG_DISABLE;
     cxt.gen.culling = cull ? PVR_CULLING_CW : PVR_CULLING_NONE;
     /* layers lie on the surfaces they decorate: equal depth passes */
     cxt.depth.comparison = PVR_DEPTHCMP_GEQUAL;
@@ -702,9 +703,36 @@ static dc_stats *st;
 static const pvr_poly_hdr_t *last_hdr;
 
 /* The course's haze: the share of fog_col at a distance is
-   (1 - fog_floor) * (1 - fog_near / z), none nearer than fog_near. */
+   (1 - fog_floor) * (1 - fog_near / z), none nearer than fog_near. The PVR
+   does it; what is added to the picture fades out instead (emit). */
+#define COURSE_DEPTH 256.0f /* depth_scale of all that stands in the haze */
 static float fog_near, fog_floor, fog_col[3];
-static enum { FOG_OFF, FOG_OFFSET, FOG_MIX, FOG_FADE } fog_mode;
+static enum { FOG_OFF, FOG_TABLE, FOG_FADE } fog_mode;
+
+/* The PVR looks a pixel's 1 / z, times its scale, up from 1 (far) to 256: entry
+   i is at 2^(i / 16) * (16 + i % 16) / 16, straight lines between, and so is
+   the haze in 1 / z. One table for the whole PVR: no scene may be in drawing
+   when it changes. */
+static void haze_table(void)
+{
+    static float now[5] = {-1};
+    float want[5] = {fog_near, fog_floor, fog_col[0], fog_col[1], fog_col[2]}, table[129];
+    if (fog_near <= 0 || !memcmp(now, want, sizeof now))
+        return;
+    memcpy(now, want, sizeof now);
+    /* fog_near falls on 256; the register keeps 7 bits of the fraction */
+    int e;
+    float part = frexpf(fog_near * 256.0f / COURSE_DEPTH, &e);
+    float scale = ldexpf(floorf(part * 256.0f) / 256.0f, e);
+    for (int i = 0; i < 129; i++) {
+        float iz = (float)(1 << (i >> 4)) * (float)(16 + (i & 15)) / 16.0f / (scale * COURSE_DEPTH);
+        float a = (1.0f - fog_floor) * (1.0f - fog_near * iz);
+        table[i] = a < 0 ? 0 : a;
+    }
+    pvr_fog_table_color(1, fog_col[0], fog_col[1], fog_col[2]);
+    pvr_fog_far_depth(scale);
+    pvr_fog_table_custom(table);
+}
 
 /* What lights a model, in its own space. */
 typedef struct {
@@ -764,20 +792,12 @@ static void emit(const cv *c, int eol)
     o->v = c->v;
     o->argb = c->argb;
     o->oargb = 0;
-    if (fog_mode != FOG_OFF && c->z > fog_near) {
+    if (fog_mode == FOG_FADE && c->z > fog_near) {
         float a = (1.0f - fog_floor) * (1.0f - fog_near * iz);
-        if (fog_mode == FOG_OFFSET)
-            o->oargb = (uint32_t)(a * 255.0f) << 24;
-        else {
-            uint32_t p = c->argb & 0xff000000u;
-            for (int k = 0; k < 3; k++) {
-                float v = (float)(c->argb >> (16 - 8 * k) & 255) * (1.0f - a);
-                if (fog_mode == FOG_MIX)
-                    v += fog_col[k] * 255.0f * a;
-                p |= (uint32_t)(v > 255.0f ? 255.0f : v) << (16 - 8 * k);
-            }
-            o->argb = p;
-        }
+        uint32_t p = c->argb & 0xff000000u;
+        for (int k = 0; k < 3; k++)
+            p |= (uint32_t)((float)(c->argb >> (16 - 8 * k) & 255) * (1.0f - a)) << (16 - 8 * k);
+        o->argb = p;
     }
     st->verts++;
     if (nbatch == BATCH)
@@ -1034,11 +1054,11 @@ static void draw_set(const dc_course *c, const dc_set *d, const float m[12], int
                         c[k] = (float)(sv[j].argb >> (16 - 8 * k) & 255) * set_bright / 255.0f;
                     sv[j].argb = pack(c, (uint32_t)((float)(sv[j].argb >> 24) * set_opacity) << 24);
                 }
-            header(strip_header(t && t->vram ? t : &untextured, set_opacity != 1 ? PASS_TR : pass, src,
-                                dst, cull, pass == PASS_TR && s->flags & DCM_STRIP_NO_DEPTH ? 1 : 0));
             fog_mode = !set_fog || fog_near <= 0 ? FOG_OFF
-                       : pass == PASS_TR && dst == PVR_BLEND_ONE ? FOG_FADE
-                       : t && t->vram ? FOG_OFFSET : FOG_MIX;
+                       : pass == PASS_TR && dst == PVR_BLEND_ONE ? FOG_FADE : FOG_TABLE;
+            header(strip_header(t && t->vram ? t : &untextured, set_opacity != 1 ? PASS_TR : pass, src,
+                                dst, cull, pass == PASS_TR && s->flags & DCM_STRIP_NO_DEPTH ? 1 : 0,
+                                fog_mode == FOG_TABLE));
             for (int j = 0; j + 2 < n;) {
                 uint32_t and3 = sv[j].oc & sv[j + 1].oc & sv[j + 2].oc,
                          or3 = sv[j].oc | sv[j + 1].oc | sv[j + 2].oc;
@@ -1173,10 +1193,10 @@ void dc_render_course(const dc_course *c)
     fog_floor = c->light.fog_max < 0 ? 0 : c->light.fog_max > 1 ? 1 : c->light.fog_max;
     for (int k = 0; k < 3; k++)
         fog_col[k] = c->light.fog_rgb[k] > 1 ? 1 : c->light.fog_rgb[k];
-    pvr_fog_vertex_color(fog_col[0], fog_col[1], fog_col[2]);
+    haze_table();
     enqueue(c, &c->set[DCM_SKY], sky_m, 1.0f);
-    enqueue(c, &c->set[DCM_FAR], cam_m, 256.0f);
-    enqueue(c, &c->set[DCM_WORLD], cam_m, 256.0f);
+    enqueue(c, &c->set[DCM_FAR], cam_m, COURSE_DEPTH);
+    enqueue(c, &c->set[DCM_WORLD], cam_m, COURSE_DEPTH);
     if (c->picture) { /* after the world, before the cars' shadows */
         sheen_at = nqueue;
         sheen_of = c;
@@ -1449,7 +1469,7 @@ static void draw_picture(const dc_course *c)
     float col[3], wide = (float)c->picture_w, tall = (float)c->picture_h;
     const dcm_sheen *h = &c->sheen;
     memcpy(col, fog_col, sizeof col);
-    /* the haze's colour is one register for the whole PVR: each scene's
+    /* the haze is one table for the whole PVR: each scene's
        drawing must be over before the next one's is set */
     dc_pvr_wait_render();
     if (pvr_scene_begin_rtt(c->picture, (uint32_t)c->picture_w, (uint32_t)c->picture_h,
@@ -1462,7 +1482,7 @@ static void draw_picture(const dc_course *c)
     fog_near = h->fog_distance;
     fog_floor = h->fog_max < 0 ? 0 : h->fog_max > 1 ? 1 : h->fog_max;
     memcpy(fog_col, h->fog_rgb, sizeof fog_col);
-    pvr_fog_vertex_color(fog_col[0], fog_col[1], fog_col[2]);
+    haze_table();
     set_part = -1;
     set_lamps = 0;
     set_bright = set_opacity = 1;
@@ -1484,7 +1504,7 @@ static void draw_picture(const dc_course *c)
     focal = keep[0], focal_y = keep[1], centre_x = keep[2], centre_y = keep[3];
     half_w = keep[4], half_h = keep[5], fog_near = keep[6], fog_floor = keep[7];
     memcpy(fog_col, col, sizeof col);
-    pvr_fog_vertex_color(fog_col[0], fog_col[1], fog_col[2]);
+    haze_table();
     picture_ready = 1;
 }
 
@@ -1572,7 +1592,7 @@ static void draw_smoke(void)
     depth_scale = 256;
     fog_mode = FOG_OFF;
     header(strip_header(t, PASS_TR, PVR_BLEND_SRCALPHA, smoke_add ? PVR_BLEND_ONE : PVR_BLEND_INVSRCALPHA,
-                        0, 1));
+                        0, 1, 0));
     for (int i = 0; i < nsmoke; i++) {
         const race_smoke_quad *q = &smoke[i];
         float c[3], a = q->rgba[3] / h->smoke_again * 255;

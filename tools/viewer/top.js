@@ -122,9 +122,9 @@ function inspect(c) {
         if (all) why = OFF_VIEW; else now.groups++;
       }
       let run = 0, strip = -1;
-      const close = () => { // a run of triangles as the PVR keeps it: pieces of 6, 3 words and 7 a vertex
+      const close = () => { // a run of triangles as the PVR keeps it: pieces of 6, 3 words and 6 a vertex
         if (!run) return;
-        const pieces = Math.ceil(run / 6); now.verts += run + 2; now.bytes += pieces * 12 + (run + 2 * pieces) * 28; run = 0;
+        const pieces = Math.ceil(run / 6); now.verts += run + 2; now.bytes += pieces * 12 + (run + 2 * pieces) * 24; run = 0;
       };
       for (let i = g.first; i < end; i++) {
         if (d.flags[i] & DEST) { st[i] = 0; continue; }
