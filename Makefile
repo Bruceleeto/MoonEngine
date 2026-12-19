@@ -222,14 +222,14 @@ DC_SRC := $(DC_APP) $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) \
   src/platform/common/renderer_backend.c src/platform/sdl/car_model.c \
   src/platform/sdl/frame_profile.c src/platform/sdl/screen_setting.c \
   src/platform/sdl/license_scene.c src/platform/sdl/race_lights.c \
-  src/platform/dc/dc_render.c src/platform/dc/dc_prof.c \
+  src/platform/dc/dc_render.c src/platform/dc/dc_prof.c src/platform/dc/dc_alive.c \
   src/platform/dc/dc_video.c src/platform/dc/dc_input.c \
   src/platform/dc/dc_platform.c src/platform/dc/dc_race_view.c src/platform/dc/dc_showroom.c \
   src/platform/dc/dc_stubs.c \
   $(GEN)/moon_logo.c $(GEN)/wall_media_embedded.c
 # make dc-race: the drawn race test (main_dc.c, no menus) -> gt4_race.elf
 DC_RACE_SRC := $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) src/platform/common/file_stdio.c \
-  src/platform/dc/main_dc.c src/platform/dc/dc_render.c src/platform/dc/dc_prof.c src/platform/sdl/race_lights.c
+  src/platform/dc/main_dc.c src/platform/dc/dc_render.c src/platform/dc/dc_prof.c src/platform/dc/dc_alive.c src/platform/sdl/race_lights.c
 DC_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
 DC_RACE_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_RACE_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
 DC_ELF := $(BUILD)/gt4.elf

@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "dc_alive.h"
 #include "dc_prof.h"
 #include "platform/platform.h"
 #include "plat_sdl.h"
@@ -108,6 +109,7 @@ int plat_video_init(const plat_video_desc *desc)
     ready = 1;
     layout_view();
     dc_prof_init();
+    dc_alive_start();
     printf("video: PVR, %u KB for textures\n", (unsigned)(pvr_mem_available() / 1024));
     return 0;
 }
@@ -123,7 +125,7 @@ void plat_video_begin_frame(void)
 {
     if (!ready || in_frame)
         return;
-    SWP_VOID(SWP_GPU_FENCE, pvr_wait_ready());
+    SWP_VOID(SWP_GPU_FENCE, dc_pvr_wait_ready());
     last_hdr = NULL;
     clip_on = 0;
     in_frame = 1;
@@ -225,6 +227,9 @@ static void run_script(void)
         dc_prof_toggle();
     else if (!strcmp(what, "wheel") || !strcmp(what, "wing")) /* on every car loaded from here on */
         strcpy(dc_fit_test[what[2] == 'n'], wanted);
+    else if (!strcmp(what, "hang")) /* to see dc_alive.c notice */
+        for (volatile int on = 1; on;)
+            ;
     else if (!strcmp(what, "heap")) {
         unsigned stack = 0, most = dc_stack_used(&stack);
         if (stack)
@@ -235,7 +240,7 @@ static void run_script(void)
     else {
         char path[64];
         static uint8_t row[SCREEN_W * 3];
-        pvr_wait_ready();
+        dc_pvr_wait_ready();
         vid_waitvbl();
         vid_waitvbl();
         const volatile uint16_t *screen =
@@ -275,6 +280,7 @@ void plat_video_end_frame(void)
     dc_render_sent = 0;
     if (vertex_bytes > vertex_most)
         vertex_most = vertex_bytes;
+    dc_alive_frame();
     SWP_VOID(SWP_SWAP, pvr_scene_finish());
     in_frame = scene_open = 0;
     frames_presented++;

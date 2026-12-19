@@ -6,6 +6,9 @@
  * stick and triggers as an analog one; the other cars keep the AI. The
  * view draws the course and every car where the physics has it.
  */
+#ifdef MOON_DC
+#include "dc_alive.h"
+#endif
 #include "platform/plat_thread.h"
 #include "platform/switch_profile.h"
 #include "race_game.h"
@@ -4595,6 +4598,9 @@ void race_game_update(race_game *g, double dt)
         if (getenv("MOON_LICENSE_TEST_BRAKE_AT"))
             read_controls(g);
         uint64_t guest_start = plat_time_ns();
+#ifdef MOON_DC
+        dc_alive_logic();
+#endif
         int guest_ok = SWP_VALUE(SWP_PHYSICS, gt4_race_run_frame(g->run));
         video_profile_bucket(VIDEO_BUCKET_GUEST, plat_time_ns() - guest_start);
         if (!guest_ok) {

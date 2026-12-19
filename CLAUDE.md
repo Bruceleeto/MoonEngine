@@ -285,7 +285,7 @@ speed, and audio last.
   `pvr_poly_hdr_t` with `movca.l`, and one not on a 32-byte line loses the fields
   beside it on a real SH4, not in Flycast. Whatever holds one is allocated with
   `dc_calloc32` (`dc_compat.h`), never calloc; the simulator aborts on one that is
-  not. Not tried on the console yet. `DCSIM_SPOIL=1` fills freed memory with
+  not. That crash is gone on the console. `DCSIM_SPOIL=1` fills freed memory with
   rubbish, to find what still uses it. A crash on the console:
   `sh-elf-addr2line -f -i -p -e gt4.elf <PC> <PR>`, with the ELF that crashed.
 - `tools/dc_race_sweep.sh` now and then reports a course BAD, exit 124, stuck in
@@ -308,6 +308,16 @@ speed, and audio last.
   buffer is 1 MB. Flycast draws it all; a real Dreamcast would drop polygons.
   Needs distance culling and simpler far models; it is also why the grid runs
   at ~5 fps.
+- Dreamcast: the PVR locks up after a while in a race (real console, 2026-12-19,
+  Tsukuba without cars, at 109 s): the vertex buffer was full (1024 of 1024 KB,
+  "param" out of memory 74 times), then its waits time out and the picture stands
+  still while the race runs on at 60 steps/s. Fix it by needing less: fewer
+  vertices and less VRAM. The user does not want a shorter draw distance or
+  polygons skipped. Estimated need of a lap without cars: Tsukuba 1.6 MB,
+  Nurburgring 2.3, Assisi 4.7. `dc_alive.h` prints "alive:" every 5 s (frames,
+  race steps, PVR waits given up, vertex buffer, PVR errors) and "STUCK:" with
+  addresses when no frame ends for 5 s (that one not seen working yet). On the
+  console: about 10 fps.
 - Dreamcast VRAM in a race from the menus: ~4.1 of 4.18 MB, so one 128x605
   menu texture may not fit in the race, nor a few arcade menu images while the
   race closes ("no VRAM" in the log; depends on the rivals' cars).

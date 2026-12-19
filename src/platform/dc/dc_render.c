@@ -7,6 +7,7 @@
  * pixel); the frame's sets are queued and each list drawn once.
  */
 #include "../sdl/race_lights.h"
+#include "dc_alive.h"
 #include "dc_prof.h"
 #include "dc_render.h"
 #include "dcm.h"
@@ -232,7 +233,7 @@ static void close_gaps(void)
     gaps = 0;
     packed_at = frame_no;
     dc_tex_packs++;
-    pvr_wait_render_done();
+    dc_pvr_wait_render();
     for (int i = 0; i < c->ntex; i++)
         if (c->tex[i].own == i && c->tex[i].vram && c->tex[i].data) {
             pvr_mem_free(c->tex[i].vram);
@@ -1450,7 +1451,7 @@ static void draw_picture(const dc_course *c)
     memcpy(col, fog_col, sizeof col);
     /* the haze's colour is one register for the whole PVR: each scene's
        drawing must be over before the next one's is set */
-    pvr_wait_render_done();
+    dc_pvr_wait_render();
     if (pvr_scene_begin_rtt(c->picture, (uint32_t)c->picture_w, (uint32_t)c->picture_h,
                             (uint32_t)c->picture_w))
         return;
@@ -1478,8 +1479,8 @@ static void draw_picture(const dc_course *c)
         pvr_list_finish();
     }
     pvr_scene_finish();
-    pvr_wait_ready();
-    pvr_wait_render_done();
+    dc_pvr_wait_ready();
+    dc_pvr_wait_render();
     focal = keep[0], focal_y = keep[1], centre_x = keep[2], centre_y = keep[3];
     half_w = keep[4], half_h = keep[5], fog_near = keep[6], fog_floor = keep[7];
     memcpy(fog_col, col, sizeof col);
@@ -1634,7 +1635,7 @@ static void draw_lists(int leave_open)
 
 void dc_render_end(void)
 {
-    pvr_wait_ready();
+    dc_pvr_wait_ready();
     pvr_scene_begin();
     draw_lists(0);
     pvr_scene_finish();

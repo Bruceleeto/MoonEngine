@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "dc_alive.h"
 #include "dc_prof.h"
 #include "dc_prof_font.inc"
 #ifndef MOON_DCSIM
@@ -61,6 +62,7 @@ static void charge(uint64_t now)
 
 void swp_push(enum swp_stage stage)
 {
+    dc_alive_section((int)stage);
     if (!timed || !pthread_equal(pthread_self(), owner))
         return;
     charge(timer_ns_gettime64());
@@ -71,6 +73,7 @@ void swp_push(enum swp_stage stage)
 
 void swp_pop(void)
 {
+    dc_alive_section(-1);
     if (!timed || !pthread_equal(pthread_self(), owner))
         return;
     charge(timer_ns_gettime64());
