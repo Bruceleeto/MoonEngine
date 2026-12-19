@@ -3,7 +3,8 @@
 
   serve.py <disc image> <gt4_dcmesh> <pc/dc> <cache folder> [port]
 
-/data/dc/<crs|car>/<name>.dcm is the converted file, /data/orig/<kind>/<name>
+/data/dc/<crs|car>/<name> is the converted file, /data/road/crs/<name> a track's
+driving line and road, /data/orig/<kind>/<name>
 the original, unpacked from the disc by gt4_dcmesh --view when asked for and
 kept in the cache folder (the last few). Only this computer can connect."""
 import json, os, re, subprocess, sys, threading
@@ -70,13 +71,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if parts == ['']:
                 return self.file(os.path.join(HERE, 'index.html'), 'text/html; charset=utf-8')
-            if parts == ['viewer.js']:
-                return self.file(os.path.join(HERE, 'viewer.js'), 'text/javascript; charset=utf-8')
+            if parts in (['viewer.js'], ['top.js']):
+                return self.file(os.path.join(HERE, parts[0]), 'text/javascript; charset=utf-8')
             if parts == ['list']:
                 return self.send(200, json.dumps(listing()).encode())
             if len(parts) == 4 and parts[0] == 'data' and parts[2] in ('crs', 'car') and NAME.match(parts[3]):
                 if parts[1] == 'dc':
                     return self.file(os.path.join(DC, parts[2], parts[3] + '.dcm'))
+                if parts[1] == 'road' and parts[2] == 'crs':  # the course file without its models
+                    return self.file(os.path.join(DC, 'crs', parts[3] + '.crs'))
                 if parts[1] == 'orig':
                     return self.file(original(parts[2], parts[3]))
             self.send(404, b'"not here"')

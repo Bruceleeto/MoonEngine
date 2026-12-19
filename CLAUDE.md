@@ -154,7 +154,12 @@ renderer, and an offline asset converter.
   both sides. `#crs/tsukuba@x,y,z,yaw,pitch` opens a spot. Originals come from
   `gt4_dcmesh --view` (`write_view`), kept in `build/linux/viewer`. Its picture
   is not the PVR's: no fog, road shine or reflections, plain light on cars.
-  What comes next for it is under To do.
+  What comes next for it is under To do. "From above (5)" (`top.js`,
+  `#top/tsukuba@900`): a car goes round and every triangle is green (sent), blue
+  (on the game's list, outside the camera) or grey (not on its list), by the same
+  tests as `dc_render.c` (keep the two alike), with the vertex buffer estimated.
+  The runway's `path` points are the track's two edges and the pit lane, not a
+  driving line: the car goes between them.
 - Menu tests without a hand on the pad: `pc/shots/menu.txt` with lines
   `<ms> shot`, `<ms> key <keycode>`, `<ms> quit`, `0 wait <page>` (a page as the log
   names it, or `race`; later times count from there), `<ms> until <page>`

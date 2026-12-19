@@ -121,10 +121,13 @@ function parseDCM(ab) {
     for (let i = 0; i < ns; i++) n += dv.getUint16(s0 + i * 8, true) - 2;
     const d = newSet(n);
     d.strips = ns; d.verts = nv; d.stripAt = new Uint32Array(n);
+    d.groups = []; d.state = new Uint8Array(Math.ceil(n / 2048) * 2048); // for top.js
     let t = 0;
     for (let g = 0; g < ng; g++) {
       const at = g0 + g * 44, first = u32(at), count = u32(at + 4), model = u32(at + 16);
       let v = u32(at + 8);
+      const G0 = { first: t, n: 0, model, lo: [20, 24, 28].map(k => f32(at + k)), hi: [32, 36, 40].map(k => f32(at + k)) };
+      d.groups.push(G0);
       for (let k = first; k < first + count; k++) {
         const sp = s0 + k * 8, len = dv.getUint16(sp, true), fl = dv.getUint8(sp + 4), bl = dv.getUint8(sp + 5);
         const fixed = dv.getUint8(sp + 6), m = dv.getUint8(sp + 7);
@@ -159,6 +162,7 @@ function parseDCM(ab) {
         }
         v += len;
       }
+      G0.n = t - G0.first;
     }
     sets.push(d);
   }
@@ -251,7 +255,7 @@ function upload(side) {
 function release(side) {
   if (!side) return;
   side.gltex.forEach(t => gl.deleteTexture(t));
-  for (const d of side.sets) { d.bufs.forEach(b => gl.deleteBuffer(b)); gl.deleteVertexArray(d.vao); }
+  for (const d of side.sets) { d.bufs.forEach(b => gl.deleteBuffer(b)); gl.deleteVertexArray(d.vao); if (d.statetex) gl.deleteTexture(d.statetex); }
 }
 
 let kind = 'crs', name = '', orig = null, dc = null, mode = 'side', dirty = true, loading = 0;
@@ -290,7 +294,7 @@ function drawSide(side, aspect, key) {
   const st = { tris: 0, draws: 0, strips: new Set() };
   stats[key] = st;
   if (!side) return;
-  const list = $('#vis').checked && dc && dc.vision ? shownModels(dc.vision, eye()) : null;
+  const list = ($('#vis').checked || mode === 'top') && dc && dc.vision ? shownModels(dc.vision, eye()) : null;
   gl.useProgram(prog);
   gl.uniform3f(U.sun, .35, .8, .49); gl.uniform1i(U.s, 0); gl.uniform1i(U.wire, $('#wire').checked ? 1 : 0);
   const order = kind === 'crs' ? [6, 2, 1, 5, 0, 4] : [1, 2, 3, 0];
@@ -351,6 +355,7 @@ function draw() {
   const ratio = Math.min(2, devicePixelRatio || 1), w = Math.max(2, Math.round(cv.clientWidth * ratio)), h = Math.max(2, Math.round(cv.clientHeight * ratio));
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   stats = {};
+  if (mode === 'top') { drawTop(w, h); topStats(); return; }
   if (mode === 'side') {
     const half = w >> 1;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -467,15 +472,17 @@ function pick(x, y) {
 
 const get = async u => { const r = await fetch(u); if (!r.ok) throw new Error(JSON.parse(await r.text())); return r.arrayBuffer(); };
 function spot() {
+  if (mode === 'top') return `#top/${name}@${Math.round(top3.at)}`;
   const p = cam.orbit ? [cam.dist, 0, 0] : cam.p;
   return `#${kind}/${name}@${[...p, cam.yaw, cam.pitch].map(v => +v.toFixed(3)).join(',')}`;
 }
 async function open(k, n, at) {
   const me = ++loading;
   status(`Loading ${n}…`);
-  let a = null, b = null; const bad = [];
+  let a = null, b = null, road = null; const bad = [];
   await Promise.all([get(`/data/orig/${k}/${n}`).then(x => { a = parseOriginal(x); }).catch(e => bad.push('original: ' + e.message)),
-    get(`/data/dc/${k}/${n}`).then(x => { b = parseDCM(x); }).catch(e => bad.push('Dreamcast: ' + e.message))]);
+    get(`/data/dc/${k}/${n}`).then(x => { b = parseDCM(x); }).catch(e => bad.push('Dreamcast: ' + e.message)),
+    k === 'crs' && get(`/data/road/crs/${n}`).then(x => { road = parseRoad(x); }).catch(() => {})]);
   if (me !== loading) return;
   release(orig); release(dc);
   kind = k; name = n; orig = a; dc = b; picked = { orig: -1, dc: -1 };
@@ -495,7 +502,8 @@ async function open(k, n, at) {
     if (at) { cam.p = at.slice(0, 3); cam.yaw = at[3]; cam.pitch = at[4]; }
   }
   $('#visl').style.display = k === 'crs' ? '' : 'none';
-  $('#help').textContent = k === 'crs' ? 'Drag to look. W A S D move, Q E down and up, Shift faster, wheel changes the speed. Click a surface.' : 'Drag to turn, wheel to zoom. Click a surface.';
+  $('#topb').style.display = k === 'crs' ? '' : 'none';
+  topOpen(road); if (mode === 'top' && k !== 'crs') setMode('dc'); else helpText();
   showSets(); showTextures(); markList(); dirty = true;
   history.replaceState(null, '', `#${k}/${n}`);
   document.title = n + ' – MoonEngine viewer';
@@ -517,9 +525,15 @@ function markList() { document.querySelectorAll('#list button').forEach(b => b.c
 
 /* ---- input ---------------------------------------------------------------- */
 
+function helpText() {
+  $('#help').textContent = mode === 'top' ? 'Drag to move, wheel to zoom, Space to pause. Click to put the car there.'
+    : kind === 'crs' ? 'Drag to look. W A S D move, Q E down and up, Shift faster, wheel changes the speed. Click a surface.' : 'Drag to turn, wheel to zoom. Click a surface.';
+}
 function setMode(m) {
+  if (m === 'top' && kind !== 'crs') return;
   mode = m; document.querySelectorAll('#modes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m));
-  $('#tagl').textContent = { side: 'Original', orig: 'Original', dc: 'Dreamcast', diff: 'Difference, 3× (black: the same)' }[m];
+  $('#tagl').textContent = { side: 'Original', orig: 'Original', dc: 'Dreamcast', diff: 'Difference, 3× (black: the same)', top: '' }[m];
+  $('#tagl').style.display = m === 'top' ? 'none' : ''; $('#drive').hidden = $('#ov').hidden = m !== 'top'; helpText();
   $('#tagr').style.display = m === 'side' ? '' : 'none'; dirty = true;
 }
 document.querySelectorAll('#modes button').forEach(b => { b.onclick = () => setMode(b.dataset.m); });
@@ -535,7 +549,8 @@ const held = new Set(); let speed = 25, drag = null;
 const typing = e => e.target.matches && e.target.matches('input:not([type=checkbox]),select');
 addEventListener('keydown', e => {
   if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
-  const m = { Digit1: 'side', Digit2: 'orig', Digit3: 'dc', Digit4: 'diff' }[e.code];
+  const m = { Digit1: 'side', Digit2: 'orig', Digit3: 'dc', Digit4: 'diff', Digit5: 'top' }[e.code];
+  if (mode === 'top' && e.code === 'Space' && e.target.tagName !== 'BUTTON') { e.preventDefault(); topPlay(!top3.play); return; }
   if (m) setMode(m); else held.add(e.code);
 });
 addEventListener('keyup', e => held.delete(e.code));
@@ -546,11 +561,13 @@ cv.addEventListener('pointermove', e => {
   if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
   if (drag.moved < 4) return;
+  if (mode === 'top') { topDrag(dx, dy); return; }
   cam.yaw += dx * .004; cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch - dy * .004)); dirty = true;
 });
-cv.addEventListener('pointerup', e => { if (drag && drag.moved < 4) pick(e.clientX, e.clientY); drag = null; });
+cv.addEventListener('pointerup', e => { if (drag && drag.moved < 4) (mode === 'top' ? topClick(e) : pick(e.clientX, e.clientY)); drag = null; });
 cv.addEventListener('wheel', e => {
   e.preventDefault(); const k = Math.exp(-Math.sign(e.deltaY) * .15);
+  if (mode === 'top') { topWheel(e, k); return; }
   if (cam.orbit) cam.dist = Math.max(.5, Math.min(60, cam.dist / k)); else { speed = Math.max(1, Math.min(400, speed * k)); status(`Speed ${speed.toFixed(0)} m/s`); }
   dirty = true;
 }, { passive: false });
@@ -559,7 +576,8 @@ addEventListener('hashchange', go);
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(.1, (now - last) / 1000); last = now;
-  if (!cam.orbit && held.size) {
+  topStep(dt);
+  if (mode !== 'top' && !cam.orbit && held.size) {
     const { f, r } = axes(), v = speed * dt * (held.has('ShiftLeft') || held.has('ShiftRight') ? 4 : 1), on = k => held.has(k) ? 1 : 0;
     const a = on('KeyW') + on('ArrowUp') - on('KeyS') - on('ArrowDown'), b = on('KeyD') + on('ArrowRight') - on('KeyA') - on('ArrowLeft'), c = on('KeyE') - on('KeyQ');
     if (a || b || c) { cam.p = cam.p.map((x, i) => x + (f[i] * a + r[i] * b + (i === 1 ? c : 0)) * v); dirty = true; }
@@ -568,10 +586,11 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 function go() {
+  const t = location.hash.match(/^#top\/([\w+-]+)(?:@(\d+))?$/);
+  if (t) { tab = 'crs'; fillList(); open('crs', t[1]).then(() => { if (t[2]) { top3.at = +t[2]; topPlay(false); } setMode('top'); }); return; }
   const m = location.hash.match(/^#(crs|car)\/([\w+-]+)(?:@([-\d.,]+))?$/);
   const at = m && m[3] ? m[3].split(',').map(Number) : null;
   if (m) { tab = m[1]; fillList(); open(m[1], m[2], at && at.length === 5 ? at : null); } else if (lists.crs.length) open('crs', lists.crs.some(l => l[0] === 'tsukuba') ? 'tsukuba' : lists.crs[0][0]);
   else status('Nothing converted yet. Run make assets.', true);
 }
-fetch('/list').then(r => r.json()).then(l => { lists = l; fillList(); go(); }).catch(e => status('The viewer\'s server does not answer: ' + e.message, true));
-requestAnimationFrame(frame);
+// top.js, loaded next, starts it all
