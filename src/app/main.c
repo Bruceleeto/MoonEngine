@@ -219,6 +219,7 @@ static void moon_fatal_signal(int sig)
 #include "replay_file.h"
 #include "career_event.h"
 #include "career_license_disc.h"
+#include "spectables.h"
 #include "video_gl.h"
 #include "frame_profile.h"
 #include "dev_overlay.h"
@@ -6982,6 +6983,9 @@ int main(int argc, char **argv)
             race_others_n = race_time_trial ? 0 : 5;
             for (int i = 0; i < 5; i++)
                 snprintf(race_others[i], sizeof race_others[i], "%s", others[i]);
+#ifdef MOON_DC
+            pre_race_preview = !split_preview; /* the race's own menu: the title's is freed as from there */
+#endif
             if (pre_race_preview) {
                 char quick[64];
                 snprintf(quick, sizeof quick, "%s", race_quick_route(race_time_trial));
@@ -8230,6 +8234,7 @@ int main(int argc, char **argv)
                             fprintf(stderr, "race: %s\n", msg);
                     } else if (driving == 3 && !rebuild) {
                         driving = 2;
+                        menus_rest(cache);
                         plat_video_set_view(640, 448);
                         presentation_clock = plat_time_ns();
                     } else if (driving == 1 && !rebuild)

@@ -259,14 +259,21 @@ speed, and audio last.
   photo_shoot pages (need a garage car), bought wheels and wings in a race,
   dry tyre smoke on screen, the road's sheen by eye beyond tsukuba_wet and
   route5, anything on a real Dreamcast.
-- RAM, Tsukuba from the menus (simulator, 2026-12-19): 13.6 MB of heap with
-  the 384 KB stack, 2.9 of program: under 1 MB over 16. Nurburgring: 9 over.
-  Track 5.5 (vertices 2.7, copies of textures 1.7), the pre-race page and other
-  menus ~2.5, cars 1.5, spec tables 1.1, physics 0.5 (0.36 is the runway),
-  replay 0.45 (doubles after 4 min). The title menu is freed for a race
-  (`switch_to`). Next: free the pre-race page (`quick-*`) while driving; the main
-  loop uses it (`mn`) throughout. The target is a GDEMU, about 3 MB/s (the user):
-  no stutter while driving, loads in the background.
+- RAM (2026-12-19), program 2.9 MB + heap: Tsukuba loaded directly in Flycast
+  14.7 MB, 1.3 under 16 (was 2.8 over). Simulator heap from the menus: Tsukuba
+  11.4, Nurburgring 19.9 (6.8 over). Compare only like with like: Flycast shows up
+  to 0.8 more than the simulator. Tsukuba's heap: track and cars 7, physics 0.5,
+  replay 0.45 (doubles after 4 min), menus 1.3.
+  `menus_rest` (main_support.inc) frees the menus' dead script objects and car
+  tables and every spec table (`gt4_spec_tables_rest`) before a course loads and
+  as driving starts; they load again when asked for (a pit stop, the menus).
+  The script VM's `ah_gc` waits for 20000 objects: use `ah_collect` to free now.
+  Still over 16: the menus themselves, 13.9 MB of heap at most before a race.
+  The target is a GDEMU, about 3 MB/s (the user): no stutter while driving, loads
+  in the background.
+- `tools/dc_race_sweep.sh` now and then reports a course BAD, exit 124, stuck in
+  the arcade's SettingPopup (a scripted press goes astray, old builds too): run
+  that course again.
 - After all that: RAM towards 16 MB, speed, then audio (see To do).
 
 ## To do

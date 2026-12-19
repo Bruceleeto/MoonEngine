@@ -61,6 +61,7 @@ struct gt4_spec_tables {
     gt4_vol *vol;
     char dir[64];
     int tried[GT4_SPEC_TABLES];
+    unsigned round[GT4_SPEC_TABLES]; /* shared_round when it was loaded */
     uint8_t *data[GT4_SPEC_TABLES];
     size_t size[GT4_SPEC_TABLES];
     int str_tried;
@@ -78,6 +79,7 @@ static struct {
     size_t size;
     int users;
 } shared[GT4_SPEC_TABLES];
+static unsigned shared_round; /* counts gt4_spec_tables_rest: older pointers are gone */
 static pthread_mutex_t shared_lock = PTHREAD_MUTEX_INITIALIZER;
 #endif
 static uint8_t *table_read(gt4_spec_tables *t, uint32_t table)
@@ -87,6 +89,7 @@ static uint8_t *table_read(gt4_spec_tables *t, uint32_t table)
 #ifdef MOON_DC
     uint8_t *data = NULL;
     pthread_mutex_lock(&shared_lock);
+    t->round[table] = shared_round;
     if (shared[table].users && !strcmp(shared[table].dir, t->dir)) {
         shared[table].users++;
         data = shared[table].data;
@@ -103,10 +106,13 @@ static uint8_t *table_read(gt4_spec_tables *t, uint32_t table)
     return gt4_vol_read(t->vol, path, &t->size[table]);
 #endif
 }
-static void table_free(uint8_t *data, int table)
+static void table_free(gt4_spec_tables *t, int table)
 {
+    uint8_t *data = t->data[table];
 #ifdef MOON_DC
     pthread_mutex_lock(&shared_lock);
+    if (t->round[table] != shared_round)
+        data = NULL; /* freed since */
     if (data && shared[table].users && shared[table].data == data && --shared[table].users)
         data = NULL; /* still in use */
     pthread_mutex_unlock(&shared_lock);
@@ -114,6 +120,20 @@ static void table_free(uint8_t *data, int table)
     (void)table;
 #endif
     free(data);
+}
+
+void gt4_spec_tables_rest(void)
+{
+#ifdef MOON_DC
+    pthread_mutex_lock(&shared_lock);
+    for (int i = 0; i < GT4_SPEC_TABLES; i++)
+        if (shared[i].users) {
+            free(shared[i].data);
+            memset(&shared[i], 0, sizeof shared[i]);
+        }
+    shared_round++;
+    pthread_mutex_unlock(&shared_lock);
+#endif
 }
 
 gt4_spec_tables *gt4_spec_tables_open(gt4_vol *vol, const char *dir)
@@ -131,7 +151,7 @@ void gt4_spec_tables_close(gt4_spec_tables *t)
     if (!t)
         return;
     for (int i = 0; i < GT4_SPEC_TABLES; i++)
-        table_free(t->data[i], i);
+        table_free(t, i);
     free(t->str);
     free(t);
 }
@@ -140,6 +160,12 @@ const uint8_t *gt4_spec_tables_data(gt4_spec_tables *t, uint32_t table, size_t *
 {
     if (!t || table >= GT4_SPEC_TABLES || !names[table])
         return NULL;
+#ifdef MOON_DC
+    if (t->tried[table] && t->round[table] != shared_round) {
+        t->tried[table] = 0;
+        t->data[table] = NULL;
+    }
+#endif
     if (!t->tried[table]) {
         t->tried[table] = 1;
         t->data[table] = table_read(t, table);

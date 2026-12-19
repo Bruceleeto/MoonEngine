@@ -89,6 +89,7 @@ int ah_call_member(ah_vm *vm, ah_obj *obj, const char *name, int argc, const ah_
 
 /* Mark-and-sweep; only between top-level calls. Pinned values are roots. */
 void ah_gc(ah_vm *vm);
+void ah_collect(ah_vm *vm); /* now, however few objects there are */
 void ah_pin(ah_vm *vm, ah_val v);
 void ah_unpin(ah_vm *vm, ah_val v);
 void ah_mark(ah_vm *vm, ah_val v);

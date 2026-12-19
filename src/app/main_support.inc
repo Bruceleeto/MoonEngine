@@ -849,6 +849,18 @@ static menu *load(gt4_vol *v, int k)
     return m;
 }
 
+/* The race about to be driven needs the memory more than the menus do. */
+static void menus_rest(menu **cache)
+{
+#ifdef MOON_DC
+    for (int i = 0; i < NPROJECTS; i++)
+        menu_rest(cache[i]);
+    gt4_spec_tables_rest();
+#else
+    (void)cache;
+#endif
+}
+
 static menu_parked *arcade_parked; /* the Arcade's state while a race has its memory (MOON_DC) */
 static void switch_to(gt4_vol *vol, menu **cache, menu **mn, int *proj, char *next)
 {
@@ -1046,6 +1058,8 @@ static void switch_to(gt4_vol *vol, menu **cache, menu **mn, int *proj, char *ne
                     cache[0] = NULL;
                 }
             }
+            if (race_quick_project(i))
+                menus_rest(cache); /* the course loads next */
 #endif
             *proj = i;
             int target = arcade_return >= 0 ? arcade_return :

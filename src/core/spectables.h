@@ -12,6 +12,9 @@ typedef struct gt4_spec_tables gt4_spec_tables;
 /* dir: NULL for the US tables ("/specdb/GT4_US2560"). Tables load on first use. */
 gt4_spec_tables *gt4_spec_tables_open(gt4_vol *vol, const char *dir);
 void gt4_spec_tables_close(gt4_spec_tables *t);
+/* Dreamcast: drops every table in memory, they load again when asked for.
+   On the main thread, with nothing loading. */
+void gt4_spec_tables_rest(void);
 const uint8_t *gt4_spec_tables_data(gt4_spec_tables *t, uint32_t table, size_t *size);
 const char *gt4_spec_tables_name(uint32_t table);
 /* A row source for gt4_car_record (ctx: the tables). */

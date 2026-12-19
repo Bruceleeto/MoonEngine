@@ -282,6 +282,7 @@ static int poll_race_loading(app_race_flow *flow, double *elapsed)
             if ((*flow->race_start_pending)) {
                 (*flow->driving) = 2;
                 (*flow->race_start_pending) = 0;
+                menus_rest(flow->cache);
                 plat_video_set_view(640, 448);
             } else
                 (*flow->driving) = 3;

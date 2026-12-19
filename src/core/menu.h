@@ -325,6 +325,9 @@ int menu_arcade_reload_state(menu *fresh, menu *previous);
    Dreamcast, while a race needs its memory). unpark frees what park returned. */
 typedef struct menu_parked menu_parked;
 menu_parked *menu_arcade_park(menu *previous);
+/* Before a race: frees what the menu can load or make again (dead script
+   objects, the cars' tables). Not from inside a script. */
+void menu_rest(menu *m);
 int menu_arcade_unpark(menu *fresh, menu_parked *parked);
 /* the session's best time (MQuickWork +0x498, BestTime): 00112620 keeps
    the smaller of it and the race's best lap; 0x157529FF none */

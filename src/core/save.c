@@ -763,7 +763,7 @@ int gt4_save_capture(ah_vm *vm, ah_obj *game, int dirty)
         *seen = version;
     if (ok && dirty)
         session.dirty = 1;
-    ah_gc(session.vm);
+    ah_collect(session.vm); /* the copy just read is as big as the save */
     return ok;
 }
 void gt4_save_restore(ah_vm *vm, ah_obj *game)
@@ -784,7 +784,7 @@ void gt4_save_restore(ah_vm *vm, ah_obj *game)
             gt4_state_merge(vm, game, data, size);
         free(data);
     }
-    ah_gc(session.vm);
+    ah_collect(session.vm); /* the copy just read is as big as the save */
 }
 int gt4_save_restore_options(ah_vm *vm, ah_obj *game)
 {
@@ -800,7 +800,7 @@ int gt4_save_restore_options(ah_vm *vm, ah_obj *game)
         ok = gt4_state_merge(vm, game, data, size);
         free(data);
     }
-    ah_gc(session.vm);
+    ah_collect(session.vm); /* the copy just read is as big as the save */
     return ok;
 }
 int gt4_save_auto_enabled(void)

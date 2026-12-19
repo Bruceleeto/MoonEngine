@@ -2299,6 +2299,12 @@ void ah_gc(ah_vm *vm)
     vm->gc_at = live * 2 > 20000 ? live * 2 : 20000;
 }
 
+void ah_collect(ah_vm *vm)
+{
+    vm->gc_at = 0;
+    ah_gc(vm);
+}
+
 void ah_vm_free(ah_vm *vm)
 {
     if (!vm)

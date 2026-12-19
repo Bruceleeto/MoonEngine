@@ -1085,6 +1085,20 @@ void menu_tick(menu *m)
     ah_gc(m->vm);
 }
 
+void menu_rest(menu *m)
+{
+    if (!m)
+        return;
+    ah_collect(m->vm);
+    uint8_t **t[] = {&m->car_labels, &m->car_db, &m->car_names,
+                     &m->car_strings, &m->car_links, &m->car_variants};
+    for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+        free(*t[i]);
+        *t[i] = NULL;
+    }
+    m->car_load_attempted = 0;
+}
+
 int menu_active_root(const menu *m)
 {
     return m && m->depth ? m->pages[m->depth - 1] : -1;
