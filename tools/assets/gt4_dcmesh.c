@@ -426,7 +426,12 @@ static int convert_ui(gt4_vol *vol, const char *out)
         if (!l.f[i].njobs) {
             uint8_t *image = plain[i].path[0] ? ui_result(&plain[i], &size) : NULL;
             FILE *f = image ? ui_create(out, l.f[i].path) : NULL;
-            if (plain[i].path[0] && (!f || fwrite(image, size, 1, f) != 1))
+            if (!plain[i].path[0] && (f = ui_create(out, l.f[i].path))) {
+                image = data; /* no picture of ours: as it was, it is nowhere else */
+                data = NULL;
+                size = n;
+            }
+            if (!f || fwrite(image, size, 1, f) != 1)
                 bad++;
             if (f && fclose(f))
                 bad++;
@@ -1827,8 +1832,97 @@ static int convert_studio(gt4_vol *vol, const char *dir)
     return ok;
 }
 
+/* the disc's courses: the files in /crs with no ending */
+static void course_name(void *user, const char *name, int is_dir, uint32_t size)
+{
+    void (*each)(const char *) = *(void (**)(const char *))user;
+    (void)size;
+    if (!is_dir && !strchr(name, '.'))
+        each(name);
+}
+static void print_name(const char *name)
+{
+    puts(name);
+}
+
+static const char *check_dir;
+static unsigned check_courses, check_bad;
+static int check_file(const char *path, uint32_t magic)
+{
+    FILE *f = fopen(path, "rb");
+    dcm_header h;
+    int ok = f && fread(&h, sizeof h, 1, f) == 1 && h.magic == magic && !fseek(f, 0, SEEK_END) &&
+             ftell(f) > (long)sizeof h;
+    if (f)
+        fclose(f);
+    if (!ok) {
+        fprintf(stderr, "dcmesh: MISSING OR BAD: %s\n", path);
+        check_bad++;
+    }
+    return ok;
+}
+static void check_course(const char *name)
+{
+    char path[700];
+    snprintf(path, sizeof path, "%s/crs/%s.dcm", check_dir, name);
+    check_file(path, DCM_PACKED);
+    snprintf(path, sizeof path, "%s/crs/%s.crs", check_dir, name);
+    struct stat st;
+    if (stat(path, &st) || st.st_size < 1024) {
+        fprintf(stderr, "dcmesh: MISSING OR BAD: %s\n", path);
+        check_bad++;
+    }
+    check_courses++;
+}
+/* Everything the disc has against what is in <pc>/dc. */
+static int check(gt4_vol *vol, const char *dir)
+{
+    void (*each)(const char *) = check_course;
+    size_t n = 0, cars = 0;
+    check_dir = dir;
+    gt4_vol_list(vol, "/crs", course_name, &each);
+    uint8_t *idi = gt4_vol_read(vol, "/specdb/GT4_US2560/GENERIC_CAR.idi", &n);
+    size_t count = gt4_specdb_idi_count(idi, n);
+    for (size_t i = 0; i < count; i++) {
+        const char *label;
+        uint32_t id;
+        char path[700];
+        if (!gt4_specdb_idi_at(idi, n, i, &label, &id))
+            continue;
+        cars++;
+        for (int zone = 0; zone < 3; zone++) {
+            char tag[8] = "";
+            if (zone)
+                snprintf(tag, sizeof tag, "_z%d", zone);
+            snprintf(path, sizeof path, "%s/car/%s%s.dcm", dir, label, tag);
+            check_file(path, DCM_MAGIC);
+        }
+    }
+    free(idi);
+    for (int i = 0; i < 4; i++) {
+        char path[700];
+        snprintf(path, sizeof path, "%s/menu/studio%d.dcm", dir, i);
+        check_file(path, DCM_MAGIC);
+    }
+    printf("dcmesh: checked %u courses and %lu cars against the disc: %u missing or bad\n",
+           check_courses, (unsigned long)cars, check_bad);
+    return check_courses && cars && !check_bad;
+}
+
 int main(int argc, char **argv)
 {
+    if ((argc == 3 && !strcmp(argv[2], "--courses")) || (argc == 4 && !strcmp(argv[2], "--check"))) {
+        const char *err = NULL;
+        gt4_vol *vol = gt4_vol_open(argv[1], &err);
+        void (*each)(const char *) = print_name;
+        int ok = vol != NULL;
+        if (vol && argc == 3)
+            gt4_vol_list(vol, "/crs", course_name, &each);
+        else if (vol)
+            ok = check(vol, argv[3]);
+        gt4_vol_close(vol);
+        return ok ? 0 : 1;
+    }
     if (argc == 4 && (!strcmp(argv[2], "--core") || !strcmp(argv[2], "--tables")))
         return unpack_core(argv[1], argv[3], !strcmp(argv[2], "--tables")) ? 0 : 1;
     if (argc < 4 || argc > 6) {
@@ -1917,7 +2011,7 @@ int main(int argc, char **argv)
                         missing += !convert_car(vol, label, argv[4], zone, 0);
                 }
                 fprintf(stderr, "dcmesh: worker %d done, %d files not made\n", w, missing);
-                exit(vol ? 0 : 1);
+                exit(vol && !missing ? 0 : 1);
             }
         int ok = count > 0, status;
         while (wait(&status) > 0)

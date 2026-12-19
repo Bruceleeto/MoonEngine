@@ -19,12 +19,20 @@ renderer, and an offline asset converter.
   Android, the Vulkan renderer and the Switch build glue are gone.
 - `make run` starts it on the disc image in `disc/` (git-ignored; never commit
   it, never read or copy game data into the repo).
-- `make assets` (`tools/assets/gt4_extract.c`) unpacks the ISO into `pc/`
-  (git-ignored, ~6.2 GB): `pc/vol` (GT4.VOL's files, inflated), `pc/movies`
-  (GT4L1.VOL), `pc/root` (CORE.GT4, SYSTEM.CNF, IRX/...). `disc/` is the
-  clean room, never written; converted assets (PVR, ADPCM, ...) will be
-  written to `pc/`, as in iortcw. Any disc path the game takes may be that
-  folder (`vol.c` folder mode); `make run` uses `pc/` once it exists.
+- `make assets` fills `pc/` (git-ignored) from the disc image: `pc/dc`
+  converted by `gt4_dcmesh`, `pc/vol` and `pc/root` the files read as they are
+  (`gt4_extract.c`). Converters read the disc image itself, so originals never
+  land in `pc/` (the user's rule, as in iortcw). What nothing can use yet stays
+  on the disc, listed in `left_out[]` (gt4_extract.c) and printed by every run:
+  movies, music, voices, sounds, wheels. When one gets a converter, move it.
+  `pc/vol/car` has only each car's driver position (`driver_only`), for the
+  licence scene. From empty it takes 25 min and makes 2.6 GB. pvrtex's VQ is
+  not repeatable: a few textures differ from run to run.
+  `V_CRS`, `V_CAR`... in the Makefile are versions: raise one when its
+  converter's output changes and that kind is made again. Any failure stops it;
+  last, `gt4_dcmesh --check` compares with the disc and the texture cache goes.
+  `disc/` is the clean room, never written. `pc/user` and `pc/shots` are never
+  touched by it. The PC's game (`make run`) runs from the disc image.
 - The window is forced to 640x480 windowed at startup (`src/app/main.c`, after
   `video_settings_resolve_native`), the Dreamcast's output size.
 - Movies are off unless `make MOVIES=1` (libav from `tools/build_libav.sh linux`).
@@ -96,7 +104,7 @@ renderer, and an offline asset converter.
   holds what each colour changes: textures, materials, vertex colours; the few
   paints with another shape are whole files, `<label>[_z<n>]_c<colour>.dcm`.
   `dc_car_load` applies one while the car loads. `make assets` makes them once
-  (slow; delete `pc/dc/car/.paints` to redo them). Don't run Flycast meanwhile:
+  (slow; raise `V_PAINT` to redo them). Don't run Flycast meanwhile:
   it slows down and scripted presses go astray.
 - `make dcsim` (after `make dc`): the Dreamcast's own code as a 32-bit Linux
   program on a simulated heap and VRAM, after iortcw's DCSIM

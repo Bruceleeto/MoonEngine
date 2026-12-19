@@ -1,16 +1,15 @@
 /*
- * make assets: the disc image written out as a folder the game runs from.
+ * make assets: the disc's files that the Dreamcast build reads as they are.
  *
  *   gt4_extract <disc.iso> <out dir>
  *
- *   <out>/vol     every file in GT4.VOL (inflated), one host file each
- *   <out>/movies  every file in GT4L1.VOL, the second layer's movie volume
- *   <out>/root    the disc's other ISO 9660 files (CORE.GT4, SYSTEM.CNF,
- *                 IRX/...), the two volumes left out
+ *   <out>/vol     files of GT4.VOL (inflated), one host file each
+ *   <out>/root    the disc's other ISO 9660 files that are read
  *
- * The disc image is only read. Mods are not applied (gt4_vol_read_disc).
- * Later conversion steps (PVR textures, ADPCM, ...) read from and write to
- * the same folder.
+ * What gt4_dcmesh converts it takes from the disc image itself, so those
+ * originals are never written out; nor are those nothing can use yet. Both
+ * are in left_out[] below. The disc image is only read. Mods are not applied
+ * (gt4_vol_read_disc).
  */
 #include "vol.h"
 
@@ -48,12 +47,81 @@ static int write_file(const char *path, const void *data, size_t n)
     return ok;
 }
 
+/* ---- what stays on the disc image ---------------------------------------- */
+
+static struct {
+    const char *path, *end; /* a path's start, and its end if only such files */
+    const char *todo;       /* still to be converted: what it is */
+    unsigned long long bytes;
+} left_out[] = {
+    /* converted: see gt4_dcmesh.c */
+    {"/car/", "", NULL, 0}, /* but see driver_only() */
+    {"/piece/", ".img", NULL, 0},
+    /* TO DO: the Dreamcast has no use for these until they are converted too.
+       When one is, its converter reads it from the disc image as well. */
+    {"/bgm/", "", "music, to ADPCM", 0},
+    {"/narration/", "", "voices, to ADPCM", 0},
+    {"/sound/", "", "engine and effect sounds, to ADPCM", 0},
+    {"/wheel/", "", "fitted wheels", 0},
+};
+static unsigned long long movie_bytes;
+
+static int stays_on_disc(const char *path, uint32_t size)
+{
+    size_t n = strlen(path);
+    if (!strcmp(path, "/bgm/us/ads.inf")) /* the list of the music, for the menus */
+        return 0;
+    /* tracks: <name> is converted, <name>.ad and bestline/ are read */
+    if (!strncmp(path, "/crs/", 5) && !strchr(path + 5, '/'))
+        return n < 3 || strcmp(path + n - 3, ".ad");
+    for (size_t i = 0; i < sizeof left_out / sizeof *left_out; i++) {
+        size_t e = strlen(left_out[i].end);
+        if (!strncmp(path, left_out[i].path, strlen(left_out[i].path)) && n >= e &&
+            !strcmp(path + n - e, left_out[i].end)) {
+            left_out[i].bytes += size;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static uint32_t le32(const uint8_t *p)
+{
+    return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/* A car without its models: the CAR4 header, its info block and where the
+   driver sits (gt4_driver_car_read), which places the licence tests' scene
+   (car_model_race_driver). 0: not such a file. */
+static size_t driver_only(const uint8_t *d, size_t n, uint8_t out[0x180])
+{
+    enum { HEAD = 0x40, INFO = 0x54, GEOMETRY = 0xc4, AT = HEAD + INFO };
+    if (n < HEAD || memcmp(d, "CAR4", 4))
+        return 0;
+    size_t info = le32(d + 16);
+    if (!info || info > n || n - info < INFO)
+        return 0;
+    size_t g = le32(d + info + 0x50), len = g && g < n ? n - g : 0;
+    if (len > GEOMETRY)
+        len = GEOMETRY;
+    memset(out, 0, 0x180);
+    memcpy(out, "CAR4", 4);
+    out[16] = HEAD;
+    memcpy(out + HEAD, d + info, INFO);
+    memset(out + HEAD + 0x50, 0, 4);
+    if (len)
+        out[HEAD + 0x50] = AT;
+    memcpy(out + AT, d + g, len);
+    return AT + len;
+}
+
 /* ---- a volume, walked with gt4_vol_list ---------------------------------- */
 
 typedef struct {
     gt4_vol *vol;
-    const char *out; /* <out>/vol or <out>/movies */
+    const char *out; /* <out>/vol; NULL: count the bytes */
     char dir[1024];  /* volume path of the directory being listed */
+    char made[1400];
 } walk;
 
 static void walk_dir(walk *w);
@@ -65,21 +133,38 @@ static void on_entry(void *user, const char *name, int is_dir, uint32_t size)
     snprintf(path, sizeof path, "%s/%s", strcmp(w->dir, "/") ? w->dir : "", name);
     snprintf(host, sizeof host, "%s%s", w->out, path);
     if (is_dir) {
-        if (!make_dirs(host)) {
-            fprintf(stderr, "extract: cannot make %s\n", host);
-            failures++;
-            return;
-        }
         walk sub = *w;
         snprintf(sub.dir, sizeof sub.dir, "%s", path);
         walk_dir(&sub);
         return;
     }
+    if (!w->out) { /* only counted */
+        movie_bytes += size;
+        return;
+    }
+    int driver = !strncmp(path, "/car/lod/", 9) || !strncmp(path, "/car/open/", 10);
+    if (!driver && stays_on_disc(path, size))
+        return;
     size_t n = 0;
-    uint8_t *data = gt4_vol_read_disc(w->vol, path, &n);
+    uint8_t *data = gt4_vol_read_disc(w->vol, path, &n), small[0x180];
+    if (driver && data) {
+        n = driver_only(data, n, small);
+        if (!n) { /* not a car */
+            free(data);
+            return;
+        }
+        memcpy(data, small, n); /* a CAR4 is longer than this */
+    }
     if (!data && size) {
         fprintf(stderr, "extract: cannot read %s\n", path);
         failures++;
+        return;
+    }
+    snprintf(w->made, sizeof w->made, "%s%s", w->out, strcmp(w->dir, "/") ? w->dir : "");
+    if (!make_dirs(w->made)) {
+        fprintf(stderr, "extract: cannot make %s\n", w->made);
+        failures++;
+        free(data);
         return;
     }
     if (!write_file(host, data ? data : (const uint8_t *)"", data ? n : 0))
@@ -96,21 +181,13 @@ static void walk_dir(walk *w)
     gt4_vol_list(w->vol, w->dir, on_entry, w);
 }
 
-static int extract_volume(gt4_vol *vol, const char *out)
+static void extract_volume(gt4_vol *vol, const char *out)
 {
-    walk w = {vol, out, "/"};
-    if (!make_dirs(out))
-        return 0;
+    walk w = {vol, out, "/", ""};
     walk_dir(&w);
-    return 1;
 }
 
 /* ---- the ISO 9660 tree (first layer), the volumes left out --------------- */
-
-static uint32_t le32(const uint8_t *p)
-{
-    return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
-}
 
 static void iso_dir(FILE *iso, uint32_t lba, uint32_t length, const char *host)
 {
@@ -143,13 +220,10 @@ static void iso_dir(FILE *iso, uint32_t lba, uint32_t length, const char *host)
         name[n] = 0;
         char path[1400];
         snprintf(path, sizeof path, "%s/%s", host, name);
-        if (flags & 2) {
-            if (make_dirs(path))
-                iso_dir(iso, at, size, path);
+        /* the PS2's drivers and printers are in the folders; the volumes are
+           vol/ and the movies; CORE.GT4 is CORE.BIN (gt4_dcmesh --core) */
+        if (flags & 2 || (strcmp(name, "SYSTEM.CNF") && strcmp(name, "SCUS_973.28")))
             continue;
-        }
-        if (!strcmp(name, "GT4.VOL") || !strcmp(name, "GT4L1.VOL"))
-            continue; /* unpacked into vol/ and movies/ */
         uint8_t *data = malloc(size ? size : 1);
         if (!data || fseeko(iso, (off_t)at * 2048, SEEK_SET) ||
             fread(data, 1, size, iso) != size || !write_file(path, data, size)) {
@@ -201,9 +275,7 @@ int main(int argc, char **argv)
 
     gt4_vol *movies = gt4_vol_open_movies(disc, &err);
     if (movies) {
-        snprintf(dir, sizeof dir, "%s/movies", out);
-        fprintf(stderr, "extract: GT4L1.VOL (%zu entries) -> %s\n", gt4_vol_count(movies), dir);
-        extract_volume(movies, dir);
+        extract_volume(movies, NULL);
         gt4_vol_close(movies);
     } else {
         fprintf(stderr, "extract: no movie volume (%s)\n", err ? err : "?");
@@ -218,5 +290,10 @@ int main(int argc, char **argv)
 
     fprintf(stderr, "extract: %llu files, %.1f MB, %d failures\n", files, bytes / 1048576.0,
             failures);
+    printf("Left on the disc image, STILL TO CONVERT for the Dreamcast:\n");
+    printf("  %5.0f MB  movies\n", movie_bytes / 1048576.0);
+    for (size_t i = 0; i < sizeof left_out / sizeof *left_out; i++)
+        if (left_out[i].todo)
+            printf("  %5.0f MB  %s\n", left_out[i].bytes / 1048576.0, left_out[i].todo);
     return failures ? 1 : 0;
 }

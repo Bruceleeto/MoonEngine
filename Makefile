@@ -23,8 +23,9 @@
 #   DISC=<iso>         disc image for `make run` (default: the .iso in disc/)
 #   V=1                show full command lines
 #
-#   make assets        unpack the disc image into pc/ (git-ignored); the game
-#                      and `make run` then use pc/ instead of the .iso
+#   make assets        everything the Dreamcast build reads, converted from the
+#                      disc image into pc/ (git-ignored); says what is still
+#                      to be converted, and checks the result against the disc
 #   make dcsim         the Dreamcast build as a Linux program on a simulated
 #                      heap and VRAM, drawing nothing (src/platform/dcsim)
 #   make bench         headless physics timing (6-car race on Tsukuba)
@@ -348,9 +349,9 @@ $(BENCH): $(OBJ)/tools/physics_step_cost.o $(BENCH_LIB)
 
 DISC ?= $(shell ls disc/*.iso 2>/dev/null | head -n 1)
 
-# make assets: the disc image (disc/, never modified) unpacked into pc/
-# (git-ignored): pc/vol, pc/movies, pc/root. The game runs from that folder;
-# later conversion steps write there too.
+# make assets: from the disc image (disc/, never modified) into pc/
+# (git-ignored): pc/dc converted, pc/vol and pc/root as on the disc. The
+# Dreamcast build reads that folder, the PC's game the disc image.
 PC ?= pc
 
 # the player's folders: dcload cannot make them
@@ -363,15 +364,36 @@ $(EXTRACT): $(OBJ)/tools/assets/gt4_extract.o $(BENCH_LIB)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) -o $@ $< $(BENCH_LIB) -lm -pthread
 
-assets: $(PC)/.extracted
-$(PC)/.extracted: | $(EXTRACT) # not again for every change to the code
-	$(if $(DISC),,$(error no disc image: put the .iso in disc/ or pass DISC=<iso>))
-	$(EXTRACT) "$(DISC)" $(PC)
-	@touch $@
+# Everything comes straight from the disc image; what is converted is not
+# unpacked first, and gt4_extract names what has still to be converted.
+# V_* are the versions of what is made: raise one when its converter's output
+# changes, and make assets makes that kind again, here and in everyone's pc/.
+V_FILES := 2
+V_CRS := 1
+V_CAR := 1
+V_PAINT := 1
+V_UI := 1
+V_MENU := 1
+V_CORE := 1
+NEED_DISC = $(if $(DISC),,$(error no disc image: put the .iso in disc/ or pass DISC=<iso>))
+MADE := $(PC)/.made
+DONE_FILES := $(MADE)/files-$(V_FILES)
+DONE_CORE := $(MADE)/core-$(V_CORE)-$(V_FILES)
+DONE_CRS := $(MADE)/crs-$(V_CRS)
+DONE_CAR := $(MADE)/car-$(V_CAR)
+DONE_PAINT := $(MADE)/paint-$(V_PAINT)-$(V_CAR)
+DONE_UI := $(MADE)/ui-$(V_UI)
+DONE_MENU := $(MADE)/menu-$(V_MENU)
+done = @mkdir -p $(MADE) && rm -f $(MADE)/$(1)-* && touch $@
 
-# Courses converted for the Dreamcast renderer: pc/dc/crs/<course>.dcm
-# (strips, groups, twiddled textures; src/platform/dc/dcm.h).
-# All of the disc's unless named: make assets DC_COURSES="tsukuba route5"
+$(DONE_FILES): | $(EXTRACT)
+	$(NEED_DISC)
+	rm -rf $(PC)/vol $(PC)/movies $(PC)/root $(PC)/.extracted
+	$(EXTRACT) "$(DISC)" $(PC)
+	$(call done,files)
+
+# Courses for the Dreamcast renderer: pc/dc/crs/<course>.dcm (strips, groups,
+# twiddled textures; src/platform/dc/dcm.h). One again: make assets DC_COURSES=tsukuba
 DC_COURSES ?= all
 DC_TEX_MAX ?= 256
 DC_TEX_CAR ?= 256
@@ -379,44 +401,59 @@ DCMESH := $(BUILD)/gt4_dcmesh
 $(DCMESH): $(OBJ)/tools/assets/gt4_dcmesh.o $(OBJ)/src/platform/sdl/car_model.o $(BENCH_LIB)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) -o $@ $(filter %.o,$^) $(BENCH_LIB) -lm -pthread
-assets: $(if $(filter all,$(DC_COURSES)),$(PC)/dc/crs/.all,$(DC_COURSES:%=$(PC)/dc/crs/%.dcm)) $(PC)/dc/car/.all $(PC)/dc/car/.paints $(PC)/dc/menu/studio3.dcm $(PC)/root/CORE.BIN $(PC)/root/CORE.TAB $(PC)/dc/ui/.done
+ifeq ($(DC_COURSES),all)
+# then everything against the disc, and the textures' working copies go
+assets: $(DONE_FILES) $(DONE_CORE) $(DONE_CRS) $(DONE_CAR) $(DONE_PAINT) $(DONE_UI) $(DONE_MENU)
+	$(NEED_DISC)
+	$(DCMESH) "$(DISC)" --check $(PC)/dc
+	@rm -rf $(PC)/dc/tex
+	@du -sh $(PC) | sed 's/^/assets: all made, /'
+else
+assets: $(DC_COURSES:%=course-%)
+endif
+course-%: $(DCMESH)
+	$(NEED_DISC)
+	@mkdir -p $(PC)/dc/crs
+	$(DCMESH) "$(DISC)" $* $(PC)/dc/crs/$*.dcm $(DC_TEX_MAX)
 # the menus' images as PVR textures, in copies of their packages
-$(PC)/dc/ui/.done: $(PC)/.extracted | $(DCMESH)
-	@mkdir -p $(@D)
-	$(DCMESH) $(PC) --ui $(@D)
-	@touch $@
-# CORE.GT4 unpacked: guest_ram.c reads it page by page instead of keeping 6 MB
-$(PC)/root/CORE.BIN: $(PC)/.extracted | $(DCMESH)
-	$(DCMESH) $(PC) --core $@
-# its tables, for the loaders that unpack it all to copy a few (vol.h)
-$(PC)/root/CORE.TAB: $(PC)/.extracted | $(DCMESH)
-	$(DCMESH) $(PC) --tables $@
-# every car, by day, dusk and night: pc/dc/car/<label>[_z1|_z2].dcm (~4 minutes;
-# not again when the converter is rebuilt: remove .all for that)
-$(PC)/dc/car/.all: $(PC)/.extracted | $(DCMESH)
-	@mkdir -p $(@D)
-	$(DCMESH) $(PC) --car all $(@D) $(DC_TEX_CAR)
-	@touch $@
+$(DONE_UI): | $(DCMESH)
+	$(NEED_DISC)
+	@rm -rf $(PC)/dc/ui && mkdir -p $(PC)/dc/ui
+	$(DCMESH) "$(DISC)" --ui $(PC)/dc/ui
+	$(call done,ui)
+# CORE.GT4 unpacked: guest_ram.c reads it page by page instead of keeping 6 MB;
+# and its tables, for the loaders that unpack it all to copy a few (vol.h)
+$(DONE_CORE): $(DONE_FILES) | $(DCMESH)
+	$(DCMESH) "$(DISC)" --core $(PC)/root/CORE.BIN
+	$(DCMESH) "$(DISC)" --tables $(PC)/root/CORE.TAB
+	$(call done,core)
+# every car, by day, dusk and night: pc/dc/car/<label>[_z1|_z2].dcm
+$(DONE_CAR): | $(DCMESH)
+	$(NEED_DISC)
+	@rm -rf $(PC)/dc/car && mkdir -p $(PC)/dc/car
+	$(DCMESH) "$(DISC)" --car all $(PC)/dc/car $(DC_TEX_CAR)
+	$(call done,car)
 # their other paints: pc/dc/car/<label>.pnt
-$(PC)/dc/car/.paints: $(PC)/dc/car/.all | $(DCMESH)
-	$(DCMESH) $(PC) --paint all $(@D) $(DC_TEX_CAR)
-	@touch $@
+$(DONE_PAINT): $(DONE_CAR) | $(DCMESH)
+	$(DCMESH) "$(DISC)" --paint all $(PC)/dc/car $(DC_TEX_CAR)
+	$(call done,paint)
 # the menus' car showroom: pc/dc/menu/studio<n>.dcm
-$(PC)/dc/menu/studio3.dcm: $(PC)/.extracted | $(DCMESH)
-	@mkdir -p $(@D)
-	$(DCMESH) $(PC) --studio $(@D)
-# every race course, four at a time
-$(PC)/dc/crs/.all: $(PC)/.extracted | $(DCMESH)
-	@mkdir -p $(@D)
-	cd $(PC)/vol/crs && ls -p | grep -v '/$$' | grep -v '\.ad$$' | \
-	  (cd $(CURDIR) && xargs -P 4 -I{} sh -c '$(DCMESH) $(PC) {} $(@D)/{}.dcm $(DC_TEX_MAX) 2>/dev/null || echo "dcmesh: course {} not converted"')
-	@touch $@
-$(PC)/dc/crs/%.dcm: $(DCMESH) $(PC)/.extracted
-	@mkdir -p $(@D)
-	$(DCMESH) $(PC) $* $@ $(DC_TEX_MAX)
+$(DONE_MENU): | $(DCMESH)
+	$(NEED_DISC)
+	@mkdir -p $(PC)/dc/menu
+	$(DCMESH) "$(DISC)" --studio $(PC)/dc/menu
+	$(call done,menu)
+# every race course, four at a time; one that fails stops it here
+$(DONE_CRS): | $(DCMESH)
+	$(NEED_DISC)
+	@rm -rf $(PC)/dc/crs && mkdir -p $(PC)/dc/crs
+	$(DCMESH) "$(DISC)" --courses > $(PC)/dc/crs/.list
+	xargs -a $(PC)/dc/crs/.list -P 4 -I{} sh -c '$(DCMESH) "$$0" {} $(PC)/dc/crs/{}.dcm $(DC_TEX_MAX) 2>$(PC)/dc/crs/{}.log && rm $(PC)/dc/crs/{}.log || { echo "course {} NOT converted: $(PC)/dc/crs/{}.log"; exit 1; }' "$(DISC)"
+	@rm $(PC)/dc/crs/.list
+	$(call done,crs)
 
-# The extracted folder when there is one, else the disc image.
-GAME_DATA = $(if $(wildcard $(PC)/.extracted),$(PC),$(DISC))
+# The PC's game runs from the disc image: pc/ has only what the Dreamcast reads.
+GAME_DATA = $(DISC)
 run: $(EXE)
 	$(EXE) "$(GAME_DATA)"
 
