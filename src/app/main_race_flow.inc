@@ -278,6 +278,10 @@ static int poll_race_loading(app_race_flow *flow, double *elapsed)
 {
     if ((*flow->driving) == 1 && (!loading_screen_active() || loading_screen_ready())) {
         int ready = race_game_poll(flow->game);
+        static int rested; /* the menu behind the loading screen has read its tables again */
+        if (!ready && !rested)
+            menus_rest(flow->cache);
+        rested = !ready;
         if (ready > 0) {
             if ((*flow->race_start_pending)) {
                 (*flow->driving) = 2;

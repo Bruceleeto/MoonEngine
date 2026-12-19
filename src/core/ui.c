@@ -1219,6 +1219,11 @@ int ui_option_count(const ui_widget *w)
    Up to 4x the atlas, 2048 texels at most. */
 static plat_texture *glyph_texture(ui_project *p, const tex1_image *a)
 {
+#ifdef MOON_DC
+    (void)p;
+    gt4_glyph_plain(a->rgba, a->width, a->height);
+    return plat_texture_create(a->width, a->height, a->rgba);
+#else
     SWP_LOAD_BEGIN("glyph-sdf");
     int big = a->width > a->height ? a->width : a->height, k = big > 0 ? 2048 / big : 1, w = 0,
         h = 0;
@@ -1236,6 +1241,7 @@ static plat_texture *glyph_texture(ui_project *p, const tex1_image *a)
     free(sdf);
     SWP_LOAD_END();
     return t;
+#endif
 }
 
 static ui_font *font(ui_project *p, const char *name)

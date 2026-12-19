@@ -1100,6 +1100,10 @@ typedef struct {
 
 static plat_texture *glyph_texture(const tex1_image *a)
 {
+#ifdef MOON_DC
+    gt4_glyph_plain(a->rgba, a->width, a->height);
+    return plat_texture_create(a->width, a->height, a->rgba);
+#else
     int big = a->width > a->height ? a->width : a->height, k = big > 0 ? 2048 / big : 1, w = 0,
         h = 0;
     uint8_t *sdf;
@@ -1114,6 +1118,7 @@ static plat_texture *glyph_texture(const tex1_image *a)
     t = plat_texture_create(w, h, sdf);
     free(sdf);
     return t;
+#endif
 }
 
 /* a font as the movie names it ("hb_24#0*125,125"): #1 the ink alone,

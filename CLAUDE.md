@@ -268,9 +268,19 @@ speed, and audio last.
   tables and every spec table (`gt4_spec_tables_rest`) before a course loads and
   as driving starts; they load again when asked for (a pit stop, the menus).
   The script VM's `ah_gc` waits for 20000 objects: use `ah_collect` to free now.
+  Loading peaks matter as much: started directly at 16 MB, Tsukuba failed on a HUD
+  font (1.5 MB to decode); now 0.3 over what driving needs, and it runs in Flycast
+  at 16 MB (`-config config:Dreamcast.RamMod32MB=no`). `DCSIM_PEAK=<KB>` writes a
+  heap file the first time the simulator's heap is that full; `DCSIM_MEGS=16`.
   Still over 16: the menus themselves, 13.9 MB of heap at most before a race.
   The target is a GDEMU, about 3 MB/s (the user): no stutter while driving, loads
   in the background.
+- Real Dreamcast (first tries 2026-12-19, dcload-ip, BBA): it stood still after
+  "touch overlay", where `pc/vol` was walked: 3 questions to the PC for each of 5319
+  files. Now `pc/vol.lst` (`tools/assets/file_list.py`, written by `make dc` and
+  `make assets`) is read instead; the console says `files: 5488 in /pc/vol`.
+  Whether that was all of it is not known yet. No misaligned accesses: the
+  simulator built with `-fsanitize=alignment`, startup, menus and races.
 - `tools/dc_race_sweep.sh` now and then reports a course BAD, exit 124, stuck in
   the arcade's SettingPopup (a scripted press goes astray, old builds too): run
   that course again.

@@ -18,4 +18,8 @@ uint8_t *gt4_glyph_sdf(const uint8_t *rgba, int w, int h, int scale, int *out_w,
 uint8_t *gt4_glyph_sdf_presented(const uint8_t *rgba, int w, int h, int scale, int *out_w,
                                  int *out_h, void (*progress)(void *), void *user);
 
+/* Dreamcast, no glyph shader: the atlas itself becomes white with the letters'
+   coverage as alpha. Harmless twice. */
+void gt4_glyph_plain(uint8_t *rgba, int w, int h);
+
 #endif

@@ -32,6 +32,8 @@ void gt4_font_free(gt4_font *font);
 /* The atlases' pixels are in textures now: on the Dreamcast they leave RAM
    (their sizes stay). */
 void gt4_font_uploaded(gt4_font *font);
+/* The face without its pixels. 1, or 0 without memory. */
+int gt4_font_copy(gt4_font *to, const gt4_font *from);
 
 /* KNJI files (/font/*.kf): subfonts of 4-bit glyphs; +0x12 palettes of 16
    colours from +0x18, the first outlined and the second ink. 00491CB8: a code outside the subfont's

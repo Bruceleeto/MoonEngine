@@ -259,6 +259,10 @@ struct race_hud {
 
 static plat_texture *glyph_texture(const tex1_image *a)
 {
+#ifdef MOON_DC
+    gt4_glyph_plain(a->rgba, a->width, a->height);
+    return plat_texture_create(a->width, a->height, a->rgba);
+#else
     int big = a->width > a->height ? a->width : a->height, k = big > 0 ? 2048 / big : 1, w = 0,
         h = 0;
     uint8_t *sdf;
@@ -273,6 +277,7 @@ static plat_texture *glyph_texture(const tex1_image *a)
     t = plat_texture_create(w, h, sdf);
     free(sdf);
     return t;
+#endif
 }
 
 static hud_font *font(race_hud *h, const char *spec)
@@ -308,6 +313,18 @@ static hud_font *font(race_hud *h, const char *spec)
         }
         p += strcspn(p, "#*");
     }
+#ifdef MOON_DC
+    /* another style of a face already here: no second look at the file */
+    for (hud_font *prior = f->next; prior; prior = prior->next)
+        if (prior->ok && prior->ink && prior->outline && strcspn(prior->name, "#*") == n &&
+            !memcmp(prior->name, base, n) && gt4_font_copy(&f->face, &prior->face)) {
+            f->ink = prior->ink;
+            f->outline = prior->outline;
+            f->borrowed_textures = 1;
+            f->ok = 1;
+            return f;
+        }
+#endif
     SWP_LOAD_BEGIN(spec);
     {
         const char *const files[] = {"/font/race.fnt", "/font/system.fnt"};

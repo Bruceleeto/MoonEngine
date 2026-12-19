@@ -42,6 +42,32 @@ void gt4_font_uploaded(gt4_font *f)
 #endif
 }
 
+int gt4_font_copy(gt4_font *to, const gt4_font *from)
+{
+    gt4_font f = *from;
+    size_t glyphs = from->count * sizeof *f.glyphs, atlases = (size_t)from->natlases * sizeof *f.atlases,
+           contours = from->contours ? (size_t)from->count * from->contour_height * 2 : 0;
+    f.glyphs = malloc(glyphs + 1);
+    f.atlases = malloc(atlases + 1);
+    f.contours = contours ? malloc(contours) : NULL;
+    if (!f.glyphs || !f.atlases || (contours && !f.contours)) {
+        free(f.glyphs);
+        free(f.atlases);
+        free(f.contours);
+        return 0;
+    }
+    memcpy(f.glyphs, from->glyphs, glyphs);
+    memcpy(f.atlases, from->atlases, atlases);
+    if (contours)
+        memcpy(f.contours, from->contours, contours);
+    for (int i = 0; i < f.natlases; i++) {
+        f.atlases[i].rgba = f.atlases[i].native_alpha = NULL;
+        memset(f.atlases[i].mip_rgba, 0, sizeof f.atlases[i].mip_rgba);
+    }
+    *to = f;
+    return 1;
+}
+
 const gt4_glyph *gt4_font_glyph(const gt4_font *f, unsigned c)
 {
     return c >= f->first && c - f->first < f->count ? &f->glyphs[c - f->first] : NULL;
@@ -87,7 +113,11 @@ int gt4_font_decode(const uint8_t *d, size_t n, const char *name, gt4_font *out)
         uint32_t glyphs = u32(h + 4), tex = u32(d + textures + 4 * i);
         if (!span(n, glyphs, 20ull * f.count) || tex >= n)
             return -1;
+#ifdef MOON_DC
+        f.natlases = tex1_decode_rgba(d + tex, n - tex, &f.atlases);
+#else
         f.natlases = tex1_decode(d + tex, n - tex, &f.atlases);
+#endif
         if (f.natlases <= 0)
             goto fail;
         f.glyphs = calloc(f.count, sizeof *f.glyphs);

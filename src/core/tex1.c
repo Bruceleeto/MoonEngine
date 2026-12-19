@@ -182,7 +182,7 @@ static void clut(const gs_memory *vram, uint32_t cbp, unsigned i, uint8_t out[4]
     out[3] = (uint8_t)(p[3] >= 0x80 ? 255 : p[3] * 2);
 }
 
-int tex1_decode(const uint8_t *d, size_t size, tex1_image **out)
+static int decode(const uint8_t *d, size_t size, tex1_image **out, int native)
 {
     if (size < 0x30 || memcmp(d, "Tex1", 4))
         return -1;
@@ -245,9 +245,9 @@ int tex1_decode(const uint8_t *d, size_t size, tex1_image **out)
             imgs[i].magnify = (uint8_t)((tex1 >> 5) & 1);
             imgs[i].minify = (uint8_t)((tex1 >> 6) & 7);
         }
-        imgs[i].native_alpha = malloc((size_t)w * h);
+        imgs[i].native_alpha = native ? malloc((size_t)w * h) : NULL;
         imgs[i].rgba = malloc((size_t)w * h * 4);
-        if (!imgs[i].rgba || !imgs[i].native_alpha)
+        if (!imgs[i].rgba || (native && !imgs[i].native_alpha))
             goto fail;
         uint8_t pal[256][4], palalpha[256];
         unsigned cpsm = (unsigned)((tex0 >> 51) & 15);
@@ -285,16 +285,19 @@ int tex1_decode(const uint8_t *d, size_t size, tex1_image **out)
                 if (psm == PSMT8) {
                     unsigned index = *gs_read(vram, addr8(tbp, tbw, x, y));
                     memcpy(o, pal[index], 4);
-                    imgs[i].native_alpha[y * w + x] = palalpha[index];
+                    if (native)
+                        imgs[i].native_alpha[y * w + x] = palalpha[index];
                 } else if (psm == PSMT4) {
                     unsigned sh;
                     uint32_t a = addr4(tbp, tbw, x, y, &sh);
                     unsigned index = (*gs_read(vram, a) >> sh) & 15;
                     memcpy(o, pal[index], 4);
-                    imgs[i].native_alpha[y * w + x] = palalpha[index];
+                    if (native)
+                        imgs[i].native_alpha[y * w + x] = palalpha[index];
                 } else if (psm == PSMCT32) {
                     const uint8_t *p = gs_read(vram, addr32(tbp, tbw, x, y));
-                    imgs[i].native_alpha[y * w + x] = p[3];
+                    if (native)
+                        imgs[i].native_alpha[y * w + x] = p[3];
                     o[0] = p[0];
                     o[1] = p[1];
                     o[2] = p[2];
@@ -304,7 +307,8 @@ int tex1_decode(const uint8_t *d, size_t size, tex1_image **out)
                        gives TEXA.TA0, taken as 0x80 (the course's spark
                        image, header +0x9C, drawn with TCC 0 anyway) */
                     const uint8_t *p = gs_read(vram, addr32(tbp, tbw, x, y));
-                    imgs[i].native_alpha[y * w + x] = 0x80;
+                    if (native)
+                        imgs[i].native_alpha[y * w + x] = 0x80;
                     o[0] = p[0];
                     o[1] = p[1];
                     o[2] = p[2];
@@ -364,6 +368,15 @@ fail:
     gs_free(vram);
     tex1_free(imgs, (int)ntex);
     return -1;
+}
+
+int tex1_decode(const uint8_t *d, size_t size, tex1_image **out)
+{
+    return decode(d, size, out, 1);
+}
+int tex1_decode_rgba(const uint8_t *d, size_t size, tex1_image **out)
+{
+    return decode(d, size, out, 0);
 }
 
 void tex1_free(tex1_image *images, int count)

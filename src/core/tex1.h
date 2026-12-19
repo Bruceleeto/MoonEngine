@@ -27,6 +27,8 @@ typedef struct {
 /* Decodes every texture in a Tex1 file. On success returns the number of
    images and sets *out (free with tex1_free). Returns -1 on bad data. */
 int tex1_decode(const uint8_t *data, size_t size, tex1_image **out);
+/* The same with native_alpha left NULL: a fifth less memory. */
+int tex1_decode_rgba(const uint8_t *data, size_t size, tex1_image **out);
 void tex1_free(tex1_image *images, int count);
 
 #endif /* MOON_TEX1_H */

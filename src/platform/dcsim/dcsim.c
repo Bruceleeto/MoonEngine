@@ -150,6 +150,7 @@ static int ours(const void *p)
     return arena && (const unsigned char *)p >= arena &&
            (const unsigned char *)p < arena + (mem_top - DCSIM_HEAP_START);
 }
+static void dump(void);
 static void *made(void *p, size_t n)
 {
     if (p) {
@@ -157,6 +158,12 @@ static void *made(void *p, size_t n)
         unsigned used = (unsigned)dl_mallinfo().uordblks;
         if (used > most)
             most = used;
+        /* DCSIM_PEAK=<KB>: who holds what, the first time the heap is that full */
+        static int told;
+        if (!told && used >> 10 >= (unsigned)env("DCSIM_PEAK", 1 << 20)) {
+            told = 1;
+            dump();
+        }
     }
     return p;
 }

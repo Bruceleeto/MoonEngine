@@ -272,7 +272,7 @@ gt4_race.elf: $(DC_RACE_OBJ)
 	$(Q)$(CC) $(OPT) -o $(BUILD)/$@ $^ $(LDLIBS)
 	$(Q)cp $(BUILD)/$@ $@
 
-gt4.elf: $(DC_ELF)
+gt4.elf: $(DC_ELF) file-list
 	$(Q)cp $< $@
 	@echo "  ELF    $@"
 
@@ -375,6 +375,11 @@ gt4.elf: | $(PC)/user/saves/replays
 $(PC)/user/saves/replays:
 	@mkdir -p $(PC)/user/saves/replays $(PC)/user/mods $(PC)/user/Music
 
+# what is in pc/vol, as one file: the console does not walk the folder itself
+.PHONY: file-list
+file-list:
+	$(Q)$(PYTHON) -I tools/assets/file_list.py $(PC)
+
 EXTRACT := $(BUILD)/gt4_extract
 $(EXTRACT): $(OBJ)/tools/assets/gt4_extract.o $(BENCH_LIB)
 	$(call say,LINK,$@)
@@ -425,6 +430,7 @@ assets: $(DONE_FILES) $(DONE_CORE) $(DONE_CRS) $(DONE_CAR) $(DONE_PAINT) $(DONE_
 	$(NEED_DISC)
 	$(DCMESH) "$(DISC)" --check $(PC)/dc
 	@rm -rf $(PC)/dc/tex
+	$(Q)$(PYTHON) -I tools/assets/file_list.py $(PC)
 	@du -sh $(PC) | sed 's/^/assets: all made, /'
 else
 assets: $(DC_COURSES:%=course-%)

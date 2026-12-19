@@ -360,6 +360,56 @@ static int scan_folder(gt4_vol *v, const char *dir, uint32_t parent, uint32_t *n
     return ok;
 }
 
+#ifdef MOON_DC
+/* The same from pc/vol.lst (tools/assets/file_list.py): one file to read, where
+   walking the folder is three questions to the PC for each of 5000 files. */
+static int scan_list(gt4_vol *v, uint32_t *next_node)
+{
+    enum { DEEP = 16 };
+    char path[1400];
+    uint32_t above[DEEP + 1] = {0}; /* the entry of the folder open at each depth */
+    size_t size = 0, first = v->n;
+    snprintf(path, sizeof path, "%s/vol.lst", v->source);
+    char *text = (char *)read_host_file(path, &size), *at = text, *end = text + size;
+    unsigned long lines = 0, n = 0;
+    int ok = text && size > 6 && end[-1] == '\n' && !memcmp(text, "files ", 6);
+    if (ok) {
+        lines = strtoul(text + 6, &at, 10);
+        vol_entry *e = lines < 65536 ? realloc(v->e, (first + lines) * sizeof *e) : NULL;
+        ok = e && *at++ == '\n';
+        if (e)
+            v->e = e, v->cap = first + lines;
+    }
+    for (; ok && at < end; n++) {
+        char *line = memchr(at, '\n', (size_t)(end - at)), *rest;
+        *line = 0;
+        unsigned long depth = strtoul(at, &rest, 10);
+        vol_entry e = {0};
+        ok = n < lines && depth < DEEP && *rest == ' ' && (!depth || above[depth]);
+        if (!ok)
+            break;
+        e.type = rest[1] == '-' ? 0 : 3;
+        if (e.type)
+            e.size = (uint32_t)strtoul(rest + 1, &rest, 10);
+        else
+            rest += 2;
+        e.page = above[depth];
+        e.parent = v->e[e.page].node;
+        e.node = e.type ? 0 : (*next_node)++;
+        ok = *rest == ' ' && (e.name = keep_name(v, rest + 1)) && add(v, &e);
+        if (!e.type)
+            above[depth + 1] = (uint32_t)v->n - 1;
+        at = line + 1;
+    }
+    free(text);
+    if (ok && n == lines)
+        return 1;
+    v->n = first;
+    *next_node = 2;
+    return 0;
+}
+#endif
+
 /* The open folder copies. Workers open them too. */
 static gt4_vol *folders;
 static char folders_lock;
@@ -411,7 +461,14 @@ static gt4_vol *scan_new_folder(const char *path, const char **err, int movies)
     root.name = keep_name(v, ".");
     uint32_t next_node = 2;
     if (!root.name || !add(v, &root) || !is_dir(dir) ||
+#ifdef MOON_DC
+        (!(!movies && scan_list(v, &next_node)) &&
+         (printf("files: no usable %s/vol.lst (make dc writes it), walking %s: slow on a console\n",
+                 path, dir),
+          !scan_folder(v, dir, 1, &next_node)))) {
+#else
         !scan_folder(v, dir, 1, &next_node)) {
+#endif
         *err = "not an extracted disc folder (run make assets)";
         free_volume(v);
         return NULL;
@@ -419,6 +476,9 @@ static gt4_vol *scan_new_folder(const char *path, const char **err, int movies)
     vol_entry *fit = realloc(v->e, v->n * sizeof *fit);
     if (fit)
         v->e = fit, v->cap = v->n;
+#ifdef MOON_DC
+    printf("files: %u in %s\n", (unsigned)v->n, dir);
+#endif
     return v;
 }
 
