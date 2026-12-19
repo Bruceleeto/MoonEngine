@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 typedef void *pvr_ptr_t;
-typedef struct { uint32_t cmd, mode1, mode2, mode3, d[4]; } pvr_poly_hdr_t;
+typedef struct __attribute__((aligned(32))) { uint32_t cmd, mode1, mode2, mode3, d[4]; } pvr_poly_hdr_t;
 typedef struct { uint32_t flags; float x, y, z, u, v; uint32_t argb, oargb; } pvr_vertex_t;
 typedef struct {
     int list_type;
@@ -62,8 +62,12 @@ static inline int pvr_list_begin(int l) { (void)l; return 0; }
 static inline int pvr_list_finish(void) { return 0; }
 int pvr_prim(const void *d, size_t n);
 static inline void pvr_txr_load(const void *s, pvr_ptr_t d, uint32_t n) { (void)s, (void)d, (void)n; }
+/* KOS writes a header with movca.l: off a 32-byte line, a real SH4 (not
+   Flycast) loses what else is in that line. */
+void dcsim_header_at(uintptr_t at);
 static inline void pvr_poly_compile(pvr_poly_hdr_t *h, const pvr_poly_cxt_t *c)
 {
+    dcsim_header_at((uintptr_t)h);
     *h = (pvr_poly_hdr_t){.cmd = 0x80000000u, .d = {(uint32_t)c->blend.src, (uint32_t)c->blend.dst, (uint32_t)c->list_type}};
 }
 static inline void pvr_poly_cxt_col(pvr_poly_cxt_t *c, int l) { *c = (pvr_poly_cxt_t){.list_type = l}; }

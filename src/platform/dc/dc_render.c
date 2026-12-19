@@ -537,7 +537,7 @@ static dc_course *load(const char *path, const paint_file *paint)
     if (h.vision_size && (!vision || !read_all(f, vision, h.vision_size)))
         goto fail;
     c->ntex = (int)h.ntex;
-    c->tex = calloc(h.ntex + 1, sizeof *c->tex);
+    c->tex = dc_calloc32(h.ntex + 1, sizeof *c->tex);
     uint8_t *dt = NULL;
     size_t dt_cap = 0;
     if (!c->tex)

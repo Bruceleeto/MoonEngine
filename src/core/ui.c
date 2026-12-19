@@ -78,7 +78,7 @@ struct ui_project {
     int nall, allcap;
     uint8_t *rtext_data;
     gt4_rtext rtext;
-    ui_font *fonts;
+    ui_font **fonts; /* each on its own: callers keep one while another loads */
     int nfonts;
     /* the KNJI file of codes from 0x300 and the glyphs drawn from it */
     uint8_t *kanji_data;
@@ -240,10 +240,11 @@ void ui_project_free(ui_project *p)
     }
     free(p->meshes);
     for (int i = 0; i < p->nfonts; i++) {
-        free(p->fonts[i].name);
-        plat_texture_destroy(p->fonts[i].tex);
-        plat_texture_destroy(p->fonts[i].outline);
-        gt4_font_free(&p->fonts[i].face);
+        free(p->fonts[i]->name);
+        plat_texture_destroy(p->fonts[i]->tex);
+        plat_texture_destroy(p->fonts[i]->outline);
+        gt4_font_free(&p->fonts[i]->face);
+        free(p->fonts[i]);
     }
     for (int i = 0; i < p->ncameras; i++) {
         free(p->cameras[i].path);
@@ -1253,14 +1254,16 @@ static ui_font *font(ui_project *p, const char *name)
                 ? "hn_14"
                 : "hm_16"; /* labomode: the replay list's date, course, car and size as PCSX2 shows them */
     for (int i = 0; i < p->nfonts; i++)
-        if (!strcmp(p->fonts[i].name, name))
-            return &p->fonts[i];
-    ui_font *grown = realloc(p->fonts, (size_t)(p->nfonts + 1) * sizeof *grown);
+        if (!strcmp(p->fonts[i]->name, name))
+            return p->fonts[i];
+    ui_font **grown = realloc(p->fonts, (size_t)(p->nfonts + 1) * sizeof *grown);
     if (!grown)
         return NULL;
     p->fonts = grown;
-    ui_font *f = &grown[p->nfonts++];
-    memset(f, 0, sizeof *f);
+    ui_font *f = calloc(1, sizeof *f);
+    if (!f)
+        return NULL;
+    grown[p->nfonts++] = f;
     f->name = strdup(name);
     SWP_LOAD_BEGIN(name);
     const char *paths[] = {"/font/system.fnt", "/font/menu.fnt", "/font/race.fnt"};

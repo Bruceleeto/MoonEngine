@@ -33,4 +33,15 @@ static inline int moon_dc_fesetround(int mode)
    race used 135 KB; the deepest calls known need about 200 (make dc STACK=1). */
 #define DC_STACK_BYTES (384 * 1024)
 
+/* calloc on a 32-byte line, for whatever holds a pvr_poly_hdr_t: KOS writes
+   those with movca.l, and off the line a real SH4 (not Flycast) loses the
+   fields beside them. free() takes it. */
+#include <malloc.h>
+#include <string.h>
+static inline void *dc_calloc32(size_t n, size_t size)
+{
+    void *p = memalign(32, n * size);
+    return p ? memset(p, 0, n * size) : NULL;
+}
+
 #endif

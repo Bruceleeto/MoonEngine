@@ -669,7 +669,7 @@ static void compile_both(plat_texture *t)
 plat_texture *plat_texture_create(int w, int h, const uint8_t *rgba)
 {
     plat_texture *t;
-    if (w <= 0 || h <= 0 || !ready || !(t = calloc(1, sizeof *t)))
+    if (w <= 0 || h <= 0 || !ready || !(t = dc_calloc32(1, sizeof *t)))
         return NULL;
     t->w = w;
     t->h = h;
@@ -716,7 +716,7 @@ plat_texture *plat_texture_create_packed(const uint8_t *data, size_t size, int *
     const uint8_t *dt = data + 16;
     size_t head = ((size_t)dt[9] + 1) * 32;
     memcpy(&word, dt + 16, 4);
-    plat_texture *t = head < size - 16 && ready ? calloc(1, sizeof *t) : NULL;
+    plat_texture *t = head < size - 16 && ready ? dc_calloc32(1, sizeof *t) : NULL;
     if (!t)
         return NULL;
     t->w = dims[0];
@@ -807,7 +807,7 @@ plat_texture *video_grab(plat_texture *t, float x, float y, float w, float h)
         t = NULL;
     }
     if (!t) {
-        if (!(t = calloc(1, sizeof *t)))
+        if (!(t = dc_calloc32(1, sizeof *t)))
             return NULL;
         t->w = tw;
         t->h = th;

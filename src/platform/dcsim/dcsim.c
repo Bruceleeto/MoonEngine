@@ -167,6 +167,12 @@ static void *made(void *p, size_t n)
     }
     return p;
 }
+/* DCSIM_SPOIL=1: what is freed turns to rubbish, so using it still shows */
+static void spoil(void *p)
+{
+    if (p && env("DCSIM_SPOIL", 0))
+        memset(p, 0xdd, dl_malloc_usable_size(p));
+}
 void *__wrap_malloc(size_t n)
 {
     pthread_mutex_lock(&lock);
@@ -183,13 +189,30 @@ void *__wrap_calloc(size_t n, size_t k)
     pthread_mutex_unlock(&lock);
     return p;
 }
+void *__wrap_memalign(size_t line, size_t n)
+{
+    pthread_mutex_lock(&lock);
+    start();
+    void *p = made(dl_memalign(line, n), n);
+    pthread_mutex_unlock(&lock);
+    return p;
+}
 void *__wrap_realloc(void *old, size_t n)
 {
     if (old && !ours(old))
         return __real_realloc(old, n);
     pthread_mutex_lock(&lock);
     start();
-    void *p = dl_realloc(old, n);
+    void *p;
+    if (old && n && env("DCSIM_SPOIL", 0)) { /* always somewhere else */
+        size_t had = dl_malloc_usable_size(old);
+        if ((p = dl_malloc(n))) {
+            memcpy(p, old, had < n ? had : n);
+            spoil(old);
+            dl_free(old);
+        }
+    } else
+        p = dl_realloc(old, n);
     if (p || !n) {
         forget(old);
         made(p, n);
@@ -205,6 +228,7 @@ void __wrap_free(void *p)
     }
     pthread_mutex_lock(&lock);
     forget(p);
+    spoil(p);
     dl_free(p);
     pthread_mutex_unlock(&lock);
 }
@@ -222,6 +246,17 @@ struct mallinfo __wrap_mallinfo(void)
     out.uordblks = dl_mallinfo().uordblks;
     pthread_mutex_unlock(&lock);
     return out;
+}
+
+/* not inlined with the type in sight: the compiler would take it as aligned */
+void dcsim_header_at(uintptr_t at)
+{
+    if (at & 31) {
+        printf("DCSIM: a PVR header at %lx, not on 32 bytes: a real Dreamcast loses its neighbours\n",
+               (unsigned long)at);
+        fflush(stdout);
+        abort();
+    }
 }
 
 /* for the profiler (dc_prof.c) */

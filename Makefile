@@ -297,7 +297,7 @@ SIM_END = $(shell /opt/toolchains/dc/sh-elf/bin/sh-elf-nm gt4.elf | awk '$$3 == 
 SIM_FLAGS := -DMOON_DC -DMOON_DCSIM -DMOON_NO_CURL -Isrc/platform/dcsim/kos -Isrc/platform/dc \
   -include src/platform/dc/dc_compat.h
 comma := ,
-SIM_WRAP := $(patsubst %,-Wl$(comma)--wrap=%,malloc calloc realloc free strdup mallinfo fopen \
+SIM_WRAP := $(patsubst %,-Wl$(comma)--wrap=%,malloc calloc realloc memalign free strdup mallinfo fopen \
   opendir stat open access mkdir remove unlink rename)
 dcsim: $(SIM)/MoonEngine
 $(SIM)/MoonEngine: $(SIM_OBJ)

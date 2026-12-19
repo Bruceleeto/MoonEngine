@@ -281,6 +281,13 @@ speed, and audio last.
   `make assets`) is read instead; the console says `files: 5488 in /pc/vol`.
   That was it: it starts on the console now (the user). No misaligned accesses: the
   simulator built with `-fsanitize=alignment`, startup, menus and races.
+- Then it crashed loading a race (`evict`, a broken `next`): KOS writes a
+  `pvr_poly_hdr_t` with `movca.l`, and one not on a 32-byte line loses the fields
+  beside it on a real SH4, not in Flycast. Whatever holds one is allocated with
+  `dc_calloc32` (`dc_compat.h`), never calloc; the simulator aborts on one that is
+  not. Not tried on the console yet. `DCSIM_SPOIL=1` fills freed memory with
+  rubbish, to find what still uses it. A crash on the console:
+  `sh-elf-addr2line -f -i -p -e gt4.elf <PC> <PR>`, with the ELF that crashed.
 - `tools/dc_race_sweep.sh` now and then reports a course BAD, exit 124, stuck in
   the arcade's SettingPopup (a scripted press goes astray, old builds too): run
   that course again.
