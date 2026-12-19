@@ -257,12 +257,9 @@ struct race_hud {
     void *icon_user;
 };
 
+#ifndef MOON_DC
 static plat_texture *glyph_texture(const tex1_image *a)
 {
-#ifdef MOON_DC
-    gt4_glyph_plain(a->rgba, a->width, a->height);
-    return plat_texture_create(a->width, a->height, a->rgba);
-#else
     int big = a->width > a->height ? a->width : a->height, k = big > 0 ? 2048 / big : 1, w = 0,
         h = 0;
     uint8_t *sdf;
@@ -277,8 +274,8 @@ static plat_texture *glyph_texture(const tex1_image *a)
     t = plat_texture_create(w, h, sdf);
     free(sdf);
     return t;
-#endif
 }
+#endif
 
 static hud_font *font(race_hud *h, const char *spec)
 {
@@ -356,8 +353,17 @@ static hud_font *font(race_hud *h, const char *spec)
         }
     }
 #endif
+#ifdef MOON_DC
+    { /* the letters and their outlines in one texture */
+        tex1_image *in = &f->face.atlases[f->face.natlases > 1 ? 1 : 0], *out = &f->face.atlases[0];
+        gt4_glyph_plain(in->rgba, in->width, in->height);
+        gt4_glyph_plain(out->rgba, out->width, out->height);
+        plat_texture_create_pair(in->width, in->height, in->rgba, out->rgba, &f->ink, &f->outline);
+    }
+#else
     f->ink = glyph_texture(&f->face.atlases[f->face.natlases > 1 ? 1 : 0]);
     f->outline = glyph_texture(&f->face.atlases[0]);
+#endif
     gt4_font_uploaded(&f->face);
     SWP_LOAD_END();
     return f;

@@ -73,6 +73,99 @@ const gt4_glyph *gt4_font_glyph(const gt4_font *f, unsigned c)
     return c >= f->first && c - f->first < f->count ? &f->glyphs[c - f->first] : NULL;
 }
 
+#ifdef MOON_DC
+/* The letters the USA disc's text has (its rtext, names and descriptions were
+   searched), the accents such words may bring, and 127, the dash of a time not set. */
+static int wanted(unsigned c)
+{
+    static const uint8_t more[] = {0xa3, 0xa9, 0xab, 0xae, 0xb0, 0xb1, 0xb2, 0xb3, 0xb7, 0xbb, 0xbc, 0xbd, 0xbe,
+                                   0xc4, 0xc7, 0xc9, 0xd1, 0xd6, 0xd7, 0xdc, 0xdf, 0xe0, 0xe1, 0xe2, 0xe4, 0xe7,
+                                   0xe8, 0xe9, 0xea, 0xeb, 0xed, 0xee, 0xef, 0xf1, 0xf3, 0xf4, 0xf6, 0xfa, 0xfb, 0xfc};
+    return c <= 0x7f || c == 0x147 || (c < 0x100 && memchr(more, (int)c, sizeof more));
+}
+/* the others are drawn without their accent */
+static unsigned plain_letter(unsigned c)
+{
+    static const char of[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty"
+                             "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlLlLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
+    return c >= 0xc0 && c < 0x180 ? (unsigned char)of[c - 0xc0] : '?';
+}
+
+static int taller(const void *a, const void *b)
+{
+    const gt4_glyph *p = *(gt4_glyph *const *)a, *q = *(gt4_glyph *const *)b;
+    return p->h != q->h ? q->h - p->h : p->w != q->w ? q->w - p->w : p < q ? -1 : p > q;
+}
+
+/* A face with every European letter keeps those wanted() alone, packed again:
+   a quarter of the texture. As it was when there is no memory. */
+static void keep_wanted(gt4_font *f)
+{
+    if (f->count < 300 || f->first > '?')
+        return;
+    const int wide = f->atlases[0].width, gap = 1;
+    for (int i = 0; i < f->natlases; i++)
+        if (f->atlases[i].width != wide || f->atlases[i].height != f->atlases[0].height || !f->atlases[i].rgba)
+            return;
+    gt4_glyph **order = malloc(f->count * sizeof *order);
+    int *at = malloc(f->count * 2 * sizeof *at);
+    uint8_t *px[8] = {0};
+    int n = 0, x = gap, y = gap, row = 0, ok = order && at && f->natlases <= 8;
+    for (unsigned j = 0; ok && j < f->count; j++)
+        if (wanted(f->first + j) && f->glyphs[j].w > 0 && f->glyphs[j].h > 0)
+            order[n++] = &f->glyphs[j];
+    if (ok)
+        qsort(order, (size_t)n, sizeof *order, taller);
+    for (int i = 0; ok && i < n; i++) {
+        if (x + order[i]->w + gap > wide) {
+            x = gap;
+            y += row + gap;
+            row = 0;
+        }
+        at[i * 2] = x;
+        at[i * 2 + 1] = y;
+        x += order[i]->w + gap;
+        row = order[i]->h > row ? order[i]->h : row;
+    }
+    const int high = y + row + gap;
+    ok = ok && high < f->atlases[0].height;
+    for (int a = 0; ok && a < f->natlases; a++)
+        ok = (px[a] = calloc((size_t)wide * high, 4)) != NULL;
+    if (!ok) {
+        for (int a = 0; a < 8; a++)
+            free(px[a]);
+        free(order);
+        free(at);
+        return;
+    }
+    for (int a = 0; a < f->natlases; a++) {
+        for (int i = 0; i < n; i++)
+            for (int r = 0; r < order[i]->h; r++)
+                memcpy(px[a] + ((size_t)(at[i * 2 + 1] + r) * wide + at[i * 2]) * 4,
+                       f->atlases[a].rgba + ((size_t)(order[i]->v + r) * wide + order[i]->u) * 4,
+                       (size_t)order[i]->w * 4);
+        free(f->atlases[a].rgba);
+        f->atlases[a].rgba = px[a];
+        f->atlases[a].height = f->atlases[a].tex_h = high;
+    }
+    for (int i = 0; i < n; i++) {
+        order[i]->u = at[i * 2];
+        order[i]->v = at[i * 2 + 1];
+    }
+    for (unsigned j = 0; j < f->count; j++) {
+        unsigned as = plain_letter(f->first + j) - f->first;
+        if (wanted(f->first + j) || as >= f->count)
+            continue;
+        f->glyphs[j] = f->glyphs[as];
+        if (f->contours)
+            memcpy(f->contours + (size_t)j * 2 * f->contour_height, f->contours + (size_t)as * 2 * f->contour_height,
+                   2 * f->contour_height);
+    }
+    free(order);
+    free(at);
+}
+#endif
+
 int gt4_font_decode(const uint8_t *d, size_t n, const char *name, gt4_font *out)
 {
     gt4_font f = {0};
@@ -156,6 +249,9 @@ int gt4_font_decode(const uint8_t *d, size_t n, const char *name, gt4_font *out)
         }
         if (f.first <= 32 && 32 - f.first < f.count)
             f.space_advance = (unsigned)f.glyphs[32 - f.first].advance;
+#ifdef MOON_DC
+        keep_wanted(&f);
+#endif
         *out = f;
         return 1;
     }

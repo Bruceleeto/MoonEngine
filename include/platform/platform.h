@@ -94,6 +94,10 @@ void dc_video_page(const char *name);
 /* A menu image converted by make assets (gt4_dcmesh.c, --ui); NULL if it is
    not one. The image's size goes to w and h. */
 plat_texture *plat_texture_create_packed(const uint8_t *data, size_t size, int *w, int *h);
+/* Two images of one size and few colours, a font's letters and their outlines, in
+   one texture where that can be; each is destroyed by itself. */
+void plat_texture_create_pair(int w, int h, const uint8_t *a, const uint8_t *b, plat_texture **ta,
+                              plat_texture **tb);
 #endif
 /* Textured quad (t may be NULL for a solid colour). uv in 0..1 of the texture.
    color multiplies the texture, RGBA 0..255. Alpha-blended. */

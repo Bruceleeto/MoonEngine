@@ -498,8 +498,9 @@ static void drop_bank(plat_texture *t)
     t->bank = 0;
 }
 
-/* upload() with 4-bit texels, the even one of a pair in the low half. */
-static int upload_pal(plat_texture *t, const uint8_t *rgba)
+/* upload() with 4-bit texels, the even one of a pair in the low half: the place
+   of the image's colour in the bank, or texel itself where there is no rgba. */
+static int upload_pal(plat_texture *t, const uint8_t *rgba, const uint8_t *texel)
 {
     uint8_t *out = calloc(1, t->bytes);
     if (!out)
@@ -511,14 +512,17 @@ static int upload_pal(plat_texture *t, const uint8_t *rgba)
     int rows = t->h < t->th ? t->h + 1 : t->th, cols = t->w < t->tw ? t->w + 1 : t->tw;
     for (int y = 0; y < rows; y++) {
         int sy = t->h <= t->th ? (y < t->h ? y : t->h - 1) : y * t->h / t->th;
-        const uint8_t *row = rgba + (size_t)sy * t->w * 4;
         unsigned yb = spread((unsigned)y & (small - 1)), far_y = (unsigned)y >> bits;
         for (int x = 0; x < cols; x++) {
-            const uint8_t *p = row + (t->w <= t->tw ? (x < t->w ? x : t->w - 1) : x * t->w / t->tw) * 4;
-            uint32_t v = (uint32_t)p[3] << 24 | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
-            if (c[k] != v)
-                for (k = 0; k < 15 && c[k] != v;)
-                    k++;
+            size_t from = (size_t)sy * t->w + (t->w <= t->tw ? (x < t->w ? x : t->w - 1) : x * t->w / t->tw);
+            if (rgba) {
+                const uint8_t *p = rgba + from * 4;
+                uint32_t v = (uint32_t)p[3] << 24 | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+                if (c[k] != v)
+                    for (k = 0; k < 15 && c[k] != v;)
+                        k++;
+            } else
+                k = texel[from];
             unsigned at = (((unsigned)x >> bits) + far_y) << (2 * bits) |
                           spread((unsigned)x & (small - 1)) << 1 | yb;
             out[at >> 1] |= (uint8_t)(k << ((at & 1) * 4));
@@ -581,7 +585,7 @@ static void release(plat_texture *t)
 static int share(plat_texture *t)
 {
     for (plat_texture *o = live; o; o = o->next)
-        if (o->bank == t->bank && o->hash == t->hash && o->w == t->w && o->h == t->h) {
+        if (o->bank && o->hash == t->hash && o->w == t->w && o->h == t->h) {
             t->tw = o->tw;
             t->th = o->th;
             t->used = frames_presented;
@@ -699,7 +703,7 @@ plat_texture *plat_texture_create(int w, int h, const uint8_t *rgba)
             return t;
         }
         if (place(t)) {
-            if (upload_pal(t, rgba)) {
+            if (upload_pal(t, rgba, NULL)) {
                 compile_both(t);
                 return t;
             }
@@ -715,6 +719,60 @@ plat_texture *plat_texture_create(int w, int h, const uint8_t *rgba)
         upload(t, rgba);
     compile_both(t);
     return t;
+}
+
+/* Two images of one size drawn over each other, a font's letters and their
+   outlines: where they have at most 16 pairs of colours between them, one 4-bit
+   texture seen through two palettes. Else two textures. */
+void plat_texture_create_pair(int w, int h, const uint8_t *a, const uint8_t *b, plat_texture **ta, plat_texture **tb)
+{
+    uint32_t c[2][16] = {{0}};
+    uint8_t *texel = ready && a && b && w > 0 && h > 0 && w <= 1024 && h <= 1024 ? malloc((size_t)w * h) : NULL;
+    plat_texture *t[2] = {NULL, NULL};
+    int used = 0, k = 0, ok = texel != NULL;
+    uint64_t hash = 1469598103934665603ull ^ 2; /* FNV-1a; not what create() makes of the same bytes */
+    for (int i = 0; ok && i < w * h; i++) {
+        const uint8_t *p = a + i * 4, *q = b + i * 4;
+        uint32_t v = (uint32_t)p[3] << 24 | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+        uint32_t o = (uint32_t)q[3] << 24 | (uint32_t)q[0] << 16 | (uint32_t)q[1] << 8 | q[2];
+        if (k >= used || c[0][k] != v || c[1][k] != o)
+            for (k = 0; k < used && (c[0][k] != v || c[1][k] != o);)
+                k++;
+        if (k == 16)
+            ok = 0;
+        else if (k == used) {
+            c[0][k] = v;
+            c[1][k] = o;
+            used++;
+        }
+        texel[i] = (uint8_t)k;
+        hash = (hash ^ (uint64_t)k) * 1099511628211ull;
+    }
+    for (int i = 0; ok && i < 2; i++) {
+        ok = (t[i] = dc_calloc32(1, sizeof *t[i])) != NULL;
+        if (!ok)
+            break;
+        t[i]->w = w;
+        t[i]->h = h;
+        t[i]->hash = hash;
+        ok = (t[i]->bank = take_bank(c[i]) + 1) > 0;
+        if (!ok)
+            break;
+        t[i]->format = PVR_TXRFMT_PAL4BPP | PVR_TXRFMT_4BPP_PAL(t[i]->bank - 1);
+        if (!share(t[i]))
+            ok = place(t[i]) && upload_pal(t[i], NULL, texel);
+        if (ok)
+            compile_both(t[i]);
+    }
+    free(texel);
+    if (!ok) {
+        plat_texture_destroy(t[0]);
+        plat_texture_destroy(t[1]);
+        t[0] = plat_texture_create(w, h, a);
+        t[1] = plat_texture_create(w, h, b);
+    }
+    *ta = t[0];
+    *tb = t[1];
 }
 
 plat_texture *plat_texture_create_packed(const uint8_t *data, size_t size, int *w, int *h)

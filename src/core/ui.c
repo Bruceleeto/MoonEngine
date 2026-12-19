@@ -1276,9 +1276,16 @@ static ui_font *font(ui_project *p, const char *name)
             /* FT01 palette 0 includes a black outline; palette 1 is glyph ink.
                Multiplying palette 0 by black also blackens the outline. */
             tex1_image *a = &f->face.atlases[f->face.natlases > 1 ? 1 : 0];
+#ifdef MOON_DC
+            tex1_image *under = &f->face.atlases[0]; /* both in one texture */
+            gt4_glyph_plain(a->rgba, a->width, a->height);
+            gt4_glyph_plain(under->rgba, under->width, under->height);
+            plat_texture_create_pair(a->width, a->height, a->rgba, under->rgba, &f->tex, &f->outline);
+#else
             f->tex = glyph_texture(p, a);
             a = &f->face.atlases[0];
             f->outline = glyph_texture(p, a);
+#endif
             gt4_font_uploaded(&f->face);
             SWP_LOAD_END();
             return f;

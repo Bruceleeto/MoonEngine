@@ -91,6 +91,14 @@ renderer, and an offline asset converter.
   uploaded (`gt4_font_uploaded`). `make dc MEMTRACE=1` builds
   `build/dc-64/gt4_mem.elf` (copy it to the repo root to run it): a
   scripted `<ms> heap` line lists who holds the heap.
+- Dreamcast fonts: a face's letters and their black outlines (two images) are one
+  4-bit texture seen through two palettes (`plat_texture_create_pair`,
+  `dc_video.c`), and a face with every European letter keeps those the USA disc's
+  text uses (`keep_wanted`, `font.c`; the others are drawn without their accent;
+  127 is the dash of a time not set). A race: 602 -> 165 KB of VRAM. Tsukuba has
+  530 KB free then (simulator), so the track keeps no copies in RAM: heap 10.7 ->
+  8.9 MB. What else the HUD holds and seldom draws: steering wheel picture 128 KB,
+  13 sets of dial numbers 104 (a car uses 2), dials' ground 96 (16-bit).
 - Dreamcast race: `race_game.c` unchanged over `dc_race_view.c`, which loads
   `pc/dc/crs/<course>.dcm` and `pc/dc/car/<label>[_z1|_z2].dcm` (made for every
   course and car by `make assets`; `DC_COURSES="tsukuba"` for some) and draws
