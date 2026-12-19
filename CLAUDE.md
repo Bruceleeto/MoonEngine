@@ -279,7 +279,7 @@ speed, and audio last.
   "touch overlay", where `pc/vol` was walked: 3 questions to the PC for each of 5319
   files. Now `pc/vol.lst` (`tools/assets/file_list.py`, written by `make dc` and
   `make assets`) is read instead; the console says `files: 5488 in /pc/vol`.
-  Whether that was all of it is not known yet. No misaligned accesses: the
+  That was it: it starts on the console now (the user). No misaligned accesses: the
   simulator built with `-fsanitize=alignment`, startup, menus and races.
 - `tools/dc_race_sweep.sh` now and then reports a course BAD, exit 124, stuck in
   the arcade's SettingPopup (a scripted press goes astray, old builds too): run
