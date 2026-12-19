@@ -160,6 +160,9 @@ renderer, and an offline asset converter.
   tests as `dc_render.c` (keep the two alike), with the vertex buffer estimated.
   The runway's `path` points are the track's two edges and the pit lane, not a
   driving line: the car goes between them.
+- `node tools/viewer/to_glb.js <track> <dir>`: a track as .glb (track, far, sky)
+  and its driving line, for other engines. Game data: never into a repo.
+  DMS-Engine's `examples/tsukuba` flies it.
 - Menu tests without a hand on the pad: `pc/shots/menu.txt` with lines
   `<ms> shot`, `<ms> key <keycode>`, `<ms> quit`, `0 wait <page>` (a page as the log
   names it, or `race`; later times count from there), `<ms> until <page>`
