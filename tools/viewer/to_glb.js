@@ -1,5 +1,6 @@
 // A track as .glb, for other engines (DMS-Engine's examples/tsukuba):
 //   node tools/viewer/to_glb.js <track> <out dir>
+//   node tools/viewer/to_glb.js car/<label> <out dir>
 // From the disc's own triangles (build/linux/viewer/crs_<track>.gtv, made when
 // the viewer opens the track): track.glb, far.glb, sky.glb, one mesh a material,
 // the light in vertex colours; lap.bin, the middle of the road every 2 m (floats
@@ -10,7 +11,9 @@
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
 const [name, out] = process.argv.slice(2), root = path.join(__dirname, '../..');
 if (!out) { console.error('node to_glb.js <track> <out dir>'); process.exit(2); }
-const d = fs.readFileSync(`${root}/build/linux/viewer/crs_${name}.gtv`);
+// car/<label>: the car's own triangles as car.glb (build/linux/viewer/car_<label>.gtv)
+const car = name.startsWith('car/');
+const d = fs.readFileSync(`${root}/build/linux/viewer/${car ? 'car_' + name.slice(4) : 'crs_' + name}.gtv`);
 let o = 80;
 const textures = [], sets = [];
 for (let i = 0; i < d.readUInt32LE(4); i++) {
@@ -63,7 +66,7 @@ function write(file, s) {
     const q = s.info + i * 8, tex = d.readInt16LE(q), flags = d[q + 4], func = d[q + 6], ref = d[q + 7];
     if (flags & 4) { left++; continue; }
     // no vertex alpha there: a faint layer would come out solid, so it goes
-    if ((flags & 1) && [6, 14, 22].reduce((v, k) => v + d.readUInt16LE(s.col + i * 24 + k), 0) < 3 * 40000) { faint++; continue; }
+    if (!car && (flags & 1) && [6, 14, 22].reduce((v, k) => v + d.readUInt16LE(s.col + i * 24 + k), 0) < 3 * 40000) { faint++; continue; }
     const t = tex < 0 ? null : textures[tex], alpha = t && t.clear;
     // a blended layer with a test that throws most soft texels away is a cut-out
     const mode = !alpha ? 'OPAQUE' : flags & 1 && !(func !== 255 && ref >= 64) ? 'BLEND' : 'MASK';
@@ -120,6 +123,7 @@ function write(file, s) {
 }
 
 fs.mkdirSync(out, { recursive: true });
+if (car) { write('car.glb', sets[0]); process.exit(0); }
 ['track', 'far', 'sky'].forEach((f, i) => sets[i] && write(f + '.glb', sets[i]));
 
 const top = fs.readFileSync(`${__dirname}/top.js`, 'utf8'), from = top.indexOf('function parseRoad');

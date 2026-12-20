@@ -192,19 +192,20 @@ function shownModels(d, p) {
 /* ---- drawing -------------------------------------------------------------- */
 
 const VS = `#version 300 es
-layout(location=0) in vec3 p; layout(location=1) in vec2 uv; layout(location=2) in vec4 col; layout(location=3) in vec4 amb; layout(location=4) in vec4 nrm;
-uniform mat4 m; uniform vec3 at, sun, eye; uniform vec2 shine; uniform int env; out vec2 t; out vec4 c; out vec3 b;
+layout(location=0) in vec3 p; layout(location=1) in vec2 uv; layout(location=2) in vec4 col; layout(location=3) in vec4 amb; layout(location=4) in vec4 nrm; layout(location=5) in vec4 sc;
+uniform mat4 m; uniform vec3 at, sun, eye; uniform vec2 shine; uniform int env, strips; out vec2 t; out vec4 c; out vec3 b;
 void main(){ gl_Position=m*vec4(p+at,1.);
  vec3 l=col.rgb*2.; if(env==0&&dot(nrm.xyz,nrm.xyz)>.1) l=amb.rgb*1.2+col.rgb*2.*max(dot(normalize(nrm.xyz),sun),0.);
  t=uv; c=vec4(l,col.a);
  if(env==2){ vec3 n=nrm.xyz, i=normalize(p+at-eye); float d=dot(i,n); vec3 w=i-2.*d*n; vec2 q=w.xz/max(1.+w.y,.05)*.7; float f=length(q); if(f>.98) q*=.98/f;
   t=.5+.5*q; c=vec4(min(amb.rgb*2.*(shine.x+shine.y*min(d,0.)),1.),col.a); } // reflect_vertex, dc_render.c
+ if(strips==1) c=vec4(sc.rgb,1.);
  int k=gl_VertexID%3; b=vec3(k==0,k==1,k==2); }`;
 const FS = `#version 300 es
 precision highp float; precision highp int; in vec2 t; in vec4 c; in vec3 b; out vec4 o;
-uniform sampler2D s; uniform int textured, func, wire, env, pick; uniform float ref;
-void main(){ vec4 x=textured==1?texture(s,t):vec4(1.);
- if(env==1) x=vec4(.35,.4,.5,1.);
+uniform sampler2D s; uniform int textured, func, wire, env, pick, strips; uniform float ref;
+void main(){ vec4 x=textured==1&&strips==0?texture(s,t):vec4(1.);
+ if(env==1&&strips==0) x=vec4(.35,.4,.5,1.);
  if(func!=255){ float a=x.a*127.5; if(func==0||(func==2&&a>=ref)||(func==3&&a>ref+.5)||(func==4&&abs(a-ref)>.5)||(func==5&&a<ref-.25)||(func==6&&a<ref+.25)||(func==7&&abs(a-ref)<.5)) discard; }
  o=min(x*c,1.);
  if(pick==1) o=vec4(mix(o.rgb,vec3(1.,.7,.1),.55),max(o.a,.6));
@@ -226,7 +227,7 @@ function program(v, f) {
   return p;
 }
 const prog = program(VS, FS), qprog = program(QVS, QFS), U = {};
-for (const n of ['m', 'at', 'sun', 's', 'textured', 'func', 'wire', 'env', 'pick', 'ref', 'eye', 'shine']) U[n] = gl.getUniformLocation(prog, n);
+for (const n of ['m', 'at', 'sun', 's', 'textured', 'func', 'wire', 'env', 'pick', 'ref', 'eye', 'shine', 'strips']) U[n] = gl.getUniformLocation(prog, n);
 
 function upload(side) {
   side.gltex = side.tex.map(t => {
@@ -249,9 +250,15 @@ function upload(side) {
       r.n++;
       for (let k = 0; k < 9; k++) { const v = d.pos[i * 9 + k], x = k % 3; if (v < r.lo[x]) r.lo[x] = v; if (v > r.hi[x]) r.hi[x] = v; }
     }
+    // the strips view: each of the file's strips its own colour (the original has none: grey)
+    const sc = new Uint8Array(d.n * 12).fill(110);
+    if (d.stripAt) for (let i = 0; i < d.n; i++) {
+      let h = Math.imul(d.stripAt[i] + 1, 0x9e3779b1); h ^= h >>> 15; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13;
+      for (let c = 0; c < 3; c++) for (let x = 0; x < 3; x++) sc[i * 12 + c * 4 + x] = 40 + (h >>> (x * 8) & 255) * 215 / 255;
+    }
     d.vao = gl.createVertexArray(); d.bufs = [];
     gl.bindVertexArray(d.vao);
-    [[d.pos, 3, gl.FLOAT, false], [d.uv, 2, gl.FLOAT, false], [d.col, 4, gl.UNSIGNED_SHORT, true], [d.amb, 4, gl.UNSIGNED_SHORT, true], [d.nrm, 4, gl.BYTE, true]].forEach(([a, n, type, norm], i) => {
+    [[d.pos, 3, gl.FLOAT, false], [d.uv, 2, gl.FLOAT, false], [d.col, 4, gl.UNSIGNED_SHORT, true], [d.amb, 4, gl.UNSIGNED_SHORT, true], [d.nrm, 4, gl.BYTE, true], [sc, 4, gl.UNSIGNED_BYTE, true]].forEach(([a, n, type, norm], i) => {
       const b = gl.createBuffer(); d.bufs.push(b);
       gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW);
       gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, type, norm, 0, 0);
@@ -303,7 +310,7 @@ function drawSide(side, aspect, key) {
   if (!side) return;
   const list = ($('#vis').checked || mode === 'top') && dc && dc.vision ? shownModels(dc.vision, eye()) : null;
   gl.useProgram(prog);
-  gl.uniform3f(U.sun, .35, .8, .49); gl.uniform1i(U.s, 0); gl.uniform1i(U.wire, $('#wire').checked ? 1 : 0);
+  gl.uniform3f(U.sun, .35, .8, .49); gl.uniform1i(U.s, 0); gl.uniform1i(U.wire, $('#wire').checked ? 1 : 0); gl.uniform1i(U.strips, $('#strips').checked ? 1 : 0);
   const order = kind === 'crs' ? [6, 2, 1, 5, 0, 4] : [1, 2, 3, 0];
   for (const s of order) {
     const d = side.sets[s];
@@ -555,7 +562,7 @@ function setMode(m) {
   $('#plainbar').style.display = m === 'plain' ? 'flex' : 'none'; if (m === 'plain') plainEnv(); dirty = true;
 }
 document.querySelectorAll('#modes button').forEach(b => { b.onclick = () => setMode(b.dataset.m); });
-['#tex', '#wire', '#vis'].forEach(s => { $(s).onchange = () => { dirty = true; }; });
+['#tex', '#wire', '#strips', '#vis'].forEach(s => { $(s).onchange = () => { dirty = true; }; });
 $('#filter').oninput = fillList;
 $('#kcrs').onclick = () => { tab = 'crs'; fillList(); };
 $('#kcar').onclick = () => { tab = 'car'; fillList(); };

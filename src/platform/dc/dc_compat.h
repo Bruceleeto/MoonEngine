@@ -31,8 +31,9 @@ static inline int moon_dc_fesetround(int mode)
 
 /* The game thread's stack (dc_platform.c; dcsim.c counts it too). Menus and a
    race used 135 KB; the deepest calls known need about 200 (make dc STACK=1). */
-#define DC_VERTEX_KB 2240u /* the PVR's vertex buffer (dc_video.c): a KB of it takes two from
-                              the textures, for they begin at one place in both halves of VRAM */
+#define DC_VERTEX_TXT "1120"
+#define DC_VERTEX_KB 1120u /* each of the PVR's two vertex buffers (dc_video.c): the CPU sends a
+                              frame while the PVR draws the last */
 #define DC_STACK_BYTES (384 * 1024)
 
 /* calloc on a 32-byte line, for whatever holds a pvr_poly_hdr_t: KOS writes
@@ -58,8 +59,30 @@ static inline void *dc_calloc32(size_t n, size_t size)
 #define roundf(x) shz_roundf(x)
 #define truncf(x) shz_truncf(x)
 #define fmodf(...) shz_fmodf(__VA_ARGS__)
+#if defined(__sh__) && !defined(MOON_DCSIM)
+/* fsca as sh4zam's own asm: with -ffast-math sh4zam's sinf/cosf are GCC's
+   builtins, and GCC's fsca for them (-mfsca) dies in reload (gen_reg_rtx) in
+   a few functions at -O3. The same instructions: x * 2^15/pi, ftrc, fsca. */
+static inline __attribute__((always_inline)) float moon_dc_sinf(float x)
+{
+    float s, c;
+    shz_sincosf_ftrc_sh4(x * SHZ_FSCA_RAD_FACTOR, &s, &c);
+    return s;
+}
+static inline __attribute__((always_inline)) float moon_dc_cosf(float x)
+{
+    float s, c;
+    shz_sincosf_ftrc_sh4(x * SHZ_FSCA_RAD_FACTOR, &s, &c);
+    return c;
+}
+#define sinf(x) moon_dc_sinf(x)
+#define cosf(x) moon_dc_cosf(x)
+#define shz_sinf(x) moon_dc_sinf(x) /* the game's own calls of them too */
+#define shz_cosf(x) moon_dc_cosf(x)
+#else
 #define sinf(x) shz_sinf(x)
 #define cosf(x) shz_cosf(x)
+#endif
 #define tanf(x) shz_tanf(x)
 #define asinf(x) shz_asinf(x)
 #define acosf(x) shz_acosf(x)

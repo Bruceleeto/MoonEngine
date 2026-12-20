@@ -20,6 +20,7 @@ enum dc_prof_counter {
     DCP_TEX_KB,       /* counted in bytes */
     DCP_TEX_LEFT_OUT, /* for which there was no room */
     DCP_VERTS_XFORM,  /* track and car vertices put through the matrix (dc_render.c) */
+    DCP_VERTS_FAST,   /* of the 3D's, those sent by fast_group (dc_render.c) */
     DCP_COUNTERS
 };
 extern unsigned dc_prof_count[DCP_COUNTERS]; /* since the start */

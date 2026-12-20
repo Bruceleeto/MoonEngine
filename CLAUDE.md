@@ -158,6 +158,22 @@ renderer, and an offline asset converter.
   and send apart, a timer read each per strip: it slows the frame and shifts
   the simulator's clock (2 us a read). Le Mans (`dc-render-research-main`) does
   ~30-44 instructions a vertex in one pass; cars here are ~10x that.
+- Dreamcast runs (`runs_build`, `draw_runs`, `dc_render.c`; 2026-12-20): a set
+  loaded whole is drawn as runs, a group's strips of one look (`dc_look`, one header
+  each) within 30 m, ball-tested, sent by `dc_fast_strip.s`'s run loop (the screen
+  centre folded into the matrix, the strip's end in bit 15 of the colour index, short
+  u, v made at load: bit 14); `run_clip` cuts at the near plane. Streamed sets
+  (`dc_shapes.c`) still go strip by strip, and Tsukuba streams. Tried and dropped:
+  Shine-style blocks of 128 points projected once, strips as 8-byte corners (in git
+  history only as an idea): Tsukuba has 1.56 corners a point (lone quads), so it was
+  slower. Console, Tsukuba, cars off: with only the opaque list ~57-60 fps, 43-48 at
+  the worst stretch, PVR 10-13 ms (most 19.5); everything drawn 29-42 fps, PVR 15-22.
+  The PVR is over budget on opaque alone there.
+- Dreamcast sampler (`dc_sample.c`): d-pad up twice, quickly (or `<ms> sample`):
+  TMU1 at 4000 Hz for 5 s, (pc, pr) to `pc/shots/samples.bin`;
+  `python3 tools/dc_samples.py [samples.bin] [gt4.elf]` lists time by function,
+  callers and lines (its ms assume 30 fps). `alive:` lines give the PVR's render and
+  take-in times (`pvr_get_stats`).
 - Dreamcast profiler (`dc_prof.c`, from iortcw): d-pad down twice, quickly, or
   a scripted `<ms> prof`. Frame graph, time by section, vertices and texture
   loads, RAM (and how far over 16 MB) and VRAM. Sections are the `SWP_` marks

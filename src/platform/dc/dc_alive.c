@@ -19,6 +19,11 @@ enum { TA_VERTBUF_START = 0x128, TA_VERTBUF_END = 0x130, TA_OPB_POS = 0x134, TA_
 
 static volatile unsigned frames, steps, gave_up[2], errors[6];
 static unsigned vertbuf_most, vertbuf_size;
+/* the PVR's own times for a frame (pvr_get_stats), since the last line:
+   rendering (ISP and TSP, after the lists are in) and taking the lists in */
+static uint64_t rnd_sum, rnd_most, reg_sum;
+static unsigned rnd_frames;
+static size_t rnd_seen = (size_t)-1;
 static volatile int stack[DEPTH], depth;
 static pthread_t game;
 static int started;
@@ -57,7 +62,15 @@ int dc_pvr_wait_render(void)
 /* the PVR's side, the same in both lines */
 static int pvr_line(char *s, size_t n)
 {
-    return snprintf(s, n, "PVR waits given up %u+%u, vertex buffer most %u of %u KB, "
+    const unsigned k = rnd_frames ? rnd_frames : 1;
+    int put = snprintf(s, n, "PVR renders %.1f ms (most %.1f), takes in %.1f, ", (double)rnd_sum / 1e6 / k,
+                       (double)rnd_most / 1e6, (double)reg_sum / 1e6 / k);
+    rnd_sum = rnd_most = reg_sum = 0;
+    rnd_frames = 0;
+    if (put < 0 || (size_t)put >= n)
+        return put;
+    s += put, n -= (size_t)put;
+    return put + snprintf(s, n, "PVR waits given up %u+%u, vertex buffer most %u of %u KB, "
                     "PVR errors: isp %u strip %u param %u opb %u input %u overflow %u",
                     gave_up[0], gave_up[1], vertbuf_most / 1024, vertbuf_size / 1024, errors[0],
                     errors[1], errors[2], errors[3], errors[4], errors[5]);
@@ -70,7 +83,7 @@ static void tell(void)
     if (last && now - last < EVERY_MS)
         return;
     if (last) {
-        char s[256];
+        char s[320];
         unsigned took = now - last;
         pvr_line(s, sizeof s);
         printf("alive: %u s, %u frames and %u race steps in %u ms, heap %u KB, %s\n", now / 1000,
@@ -94,6 +107,17 @@ void dc_alive_frame(void)
     vertbuf_size = REG(TA_VERTBUF_END) - start;
     if (used > vertbuf_most && used < 8u << 20)
         vertbuf_most = used;
+#ifndef MOON_DCSIM
+    pvr_stats_t ps;
+    if (!pvr_get_stats(&ps) && ps.frame_count != rnd_seen) { /* each frame the PVR finished, once */
+        rnd_seen = ps.frame_count;
+        rnd_sum += ps.rnd_last_time;
+        reg_sum += ps.reg_last_time;
+        if (ps.rnd_last_time > rnd_most)
+            rnd_most = ps.rnd_last_time;
+        rnd_frames++;
+    }
+#endif
     frames++;
     tell(); /* menus and loading have no race steps */
 }

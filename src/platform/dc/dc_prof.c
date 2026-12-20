@@ -1,5 +1,6 @@
 /* The on-screen profiler (dc_prof.h). Laid out and drawn as iortcw's is, in
    pixels on the 640x480 screen; its font is the same 128x128 VQ .dt. */
+#include "dc_sample.h"
 #include <arch/timer.h>
 #include <dc/pvr.h>
 #include <malloc.h>
@@ -40,12 +41,17 @@ static const char *const names[SECTIONS] = {
     [SWP_PROFILER] = "profiler",         [ENGINE] = "engine",
     [SWP_DRAW_XFORM] = " transform",     [SWP_DRAW_LIGHT] = " light, reflect",
     [SWP_DRAW_SEND] = " send",
+    [SWP_WAIT_SHINE_LAST] = "gpu wait: last frame", [SWP_WAIT_SHINE] = "gpu wait: shine",
+    [SWP_WAIT_BEGIN] = "gpu wait: scene begin",
+    [SWP_RACE_DRAW] = "race draw, rest", [SWP_VIEW] = "race view, rest",
+    [SWP_TRACK_PICK] = "track: what to draw", [SWP_LISTS] = "lists, rest",
 };
 static const char *const counter_names[DCP_COUNTERS] = {
     [DCP_VERTS_3D] = "vertices 3D",     [DCP_VERTS_2D] = "vertices 2D",
     [DCP_TEX_LOADS] = "textures loaded", [DCP_TEX_KB] = "  K of them",
     [DCP_TEX_LEFT_OUT] = "textures left out",
     [DCP_VERTS_XFORM] = "vertices transformed",
+    [DCP_VERTS_FAST] = "3D sent fast",
 };
 
 /* ---- the sections --------------------------------------------------------- */
@@ -116,7 +122,7 @@ typedef struct {
     char s[32];
 } text;
 static box panels[4];
-static text texts[128];
+static text texts[160];
 static int npanels, ntexts, left, top, right, y;
 
 void dc_prof_toggle(void)
@@ -211,7 +217,8 @@ static void lay_out(void)
     put(GRAPH_X, 0, rate_colour(frame_ms), "%.1f", (double)fps);
     put(GRAPH_X + 48, 0, WHITE, "fps   %.1f ms   max %.1f", (double)frame_ms, (double)most_ms);
     y = 27;
-    put(GRAPH_X + 48, 0, BLUE, "gpu wait %.1f ms", (double)ms[SWP_GPU_FENCE]);
+    put(GRAPH_X + 48, 0, BLUE, "gpu wait %.1f ms",
+        (double)(ms[SWP_GPU_FENCE] + ms[SWP_WAIT_SHINE_LAST] + ms[SWP_WAIT_SHINE] + ms[SWP_WAIT_BEGIN]));
     int base = GRAPH_Y + GRAPH_H, end_x = GRAPH_X + 2 * HISTORY + 4;
     y = base - (int)(16.7f * PX_MS) - 6;
     put(end_x, 0, GREEN, "16.7");
@@ -266,7 +273,7 @@ static void lay_out(void)
             (unsigned)(per_frame[i] / (i == DCP_TEX_KB ? 1024 : 1) + 0.999f));
     /* 32 bytes each as sent; the buffer keeps about 3/4 of that */
     unsigned sent = (unsigned)((per_frame[DCP_VERTS_3D] + per_frame[DCP_VERTS_2D]) / 32);
-    row("vertex K, of 2240", sent > DC_VERTEX_KB ? RED : sent > DC_VERTEX_KB * 7 / 8 ? YELLOW : WHITE, sent);
+    row("vertex K, of " DC_VERTEX_TXT, sent > DC_VERTEX_KB ? RED : sent > DC_VERTEX_KB * 7 / 8 ? YELLOW : WHITE, sent);
 
     /* the memory */
     unsigned total, program, spare;
@@ -324,7 +331,8 @@ void dc_prof_frame(void)
     if (took > sum_most)
         sum_most = took;
     history[history_at] = (float)took / 1e6f;
-    history_gpu[history_at] = (float)frame_ns[SWP_GPU_FENCE] / 1e6f;
+    history_gpu[history_at] = (float)(frame_ns[SWP_GPU_FENCE] + frame_ns[SWP_WAIT_SHINE_LAST] +
+                                      frame_ns[SWP_WAIT_SHINE] + frame_ns[SWP_WAIT_BEGIN]) / 1e6f;
     history_at = (history_at + 1) % HISTORY;
     for (int i = 0; i < SECTIONS; i++)
         sum_ns[i] += frame_ns[i];
@@ -434,11 +442,17 @@ static void watch(uint32_t code, void *data)
     before = c->buttons;
     if (since < 1000)
         since++;
-    if (pressed == CONT_DPAD_DOWN && since <= 20) { /* a third of a second */
-        dc_prof_toggle();
+    static uint32_t first; /* the d-pad's way pressed first */
+    if ((pressed == CONT_DPAD_DOWN || pressed == CONT_DPAD_UP) && pressed == first && since <= 20) {
+        if (pressed == CONT_DPAD_DOWN) /* down twice, quickly: the profiler */
+            dc_prof_toggle();
+        else /* up twice: 5 s of where the CPU is (dc_sample.c) */
+            dc_sample_request();
         since = 1000;
-    } else if (pressed)
-        since = pressed == CONT_DPAD_DOWN ? 0 : 1000;
+    } else if (pressed) {
+        first = pressed;
+        since = pressed == CONT_DPAD_DOWN || pressed == CONT_DPAD_UP ? 0 : 1000;
+    }
 }
 #endif
 

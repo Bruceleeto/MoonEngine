@@ -44,6 +44,13 @@ enum swp_stage {
     SWP_DRAW_XFORM, /* dc_render.c draw_set: vertices into camera space and onto the screen */
     SWP_DRAW_LIGHT, /* the same: a car's light and reflections */
     SWP_DRAW_SEND,  /* the same: headers and vertices to the TA */
+    SWP_WAIT_SHINE_LAST, /* dc_render.c draw_picture: the last frame's drawing done */
+    SWP_WAIT_SHINE,      /* the same: the road shine's picture drawn */
+    SWP_WAIT_BEGIN,      /* dc_video.c: the frame's scene begun */
+    SWP_RACE_DRAW,       /* race_game_draw, what nothing inside it marks */
+    SWP_VIEW,            /* dc_race_view.c: the camera, what nothing inside it marks */
+    SWP_TRACK_PICK,      /* dc_render_course: what of the track to draw */
+    SWP_LISTS,           /* dc_render_lists, what nothing inside it marks */
     SWP_STAGE_COUNT
 };
 

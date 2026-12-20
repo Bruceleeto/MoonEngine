@@ -6,6 +6,7 @@
  * and a palette); nothing is kept in main RAM. A race's 3D goes into the
  * frame's other lists first (dc_video_take_lists).
  */
+#include "dc_sample.h"
 #include <dc/pvr.h>
 #include <dc/video.h>
 #include <malloc.h>
@@ -97,19 +98,16 @@ int plat_video_init(const plat_video_desc *desc)
         return 0;
     pvr_init_params_t params = {
         .opb_sizes = {PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_16},
-        /* For now: one vertex buffer, not KOS's two, so that a frame may be twice
-           as big. The CPU cannot send while the PVR draws. It needs KOS with
-           "Reclaim unused VRAM when vertex buffer double-buffering is disabled"
-           (KallistiOS #1630): without it 2 MB leave half as much for textures.
-           To be undone when frames are small enough (CLAUDE.md, To do). */
+        /* two vertex buffers: the CPU sends a frame while the PVR draws the
+           last (with one, pvr_list_begin waited for the PVR, about 14 ms a
+           frame at Tsukuba) */
         .vertex_buf_size = DC_VERTEX_KB * 1024,
-        .vbuf_doublebuf_disabled = 1,
         .autosort_disabled = 1,
         .opb_overflow_count = 3,
     };
     if (pvr_init(&params))
         return -1;
-    printf("PVR: one vertex buffer of %u KB, %u KB for textures\n", DC_VERTEX_KB,
+    printf("PVR: two vertex buffers of %u KB, %u KB for textures\n", DC_VERTEX_KB,
            (unsigned)(pvr_mem_available() / 1024));
     pvr_set_bg_color(0, 0, 0);
     pvr_set_pal_format(PVR_PAL_ARGB8888);
@@ -133,7 +131,7 @@ void plat_video_begin_frame(void)
 {
     if (!ready || in_frame)
         return;
-    SWP_VOID(SWP_GPU_FENCE, dc_pvr_wait_ready());
+    SWP_VOID(SWP_GPU_FENCE, dc_pvr_wait_ready()); /* "gpu wait": the last frame shown */
     last_hdr = NULL;
     clip_on = 0;
     in_frame = 1;
@@ -144,8 +142,11 @@ void plat_video_begin_frame(void)
 static int scene_open;
 void dc_video_begin_scene(void) /* not before a picture for the scene is made (draw_picture) */
 {
-    if (!scene_open)
+    if (!scene_open) {
+        swp_push(SWP_WAIT_BEGIN); /* one vertex buffer: may wait for the last frame's drawing */
         pvr_scene_begin();
+        swp_pop();
+    }
     scene_open = 1;
 }
 static void open_2d(void)
@@ -233,6 +234,8 @@ static void run_script(void)
         exit(0);
     else if (!strcmp(what, "prof"))
         dc_prof_toggle();
+    else if (!strcmp(what, "sample")) /* where the CPU is: /pc/shots/samples.bin, tools/dc_samples.py */
+        dc_sample_start();
     else if (!strcmp(what, "wheel") || !strcmp(what, "wing")) /* on every car loaded from here on */
         strcpy(dc_fit_test[what[2] == 'n'], wanted);
     else if (!strcmp(what, "hang")) /* to see dc_alive.c notice */
@@ -294,6 +297,7 @@ void plat_video_end_frame(void)
     frames_presented++;
     dc_prof_frame();
     run_script();
+    dc_sample_poll();
 }
 
 void plat_video_set_view(float width, float height)

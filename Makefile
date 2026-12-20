@@ -80,8 +80,9 @@ endif
 ifeq ($(PLATFORM),dc)
   # kos-cc adds the KOS flags, includes and (when linking) libraries
   override CC := kos-cc
-  # no LTO: sh-elf GCC 15 dies in reload (gen_reg_rtx) on the physics at link time
-  OPT := $(if $(filter 1,$(DEBUG)),-O0 -g,-O2 -DNDEBUG) -fno-lto
+  # as DMS-Engine: -O3, LTO (KOS's -flto=auto), fsrra and fsca for 1/sqrt and
+  # sin/cos. A function GCC dies on gets MOON_DC_NO_OPT (dc_compat.h).
+  OPT := $(if $(filter 1,$(DEBUG)),-O0 -g,-O3 -DNDEBUG -mfsrra -mfsca)
 else ifeq ($(M32),1)
   CC  := $(CC) -m32 -msse2 -mfpmath=sse
   CXX := $(CXX) -m32 -msse2 -mfpmath=sse
@@ -108,7 +109,7 @@ ifeq ($(CURL_LIBS),)
 endif
 ifeq ($(PLATFORM),dc)
   # each function's stack and calls, in .su and .ci files beside the objects (STACK=1)
-  STACK_INFO := -fstack-usage -fcallgraph-info=su
+  STACK_INFO := -fstack-usage -fcallgraph-info=su -fno-lto # LTO writes them only at the link
   CFLAGS += $(STACK_INFO)
   CPPFLAGS := $(filter-out -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64,$(CPPFLAGS)) -DMOON_DC -DMOON_NO_CURL -Isrc/platform/dc -include src/platform/dc/dc_compat.h
   LDLIBS := -lpthread -lm
@@ -215,7 +216,7 @@ DC_SH4ZAM := third_party/sh4zam/source/shz_version.c \
   third_party/sh4zam/source/sh4/shz_complex_sh4.c \
   third_party/sh4zam/source/sh4/shz_matrix_sh4.c
 DC_ASM := third_party/sh4zam/source/sh4/shz_mem_sh4.s \
-  third_party/sh4zam/source/sh4/shz_xmtrx_sh4.s
+  third_party/sh4zam/source/sh4/shz_xmtrx_sh4.s src/platform/dc/dc_fast_strip.s
 DC_APP := $(filter-out src/app/launcher%.c src/app/moon_http.c src/app/app_update.c,$(APP))
 DC_SRC := $(DC_APP) $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) \
   src/platform/common/file_stdio.c src/platform/common/album_storage.c \
@@ -223,13 +224,19 @@ DC_SRC := $(DC_APP) $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) \
   src/platform/sdl/frame_profile.c src/platform/sdl/screen_setting.c \
   src/platform/sdl/license_scene.c src/platform/sdl/race_lights.c \
   src/platform/dc/dc_render.c src/platform/dc/dc_shapes.c src/platform/dc/dc_prof.c src/platform/dc/dc_alive.c \
-  src/platform/dc/dc_video.c src/platform/dc/dc_input.c \
+  src/platform/dc/dc_video.c src/platform/dc/dc_input.c src/platform/dc/dc_sample.c \
   src/platform/dc/dc_platform.c src/platform/dc/dc_race_view.c src/platform/dc/dc_showroom.c \
   src/platform/dc/dc_stubs.c \
   $(GEN)/moon_logo.c $(GEN)/wall_media_embedded.c
 # make dc-race: the drawn race test (main_dc.c, no menus) -> gt4_race.elf
 DC_RACE_SRC := $(CORE) $(PHYSICS_SRC) $(MINIZ) $(DC_SH4ZAM) src/platform/common/file_stdio.c \
   src/platform/dc/main_dc.c src/platform/dc/dc_render.c src/platform/dc/dc_shapes.c src/platform/dc/dc_prof.c src/platform/dc/dc_alive.c src/platform/sdl/race_lights.c
+# KOS's -ffast-math lets GCC assume no infinity and drop gt4_sat (phys.h), the
+# clamp the physics' "no ground" (-FLT_MAX) needs; elsewhere the flag would
+# cost a library call (__unordsf2) on many float compares.
+ifeq ($(PLATFORM),dc)
+$(patsubst %.c,$(OBJ)/%.o,$(PHYSICS_SRC)): CFLAGS += -fno-finite-math-only
+endif
 DC_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
 DC_RACE_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(DC_RACE_SRC)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
 DC_ELF := $(BUILD)/gt4.elf
@@ -251,7 +258,7 @@ ALL_OBJ := $(patsubst %.c,$(OBJ)/%.o,$(ALL_SRC))
 
 # ---- rules -------------------------------------------------------------------
 
-.PHONY: all run bench clean assets dc dc-race dcsim viewer stack cdi
+.PHONY: all run bench clean assets dc dc-race dcsim viewer stack cdi vbench
 STACK_MAX ?= 20
 ifeq ($(PLATFORM),dc)
 all: gt4.elf
@@ -271,6 +278,19 @@ gt4_race.elf: $(DC_RACE_OBJ)
 	$(call say,LINK,$@)
 	$(Q)$(CC) $(OPT) -o $(BUILD)/$@ $^ $(LDLIBS)
 	$(Q)cp $(BUILD)/$@ $@
+
+# make vbench: tools/vbench, dc_render.c's drawing on a made-up road, timed on
+# the console (vbench.elf in the repo root, sent with dcload)
+vbench:
+	@. /opt/toolchains/dc/kos/environ.sh && $(MAKE) --no-print-directory PLATFORM=dc vbench.elf
+
+VBENCH_OBJ := $(OBJ)/tools/vbench/bench.o $(OBJ)/tools/vbench/stubs.o $(OBJ)/tools/vbench/sq_pairs.o \
+  $(patsubst %.c,$(OBJ)/%.o,$(DC_SH4ZAM)) $(patsubst %.s,$(OBJ)/%.o,$(DC_ASM))
+# where dcload finds pc/ when sent without -c (/pc is the PC's /)
+$(OBJ)/tools/vbench/bench.o: CPPFLAGS += -DVBENCH_PC='"/pc$(CURDIR)/pc"'
+vbench.elf: $(VBENCH_OBJ)
+	$(call say,LINK,$@)
+	$(Q)$(CC) $(OPT) -o $@ $^ $(LDLIBS)
 
 gt4.elf: $(DC_ELF) file-list
 	$(Q)cp $< $@
@@ -294,7 +314,7 @@ SIM := build/dcsim
 SIM_SRC := $(filter-out $(DC_SH4ZAM),$(DC_SRC)) $(SH4ZAM) src/platform/dcsim/dcsim.c
 SIM_OBJ := $(patsubst %.c,$(SIM)/obj/%.o,$(SIM_SRC))
 SIM_END = $(shell /opt/toolchains/dc/sh-elf/bin/sh-elf-nm gt4.elf | awk '$$3 == "_end" { print $$1 }')
-SIM_FLAGS := -DMOON_DC -DMOON_DCSIM -DMOON_NO_CURL -Isrc/platform/dcsim/kos -Isrc/platform/dc \
+SIM_FLAGS := -DMOON_DC -DMOON_DCSIM -DMOON_NO_CURL -DSHZ_TLS_MODEL=1 -Isrc/platform/dcsim/kos -Isrc/platform/dc \
   -include src/platform/dc/dc_compat.h
 comma := ,
 SIM_WRAP := $(patsubst %,-Wl$(comma)--wrap=%,malloc calloc realloc memalign free strdup mallinfo fopen \
@@ -311,8 +331,6 @@ $(SIM)/obj/%.o: %.c | $(GEN_HDR)
 -include $(SIM_OBJ:.o=.d)
 endif
 
-# sh-elf GCC dies in reload (gen_reg_rtx) on this file at -O2
-$(OBJ)/src/core/physics/ai_decision.o: CFLAGS := -std=gnu11 -O1 -DNDEBUG -fno-lto -MMD -MP $(STACK_INFO)
 
 $(OBJ)/%.o: %.s
 	$(call say,AS,$<)

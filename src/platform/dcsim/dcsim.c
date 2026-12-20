@@ -421,7 +421,8 @@ int pvr_prim(const void *d, size_t n)
         if (shown && frame == shown)
             vertex ? printf("DRAW v%s %.2f %.2f %.5f %.3f %.3f %08x\n", w[0] & 1u << 28 ? "e" : " ",
                             v->x, v->y, v->z, v->u, v->v, (unsigned)v->argb)
-                   : printf("DRAW h src %u dst %u list %u\n", (unsigned)w[4], (unsigned)w[5], (unsigned)w[6]);
+                   : printf("DRAW h %08x %08x %08x %08x\n", (unsigned)w[0], (unsigned)w[1], (unsigned)w[2],
+                            (unsigned)w[3]); /* cmd, mode1, mode2, mode3 (the texture) */
         if (vertex && !(v->x > -5000 && v->x < 6000 && v->y > -5000 && v->y < 6000 && v->z > 0 &&
                         v->z < 1e6f) && told++ < 10)
             printf("DCSIM: frame %d, bad vertex %g %g %g\n", frame, v->x, v->y, v->z);

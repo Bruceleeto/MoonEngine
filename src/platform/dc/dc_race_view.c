@@ -10,6 +10,7 @@
  */
 #include "race_view.h"
 #include "dc_render.h"
+#include "platform/switch_profile.h"
 #include "dc_shapes.h"
 #include "race_limits.h"
 #include "video_gl.h"
@@ -418,10 +419,19 @@ static int tour(const gt4_course *road, dc_cam *cam, float step)
 }
 #endif
 
+static int draw_scene_in(race_view *v, int cars);
 static int draw_scene(race_view *v, int cars)
 {
     if (!v || !v->course)
         return 0;
+    swp_push(SWP_VIEW);
+    int drawn = draw_scene_in(v, cars);
+    swp_pop();
+    return drawn;
+}
+
+static int draw_scene_in(race_view *v, int cars)
+{
     dc_cam cam;
     entry *me = &v->car[0];
     const gt4_course *road = dc_course_road(v->course);
@@ -464,7 +474,9 @@ static int draw_scene(race_view *v, int cars)
         cars = 0;
 #endif
     dc_render_begin(&cam, &stats);
+    swp_push(SWP_TRACK_PICK);
     dc_render_course(v->course);
+    swp_pop();
     last_draws = 0;
     for (int i = 0; cars && i < v->cars; i++) {
         static const float still[4][3];
@@ -479,7 +491,9 @@ static int draw_scene(race_view *v, int cars)
     }
     if (cars)
         dc_render_smoke(v->course, v->smoke);
+    swp_push(SWP_LISTS);
     dc_render_lists();
+    swp_pop();
 #ifdef MOON_DCSIM
     if (frames++ > 2) { /* the first ones fill it */
         swaps += dc_tex_swaps;

@@ -354,7 +354,9 @@ static int update_and_draw_race(app_race_flow *flow, double elapsed, int *car_re
         if (cpu_update_start)
             moon_cpu_update_ns_total += plat_time_ns() - cpu_update_start;
     }
+    SWP_PUSH(SWP_RACE_DRAW);
     (*car_ready) = race_game_draw(flow->game);
+    SWP_POP();
     if ((*flow->theater) == 2)
         (*flow->attract_seconds) += elapsed; /* 00434590 +0x10: 90-second demo budget. */
     {
